@@ -330,19 +330,7 @@ public class RepositoryController {
         if (request == null || request.fullName() == null || request.fullName().isBlank()) {
             throw new IllegalArgumentException("fullName is required (format: owner/repo)");
         }
-        UUID effectiveWsId = (request != null && request.workspaceId() != null)
-                ? request.workspaceId()
-                : resolveWorkspaceId(null);
-        if (organizationId == null && effectiveWsId == null && TenantContext.getUserId() != null) {
-            try {
-                var inst = repositoryApplicationService.getClaimedInstallation(null, null, TenantContext.getUserId());
-                if (inst != null) {
-                    effectiveWsId = inst.getWorkspaceId();
-                }
-            } catch (Exception ex) {
-                log.debug("Optional lookup skipped: {}", ex.getMessage());
-            }
-        }
+        UUID effectiveWsId = resolveEffectiveRequestWorkspaceId(organizationId, request.workspaceId());
         Repository repo = repositoryApplicationService.connectRepository(
                 organizationId, effectiveWsId, request.fullName().trim(), TenantContext.getUserId());
         return ResponseEntity.ok(repo);
@@ -369,7 +357,7 @@ public class RepositoryController {
         if (request == null || request.repositoryNames() == null || request.repositoryNames().isEmpty()) {
             throw new IllegalArgumentException("repositoryNames list is required");
         }
-        UUID effectiveWsId = request.workspaceId() != null ? request.workspaceId() : TenantContext.getWorkspaceId();
+        UUID effectiveWsId = resolveEffectiveRequestWorkspaceId(organizationId, request.workspaceId());
         List<Repository> results = new java.util.ArrayList<>();
         for (String fullName : request.repositoryNames()) {
             if (fullName != null && !fullName.isBlank()) {
@@ -378,6 +366,21 @@ public class RepositoryController {
             }
         }
         return ResponseEntity.ok(results);
+    }
+
+    private UUID resolveEffectiveRequestWorkspaceId(UUID organizationId, UUID requestedWorkspaceId) {
+        UUID effectiveWsId = resolveWorkspaceId(requestedWorkspaceId);
+        if (organizationId == null && effectiveWsId == null && TenantContext.getUserId() != null) {
+            try {
+                var inst = repositoryApplicationService.getClaimedInstallation(null, null, TenantContext.getUserId());
+                if (inst != null) {
+                    effectiveWsId = inst.getWorkspaceId();
+                }
+            } catch (Exception ex) {
+                log.debug("Optional lookup skipped: {}", ex.getMessage());
+            }
+        }
+        return effectiveWsId;
     }
 
     @GetMapping("/{id}/contents/**")

@@ -12,8 +12,13 @@ import {
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
 import {
+  classifyRepositoryConnectOutcome,
+  summarizeBatchRepositoryConnectOutcome,
+} from "@/lib/repository-sync-helpers";
+import {
   GitPullRequest,
   CheckCircle2,
+  Clock,
   RefreshCw,
   ExternalLink,
   ShieldCheck,
@@ -143,9 +148,9 @@ export default function RepositoriesPage() {
           webhookInstalled: r.webhookInstalled ?? true,
           openPullRequestsCount: r.openPullRequestsCount ?? 0,
           lastSyncAt: r.lastSyncedAt || r.updatedAt || "",
-          syncStatus: r.syncStatus || "SYNCED",
-          latestObservedSha: r.latestObservedSha || null,
-          latestIndexedSha: r.latestIndexedSha || null,
+          lastSyncedAt: r.lastSyncedAt || null,
+          syncStatus: r.syncStatus,
+          syncOutcome: r.syncOutcome,
           lastError: r.lastError || null,
         }));
         setRepositories(mapped);
@@ -388,17 +393,24 @@ export default function RepositoriesPage() {
     setSuccess(null);
 
     try {
-      const res = await apiClient.post<any[]>("/api/v1/repositories/batch-connect", {
+      const res = await apiClient.post<Repository[]>("/api/v1/repositories/batch-connect", {
         repositoryNames: selectedRepoNames,
         workspaceId: activeWorkspace.id,
       });
 
       setShowConnectModal(false);
       setSelectedRepoNames([]);
-      setSuccess(
-        `Successfully imported and synchronized ${Array.isArray(res) ? res.length : selectedRepoNames.length} repository/repositories.`
+      const summary = summarizeBatchRepositoryConnectOutcome(
+        Array.isArray(res) ? res : [],
+        selectedRepoNames.length
       );
       await fetchData();
+      if (summary.successMessage) {
+        setSuccess(summary.successMessage);
+      }
+      if (summary.errorMessage) {
+        setError(summary.errorMessage);
+      }
     } catch (err: any) {
       console.error("Batch repository import failed:", err);
       setError(err?.message || "Failed to import selected repositories.");
@@ -415,12 +427,17 @@ export default function RepositoriesPage() {
     setError(null);
     setSuccess(null);
     try {
-      await apiClient.post("/api/v1/repositories/connect", {
+      const connectedRepo = await apiClient.post<Repository>("/api/v1/repositories/connect", {
         fullName,
         workspaceId: activeWorkspace.id,
       });
-      setSuccess(`Repository '${fullName}' connected and synchronized.`);
+      const outcome = classifyRepositoryConnectOutcome(fullName, connectedRepo);
       await fetchData();
+      if (outcome.kind === "FAILED") {
+        setError(outcome.message);
+      } else {
+        setSuccess(outcome.message);
+      }
     } catch (err: any) {
       console.error("Single connect failed:", err);
       const msg = err?.message || "";
@@ -473,12 +490,24 @@ export default function RepositoriesPage() {
 
   // Render status badge based on syncStatus
   const renderSyncStatusBadge = (repo: Repository) => {
-    const status = (repo.syncStatus || "SYNCED").toUpperCase();
+    const status = (repo.syncStatus || "UNKNOWN").toUpperCase();
     if (status === "SYNCED") {
       return (
         <Badge variant="outline" className="font-mono text-[10px] text-emerald-400 border-emerald-900 bg-emerald-950/20 gap-1 py-0.5">
           <CheckCircle2 className="h-3 w-3" />
           Synchronized
+        </Badge>
+      );
+    }
+    if (status === "PENDING") {
+      return (
+        <Badge
+          variant="outline"
+          className="font-mono text-[10px] text-amber-400 border-amber-900 bg-amber-950/20 gap-1 py-0.5"
+          title={repo.lastError || "Initial repository synchronization is pending"}
+        >
+          <Clock className="h-3 w-3" />
+          Pending Sync
         </Badge>
       );
     }
@@ -495,6 +524,14 @@ export default function RepositoriesPage() {
         <Badge variant="outline" className="font-mono text-[10px] text-amber-400 border-amber-900 bg-amber-950/20 gap-1 py-0.5">
           <AlertCircle className="h-3 w-3" />
           Stale
+        </Badge>
+      );
+    }
+    if (status === "UNKNOWN") {
+      return (
+        <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-zinc-700 bg-zinc-900/40 gap-1 py-0.5">
+          <AlertCircle className="h-3 w-3" />
+          Sync Unknown
         </Badge>
       );
     }
@@ -523,7 +560,7 @@ export default function RepositoriesPage() {
   const shouldShowLoading = isLoading || isTenantLoading;
   const shouldShowError = !shouldShowLoading && error !== null;
   const shouldShowEmpty = !shouldShowLoading && !shouldShowError && repositories.length === 0;
-  const shouldShowTable = !shouldShowLoading && !shouldShowError && repositories.length > 0;
+  const shouldShowTable = !shouldShowLoading && repositories.length > 0;
 
   return (
     <div className="space-y-6">
@@ -1045,6 +1082,18 @@ export default function RepositoriesPage() {
         </DialogHeader>
 
         <form onSubmit={handleBatchImport} className="space-y-3.5 mt-2">
+          {error && (
+            <div className="flex items-center gap-2 rounded-md border border-rose-900/60 bg-rose-950/20 p-2.5 text-xs text-rose-300">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="flex items-center gap-2 rounded-md border border-emerald-900/60 bg-emerald-950/20 p-2.5 text-xs text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>{success}</span>
+            </div>
+          )}
           {isLoadingAvailable ? (
             <div className="py-12 text-center text-zinc-400 space-y-2">
               <Loader2 className="mx-auto h-6 w-6 animate-spin text-zinc-400" />

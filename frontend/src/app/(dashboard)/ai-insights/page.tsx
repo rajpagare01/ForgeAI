@@ -3,7 +3,14 @@
 import React, { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTenant } from "@/lib/tenant-context";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, formatUserError } from "@/lib/api-client";
+import {
+  RepoLoadStatus,
+  deriveRepoSelectorViewState,
+  mapAndSortRepositories,
+  selectNextRepositoryId,
+  shouldApplyRepoFetchResult,
+} from "@/lib/repo-selector-state";
 import { Repository } from "@/types";
 import {
   Sparkles,
@@ -665,12 +672,16 @@ export interface CommitAnalysisReportItem {
 
 function AiInsightsContent() {
   const searchParams = useSearchParams();
-  const { currentOrg, activeWorkspace, isPersonalWorkspace } = useTenant();
+  const { currentOrg, activeWorkspace, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
   const tenantScopeId = isPersonalWorkspace
     ? (activeWorkspace?.id || "")
     : (currentOrg?.id || activeWorkspace?.id || "");
   const latestRestoreReqRef = React.useRef(0);
   const latestActionReqRef = React.useRef(0);
+  const latestRepoReqRef = React.useRef(0);
+  const activeTenantScopeRef = React.useRef(tenantScopeId);
+  activeTenantScopeRef.current = tenantScopeId;
+  const repoAbortControllerRef = React.useRef<AbortController | null>(null);
   const workspaceDisplayName = isPersonalWorkspace ? "Personal Workspace" : currentOrg?.name || "Workspace";
   const [activeTab, setActiveTab] = useState<"pr" | "search" | "impact" | "dependencies" | "remediation" | "autodocs" | "commitguard">("pr");
 
@@ -686,6 +697,8 @@ function AiInsightsContent() {
     return "";
   });
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(true);
+  const [repoLoadStatus, setRepoLoadStatus] = useState<RepoLoadStatus>("loading");
+  const [repoLoadError, setRepoLoadError] = useState<string | null>(null);
 
   // Interactive Branch Selector State
   const [branches, setBranches] = useState<Array<{ name: string; commitSha: string; isProtected?: boolean }>>([]);
@@ -1134,71 +1147,116 @@ function AiInsightsContent() {
     }
   };
 
-  // 1. Fetch authorized repositories
+  // 1. Fetch authorized repositories with workspace race protection and explicit error distinction
   const fetchRepositories = useCallback(async () => {
-    setIsLoadingRepos(true);
-    try {
-      const data = await apiClient.get<any[]>("/api/v1/repositories");
-      if (Array.isArray(data)) {
-        const mapped: Repository[] = data.map((r) => ({
-          id: r.id,
-          organizationId: r.organizationId,
-          name: r.name,
-          fullName: r.fullName,
-          defaultBranch: r.defaultBranch || "main",
-          isPrivate: r.isPrivate ?? true,
-          webhookInstalled: r.webhookInstalled ?? true,
-          openPullRequestsCount: r.openPullRequestsCount ?? 0,
-          lastSyncAt: r.lastSyncAt || r.updatedAt || new Date().toISOString(),
-        }));
-        // Deterministic alphabetical sort so dropdown order never jumps
-        mapped.sort((a, b) => a.fullName.localeCompare(b.fullName));
-        setRepositories(mapped);
-
-        // Deterministically preserve or select active repository
-        setSelectedRepoId((currentSelected) => {
-          // 1. If currently selected repository is valid in the loaded list, KEEP IT!
-          if (currentSelected && mapped.some((r) => r.id === currentSelected)) {
-            if (typeof window !== "undefined") {
-              localStorage.setItem("forgeai_selected_repo_id", currentSelected);
-            }
-            return currentSelected;
-          }
-          // 2. Check query param ?repoId=
-          if (typeof window !== "undefined") {
-            const urlParams = new URLSearchParams(window.location.search);
-            const qRepoId = urlParams.get("repoId");
-            if (qRepoId && mapped.some((r) => r.id === qRepoId)) {
-              localStorage.setItem("forgeai_selected_repo_id", qRepoId);
-              return qRepoId;
-            }
-            // 3. Check localStorage
-            const savedRepoId = localStorage.getItem("forgeai_selected_repo_id");
-            if (savedRepoId && mapped.some((r) => r.id === savedRepoId)) {
-              return savedRepoId;
-            }
-          }
-          // 4. Default to first repository in sorted list
-          if (mapped.length > 0) {
-            const defaultId = mapped[0].id;
-            if (typeof window !== "undefined") {
-              localStorage.setItem("forgeai_selected_repo_id", defaultId);
-            }
-            return defaultId;
-          }
-          return "";
-        });
+    if (isTenantLoading) {
+      return;
+    }
+    if (!tenantScopeId) {
+      latestRepoReqRef.current += 1;
+      if (repoAbortControllerRef.current) {
+        repoAbortControllerRef.current.abort();
+        repoAbortControllerRef.current = null;
       }
+      setRepositories([]);
+      setSelectedRepoId("");
+      setRepoLoadError(null);
+      setRepoLoadStatus("loaded");
+      setIsLoadingRepos(false);
+      return;
+    }
+
+    if (repoAbortControllerRef.current) {
+      repoAbortControllerRef.current.abort();
+    }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    repoAbortControllerRef.current = controller;
+
+    const requestSeq = ++latestRepoReqRef.current;
+    const requestScopeId = tenantScopeId;
+
+    setIsLoadingRepos(true);
+    setRepoLoadStatus("loading");
+    setRepoLoadError(null);
+
+    try {
+      const data = await apiClient.get<any[]>(
+        "/api/v1/repositories",
+        controller ? { signal: controller.signal } : {}
+      );
+      if (
+        !shouldApplyRepoFetchResult(
+          requestSeq,
+          latestRepoReqRef.current,
+          requestScopeId,
+          activeTenantScopeRef.current
+        )
+      ) {
+        return;
+      }
+      if (!Array.isArray(data)) {
+        throw new Error("Unexpected response while loading workspace repositories.");
+      }
+
+      const mapped = mapAndSortRepositories(data);
+      setRepositories(mapped);
+      setRepoLoadStatus("loaded");
+      setRepoLoadError(null);
+      setIsLoadingRepos(false);
+
+      setSelectedRepoId((currentSelected) => {
+        const qRepoId =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("repoId")
+            : null;
+        const savedRepoId =
+          typeof window !== "undefined"
+            ? localStorage.getItem("forgeai_selected_repo_id")
+            : null;
+        const nextId = selectNextRepositoryId(mapped, currentSelected, qRepoId, savedRepoId);
+        if (typeof window !== "undefined") {
+          if (nextId) {
+            localStorage.setItem("forgeai_selected_repo_id", nextId);
+          } else {
+            localStorage.removeItem("forgeai_selected_repo_id");
+          }
+        }
+        return nextId;
+      });
     } catch (err: any) {
+      if (
+        err?.name === "AbortError" ||
+        !shouldApplyRepoFetchResult(
+          requestSeq,
+          latestRepoReqRef.current,
+          requestScopeId,
+          activeTenantScopeRef.current
+        )
+      ) {
+        return;
+      }
       console.warn("Could not fetch authorized repositories:", err);
-    } finally {
+      setRepositories([]);
+      setSelectedRepoId("");
+      setRepoLoadStatus("error");
+      setRepoLoadError(
+        formatUserError(err, "Unable to load repositories for this workspace. Please retry.")
+      );
       setIsLoadingRepos(false);
     }
-  }, []);
+  }, [isTenantLoading, tenantScopeId]);
 
   useEffect(() => {
+    if (repoAbortControllerRef.current) {
+      repoAbortControllerRef.current.abort();
+      repoAbortControllerRef.current = null;
+    }
+    latestRepoReqRef.current += 1;
     setSelectedRepoId("");
     setRepositories([]);
+    setRepoLoadError(null);
+    setRepoLoadStatus("loading");
+    setIsLoadingRepos(true);
     setDocuments([]);
     setShowHistoricalDocs(false);
     setCommitReports([]);
@@ -2208,32 +2266,65 @@ function AiInsightsContent() {
 
         {/* Authorized Repository Selector */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center gap-2 bg-[#0E0E11] border border-[#26262C] rounded-md px-2.5 h-8">
-            <FolderGit2 className="h-3.5 w-3.5 text-zinc-400" />
-            <span className="text-[11px] text-zinc-500">Repository:</span>
-            {isLoadingRepos && repositories.length === 0 ? (
-              <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />
-            ) : (
-              <select
-                aria-label="Authorized Repository Selection"
-                value={selectedRepoId}
-                onChange={(e) => handleSelectRepo(e.target.value)}
-                className="bg-transparent text-xs text-zinc-100 font-medium focus:outline-none cursor-pointer"
-              >
-                {repositories.length === 0 ? (
-                  <option value="" disabled className="bg-[#0E0E11] text-zinc-400">
-                    No repositories connected
-                  </option>
-                ) : (
-                  repositories.map((repo) => (
-                    <option key={repo.id} value={repo.id} className="bg-[#0E0E11] text-zinc-100">
-                      {repo.fullName}
+          {(() => {
+            const repoViewState = deriveRepoSelectorViewState({
+              isLoadingRepos: isLoadingRepos || isTenantLoading,
+              repoLoadStatus,
+              repoLoadError,
+              repositories,
+            });
+            if (repoViewState.showError) {
+              return (
+                <div className="flex items-center gap-2 bg-rose-950/20 border border-rose-900/60 rounded-md px-2.5 h-8 text-xs">
+                  <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                  <span className="text-rose-200 max-w-[260px] truncate" title={repoLoadError || undefined}>
+                    {repoLoadError || "Failed to load repositories for this workspace."}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => fetchRepositories()}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium bg-rose-900/40 hover:bg-rose-900/70 text-rose-100 border border-rose-800/70 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <div className="flex items-center gap-2 bg-[#0E0E11] border border-[#26262C] rounded-md px-2.5 h-8">
+                <FolderGit2 className="h-3.5 w-3.5 text-zinc-400" />
+                <span className="text-[11px] text-zinc-500">Repository:</span>
+                {repoViewState.showLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />
+                ) : repoViewState.showEmpty ? (
+                  <select
+                    aria-label="Authorized Repository Selection"
+                    value=""
+                    disabled
+                    className="bg-transparent text-xs text-zinc-400 font-medium focus:outline-none"
+                  >
+                    <option value="" disabled className="bg-[#0E0E11] text-zinc-400">
+                      No repositories connected
                     </option>
-                  ))
+                  </select>
+                ) : (
+                  <select
+                    aria-label="Authorized Repository Selection"
+                    value={selectedRepoId}
+                    onChange={(e) => handleSelectRepo(e.target.value)}
+                    className="bg-transparent text-xs text-zinc-100 font-medium focus:outline-none cursor-pointer"
+                  >
+                    {repositories.map((repo) => (
+                      <option key={repo.id} value={repo.id} className="bg-[#0E0E11] text-zinc-100">
+                        {repo.fullName}
+                      </option>
+                    ))}
+                  </select>
                 )}
-              </select>
-            )}
-          </div>
+              </div>
+            );
+          })()}
           {selectedRepo && (
             <div className="flex items-center gap-2 bg-[#0E0E11] border border-[#26262C] rounded-md px-2.5 h-8">
               <GitBranch className="h-3.5 w-3.5 text-zinc-400" />

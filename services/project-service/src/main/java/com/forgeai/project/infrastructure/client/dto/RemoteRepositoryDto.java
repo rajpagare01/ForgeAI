@@ -23,6 +23,9 @@ public class RemoteRepositoryDto {
     private String defaultBranch;
     private String htmlUrl;
     private Boolean isPrivate;
+    private String syncStatus;
+    private Instant lastSyncedAt;
+    private String lastError;
     private Instant createdAt;
     private Instant updatedAt;
 }

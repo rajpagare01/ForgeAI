@@ -43,7 +43,12 @@ import {
   DialogClose,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { formatDate } from "@/lib/utils";
+import {
+  formatTestRunTimestamp,
+  hasRecentTestRunFailures,
+  orderAndFilterTestRuns,
+  resolveTestRunTimestamp,
+} from "@/lib/test-run-helpers";
 
 interface TestCaseResult {
   id?: string;
@@ -237,6 +242,8 @@ export default function TestRunsPage() {
             ? `repo-${r.repositoryId.substring(0, 8)}`
             : "Unlinked Repository";
 
+          const runTimestamp = resolveTestRunTimestamp(r);
+
           return {
             id: r.id,
             repositoryId: r.repositoryId,
@@ -244,16 +251,20 @@ export default function TestRunsPage() {
             commitSha: r.headSha || r.commitSha || "main",
             branch: r.headBranch || r.branch || "main",
             prNumber: r.pullRequestNumber ?? r.prNumber ?? undefined,
+            runNumber: r.runNumber ?? null,
+            workflowRunId: r.workflowRunId ?? null,
             status,
             passedCount: passed,
             failedCount: failed,
             skippedCount: skipped,
             totalCount: total,
             durationMs,
-            createdAt: r.runStartedAt || r.createdAt || new Date().toISOString(),
-          } as any;
+            startedAt: r.runStartedAt || r.startedAt || null,
+            runTimestamp,
+            createdAt: runTimestamp || "",
+          } as TestRun;
         });
-        setRuns(mapped);
+        setRuns(orderAndFilterTestRuns(mapped, "ALL"));
       }
     } catch (err: any) {
       console.warn("Failed to load test runs from Gateway:", err);
@@ -564,9 +575,7 @@ export default function TestRunsPage() {
     }
   };
 
-  const filteredRuns = selectedRepoFilter === "ALL"
-    ? runs
-    : runs.filter((r) => (r as any).repositoryId === selectedRepoFilter);
+  const filteredRuns = orderAndFilterTestRuns(runs, selectedRepoFilter);
 
   const totalRuns = filteredRuns.length;
   const passedRuns = filteredRuns.filter((r) => r.status === "PASSED").length;
@@ -576,7 +585,7 @@ export default function TestRunsPage() {
     ? filteredRuns.reduce((acc, r) => acc + (r.durationMs || 0), 0) / totalRuns
     : 0;
   const meanDurationFormatted = (meanDurationMs / 1000).toFixed(1) + "s";
-  const hasRecentFailures = filteredRuns.slice(0, 5).some((r) => r.status === "FAILED");
+  const hasRecentFailures = hasRecentTestRunFailures(filteredRuns);
 
   return (
     <div className="space-y-6">
@@ -795,7 +804,7 @@ export default function TestRunsPage() {
                 <TableHead className="text-xs font-medium text-zinc-400">Status</TableHead>
                 <TableHead className="text-xs font-medium text-zinc-400">Passed / Total</TableHead>
                 <TableHead className="text-xs font-medium text-zinc-400">Duration</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Ingested At</TableHead>
+                <TableHead className="text-xs font-medium text-zinc-400">Started At</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -841,7 +850,7 @@ export default function TestRunsPage() {
                     {run.durationMs && run.durationMs > 0 ? `${(run.durationMs / 1000).toFixed(2)}s` : "—"}
                   </TableCell>
                   <TableCell className="text-xs text-zinc-400 font-mono">
-                    {formatDate(run.createdAt)}
+                    {formatTestRunTimestamp(run.runTimestamp ?? run.createdAt)}
                   </TableCell>
                 </TableRow>
               ))}

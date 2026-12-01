@@ -32,14 +32,18 @@ public class TestRunApplicationService {
     private final OutboxService outboxService;
 
     private UUID resolveWorkspace(UUID workspaceId, UUID organizationId) {
-        if (organizationId != null) return organizationId;
-        if (workspaceId != null) return workspaceId;
+        if (organizationId != null)
+            return organizationId;
+        if (workspaceId != null)
+            return workspaceId;
         throw new IllegalArgumentException("Workspace ID or Organization ID must be provided via tenant context");
     }
 
     private String resolveScope(String scope, UUID organizationId) {
-        if (organizationId != null) return "ORGANIZATION";
-        if (scope != null) return scope;
+        if (organizationId != null)
+            return "ORGANIZATION";
+        if (scope != null)
+            return scope;
         return "PERSONAL";
     }
 
@@ -169,14 +173,27 @@ public class TestRunApplicationService {
     @Transactional(readOnly = true)
     public List<TestRun> listTestRuns(UUID workspaceId, UUID organizationId, UUID repositoryId, String commitSha) {
         UUID effectiveWsId = resolveWorkspace(workspaceId, organizationId);
+        List<TestRun> rawRuns;
         if (commitSha != null && !commitSha.isBlank()) {
-            return testRunRepository.findAllByWorkspaceIdAndCommitSha(effectiveWsId, commitSha.trim());
+            rawRuns = testRunRepository.findAllByWorkspaceIdAndCommitSha(effectiveWsId, commitSha.trim());
+        } else if (repositoryId != null) {
+            rawRuns = testRunRepository.findAllByWorkspaceIdAndRepositoryId(effectiveWsId, repositoryId);
+        } else {
+            rawRuns = testRunRepository.findAllByWorkspaceId(effectiveWsId);
         }
-        if (repositoryId != null) {
-            return testRunRepository.findAllByWorkspaceIdAndRepositoryId(effectiveWsId, repositoryId);
-        }
-        return testRunRepository.findAllByWorkspaceId(effectiveWsId);
+        return rawRuns.stream()
+                .sorted(MOST_RECENT_FIRST)
+                .toList();
     }
+
+    private static final java.util.Comparator<TestRun> MOST_RECENT_FIRST = java.util.Comparator
+            .comparing(
+                    (TestRun r) -> r.getStartedAt() != null ? r.getStartedAt() : r.getCreatedAt(),
+                    java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+            .thenComparing(TestRun::getRunNumber, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+            .thenComparing(TestRun::getWorkflowRunId, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+            .thenComparing(TestRun::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+            .thenComparing(r -> r.getId() != null ? r.getId().toString() : "", java.util.Comparator.naturalOrder());
 
     @Transactional(readOnly = true)
     public List<TestResult> getTestResults(UUID organizationId, UUID runId) {

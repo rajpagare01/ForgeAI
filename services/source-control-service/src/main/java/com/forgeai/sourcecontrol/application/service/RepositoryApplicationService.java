@@ -27,6 +27,9 @@ import java.util.Optional;
 import java.util.UUID;
 import com.forgeai.sourcecontrol.domain.model.Commit;
 import com.forgeai.sourcecontrol.infrastructure.ai.AiServiceClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Application service for repository management.
@@ -69,6 +72,13 @@ public class RepositoryApplicationService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private GitHubInstallationDiscoveryService discoveryService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
 
     public void setDiscoveryService(GitHubInstallationDiscoveryService discoveryService) {
         this.discoveryService = discoveryService;
@@ -147,7 +157,7 @@ public class RepositoryApplicationService {
     @Transactional
     public List<com.forgeai.sourcecontrol.domain.model.PullRequest> listPullRequests(
             UUID organizationId, UUID workspaceId, UUID repositoryId, UUID callerUserId) {
-        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
+        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);
         validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
         if (repositoryId != null) {
             getRepository(organizationId, effectiveWsId, repositoryId, callerUserId);
@@ -189,24 +199,21 @@ public class RepositoryApplicationService {
 
     @Transactional(readOnly = true)
     public List<Repository> listRepositories(UUID organizationId, UUID workspaceId, UUID callerUserId) {
-        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
-        validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
+        ResolvedRepositoryScope resolved = resolveRepositoryScope(organizationId, workspaceId, callerUserId);
         List<Repository> result;
-        if (organizationId != null && !isPersonalWorkspace(effectiveWsId)) {
-            List<Repository> orgRepos = repositoryRepository.findAllByOrganizationId(organizationId);
+        if (resolved.organizationScoped()) {
+            List<Repository> orgRepos = repositoryRepository.findAllByOrganizationId(resolved.organizationId());
             if (!orgRepos.isEmpty()) {
                 result = orgRepos;
             } else {
                 result = java.util.Collections.emptyList();
             }
         } else {
-            List<Repository> wsRepos = repositoryRepository.findAllByWorkspaceId(effectiveWsId);
+            List<Repository> wsRepos = repositoryRepository.findAllByWorkspaceId(resolved.workspaceId());
             if (!wsRepos.isEmpty()) {
                 result = wsRepos.stream()
                         .filter(r -> r.getOrganizationId() == null && "PERSONAL".equalsIgnoreCase(r.getScope()))
                         .toList();
-            } else if (organizationId != null) {
-                result = repositoryRepository.findAllByOrganizationId(organizationId);
             } else {
                 result = java.util.Collections.emptyList();
             }
@@ -231,26 +238,26 @@ public class RepositoryApplicationService {
 
     @Transactional(readOnly = true)
     public Repository getRepository(UUID organizationId, UUID workspaceId, UUID repositoryId, UUID callerUserId) {
-        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
-        validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
-        if (organizationId != null && !isPersonalWorkspace(effectiveWsId)) {
-            var repoOpt = repositoryRepository.findByIdAndOrganizationId(repositoryId, organizationId);
+        ResolvedRepositoryScope resolved = resolveRepositoryScope(organizationId, workspaceId, callerUserId);
+        if (resolved.organizationScoped()) {
+            var repoOpt = repositoryRepository.findByIdAndOrganizationId(repositoryId, resolved.organizationId());
             if (repoOpt.isPresent()) {
                 return repoOpt.get();
             }
         }
-        Repository repo = repositoryRepository.findByIdAndWorkspaceId(repositoryId, effectiveWsId)
-                .or(() -> organizationId != null
-                        ? repositoryRepository.findByIdAndOrganizationId(repositoryId, organizationId)
+        Repository repo = repositoryRepository.findByIdAndWorkspaceId(repositoryId, resolved.workspaceId())
+                .or(() -> resolved.organizationScoped()
+                        ? repositoryRepository.findByIdAndOrganizationId(repositoryId, resolved.organizationId())
                         : java.util.Optional.empty())
                 .orElseThrow(() -> new ResourceNotFoundException("Repository not found: " + repositoryId));
-        if (organizationId == null && (repo.getOrganizationId() != null || !"PERSONAL".equalsIgnoreCase(repo.getScope()))) {
+        if (!resolved.organizationScoped()
+                && (repo.getOrganizationId() != null || !"PERSONAL".equalsIgnoreCase(repo.getScope()))) {
             throw new ResourceNotFoundException("Repository not found: " + repositoryId);
         }
         if (repo.getOrganizationId() == null && !"PERSONAL".equalsIgnoreCase(repo.getScope())) {
             throw new ResourceNotFoundException("Repository not found: " + repositoryId);
         }
-        validateWorkspaceAccess(repo.getWorkspaceId(), organizationId, callerUserId);
+        validateWorkspaceAccess(repo.getWorkspaceId(), resolved.organizationId(), callerUserId);
         return repo;
     }
 
@@ -323,6 +330,9 @@ public class RepositoryApplicationService {
                 .listCommits(repo.getInstallationId(), repo.getFullName(), branch, 30);
 
         List<com.forgeai.sourcecontrol.domain.model.Commit> savedList = new java.util.ArrayList<>();
+        if (commitRepository == null) {
+            return savedList;
+        }
         for (var ghCommit : ghCommits) {
             Optional<com.forgeai.sourcecontrol.domain.model.Commit> existing = commitRepository
                     .findByRepositoryIdAndSha(repo.getId(), ghCommit.sha());
@@ -807,7 +817,7 @@ public class RepositoryApplicationService {
     public List<GitHubRepositoryMetadata> listAvailableRepositories(UUID organizationId, UUID workspaceId,
             UUID callerUserId) {
         requireTenantOrWorkspace(organizationId, workspaceId);
-        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
+        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);
         validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
         gitHubAppConfig.requireConfigured();
 
@@ -822,22 +832,17 @@ public class RepositoryApplicationService {
     /**
      * Connects a repository to this ForgeAI organization or workspace.
      */
-    @Transactional
     public Repository connectRepository(UUID organizationId, String fullName) {
         return connectRepository(organizationId, null, fullName);
     }
 
-    @Transactional
     public Repository connectRepository(UUID organizationId, UUID workspaceId, String fullName) {
         return connectRepository(organizationId, workspaceId, fullName,
                 com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId());
     }
 
-    @Transactional
     public Repository connectRepository(UUID organizationId, UUID workspaceId, String fullName, UUID callerUserId) {
-        requireTenantOrWorkspace(organizationId, workspaceId);
-        UUID targetWorkspaceId = workspaceId != null ? workspaceId : organizationId;
-        validateWorkspaceAccess(targetWorkspaceId, organizationId, callerUserId);
+        ResolvedRepositoryScope resolved = resolveRepositoryScope(organizationId, workspaceId, callerUserId);
         gitHubAppConfig.requireConfigured();
 
         if (fullName == null || fullName.isBlank() || !fullName.contains("/")) {
@@ -845,68 +850,78 @@ public class RepositoryApplicationService {
                     "fullName must be in 'owner/repo' format, e.g. 'acme/my-service'");
         }
 
-        UUID targetOrg = organizationId;
-        UUID targetWs = targetWorkspaceId;
-        String scope = (targetOrg != null) ? "ORGANIZATION" : "PERSONAL";
-        if ("ORGANIZATION".equals(scope)) {
-            targetWs = targetOrg;
-        } else {
-            targetOrg = null;
-        }
+        UUID targetOrg = resolved.organizationId();
+        UUID targetWs = resolved.workspaceId();
+        String scope = resolved.scope();
 
-        GitHubInstallation installation = getClaimedInstallation(organizationId, workspaceId, callerUserId);
+        GitHubInstallation installation = getClaimedInstallation(targetOrg, targetWs, callerUserId);
 
         // Fetch authoritative metadata from GitHub and verify access
         GitHubRepositoryMetadata ghRepo = gitHubAppClient.getVerifiedRepository(
                 installation.getInstallationId(), fullName);
 
-        // Duplicate check and idempotent reconciliation
+        Repository savedLink = executeInNewTransaction(() -> persistRepositoryLink(
+                resolved, installation, ghRepo, fullName));
+
+        return performInitialSync(savedLink, resolved, callerUserId);
+    }
+
+    private Repository persistRepositoryLink(
+            ResolvedRepositoryScope resolved,
+            GitHubInstallation installation,
+            GitHubRepositoryMetadata ghRepo,
+            String requestedFullName) {
+        UUID targetOrg = resolved.organizationId();
+        UUID targetWs = resolved.workspaceId();
+        String scope = resolved.scope();
+
         Optional<Repository> existing = repositoryRepository.findByGithubRepoId(ghRepo.id());
         if (existing.isPresent()) {
             Repository existingRepo = existing.get();
-            boolean isOwner = false;
-            if (existingRepo.getInstallationId() != null
-                    && existingRepo.getInstallationId().equals(installation.getInstallationId())) {
-                isOwner = true;
-            } else if ("ORGANIZATION".equalsIgnoreCase(existingRepo.getScope())) {
-                isOwner = organizationId != null && organizationId.equals(existingRepo.getOrganizationId());
-            } else if ("PERSONAL".equalsIgnoreCase(existingRepo.getScope())) {
-                isOwner = organizationId == null && (existingRepo.getWorkspaceId() == null
-                        || (targetWorkspaceId != null && targetWorkspaceId.equals(existingRepo.getWorkspaceId())));
+            boolean isOwner;
+            if (resolved.organizationScoped()) {
+                isOwner = targetOrg != null
+                        && targetOrg.equals(existingRepo.getOrganizationId())
+                        && !"PERSONAL".equalsIgnoreCase(existingRepo.getScope());
+            } else {
+                boolean samePersonalWorkspace = targetWs != null
+                        && targetWs.equals(existingRepo.getWorkspaceId())
+                        && existingRepo.getOrganizationId() == null
+                        && ("PERSONAL".equalsIgnoreCase(existingRepo.getScope()) || existingRepo.getScope() == null);
+                boolean legacyUnassigned = existingRepo.getWorkspaceId() == null
+                        && existingRepo.getOrganizationId() == null
+                        && existingRepo.getInstallationId() != null
+                        && existingRepo.getInstallationId().equals(installation.getInstallationId());
+                isOwner = samePersonalWorkspace || legacyUnassigned;
             }
-            if (isOwner) {
-                existingRepo.setOrganizationId(targetOrg);
-                existingRepo.setWorkspaceId(targetWs);
-                existingRepo.setScope(scope);
-                existingRepo.setName(ghRepo.name());
-                existingRepo.setFullName(ghRepo.fullName());
-                existingRepo.setDefaultBranch(ghRepo.defaultBranch());
-                existingRepo.setIsPrivate(ghRepo.isPrivate());
-                existingRepo.setInstallationId(installation.getInstallationId());
-                existingRepo.setUpdatedAt(Instant.now());
-                Repository updated = repositoryRepository.save(existingRepo);
-                if (updated == null) {
-                    updated = existingRepo;
-                }
-                log.info(
-                        "[GitHub] Idempotently reconciled repository: id={}, fullName={}, githubRepoId={}, orgId={}, wsId={}",
-                        updated.getId(), updated.getFullName(), updated.getGithubRepoId(), targetOrg, targetWs);
+            if (!isOwner) {
+                throw new DuplicateResourceException(
+                        "Repository '" + requestedFullName + "' (GitHub ID " + ghRepo.id()
+                                + ") is already connected to another organization or workspace.");
+            }
 
-                try {
-                    syncCommits(organizationId, targetWs, updated.getId(), updated.getDefaultBranch());
-                    syncPullRequests(organizationId, targetWs, updated.getId());
-                    reconcileRepository(organizationId, targetWs, updated.getId(), updated.getDefaultBranch());
-                    return getRepository(organizationId, targetWs, updated.getId(), callerUserId);
-                } catch (Exception syncEx) {
-                    log.warn("[GitHub] Initial sync deferred for repo {}: {}", updated.getFullName(), syncEx.getMessage());
-                    return updated;
-                }
+            existingRepo.setOrganizationId(targetOrg);
+            existingRepo.setWorkspaceId(targetWs);
+            existingRepo.setScope(scope);
+            existingRepo.setName(ghRepo.name());
+            existingRepo.setFullName(ghRepo.fullName());
+            existingRepo.setDefaultBranch(ghRepo.defaultBranch());
+            existingRepo.setIsPrivate(ghRepo.isPrivate());
+            existingRepo.setInstallationId(installation.getInstallationId());
+            existingRepo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING);
+            existingRepo.setLastError(null);
+            existingRepo.setUpdatedAt(Instant.now());
+            Repository updated = repositoryRepository.save(existingRepo);
+            if (updated == null) {
+                updated = existingRepo;
             }
-            throw new DuplicateResourceException(
-                    "Repository '" + fullName + "' (GitHub ID " + ghRepo.id()
-                            + ") is already connected to another organization or workspace.");
+            log.info(
+                    "[GitHub] Idempotently reconciled repository: id={}, fullName={}, githubRepoId={}, orgId={}, wsId={}, scope={}",
+                    updated.getId(), updated.getFullName(), updated.getGithubRepoId(), targetOrg, targetWs, scope);
+            return updated;
         }
 
+        Instant now = Instant.now();
         Repository repo = Repository.builder()
                 .organizationId(targetOrg)
                 .workspaceId(targetWs)
@@ -917,38 +932,87 @@ public class RepositoryApplicationService {
                 .fullName(ghRepo.fullName())
                 .defaultBranch(ghRepo.defaultBranch())
                 .isPrivate(ghRepo.isPrivate())
-                .syncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED)
-                .lastSyncedAt(Instant.now())
-                .createdAt(Instant.now())
-                .updatedAt(Instant.now())
+                .syncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING)
+                .lastSyncedAt(null)
+                .lastError(null)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
 
         Repository saved = repositoryRepository.save(repo);
+        if (saved == null) {
+            saved = repo;
+        }
 
         RepositoryConnectedEvent event = RepositoryConnectedEvent.builder()
                 .repositoryId(saved.getId())
-                .organizationId(organizationId)
-                .workspaceId(organizationId != null ? organizationId : targetWorkspaceId)
-                .scope(organizationId != null ? "ORGANIZATION" : "PERSONAL")
+                .organizationId(targetOrg)
+                .workspaceId(targetWs)
+                .scope(scope)
                 .githubRepoId(saved.getGithubRepoId())
                 .fullName(saved.getFullName())
                 .defaultBranch(saved.getDefaultBranch())
-                .timestamp(Instant.now())
+                .timestamp(now)
                 .build();
 
-        outboxService.publish(event, "connect-" + saved.getId(), "Repository", saved.getId().toString());
-        log.info("[GitHub] Connected repository: id={}, fullName={}, githubRepoId={}, orgId={}, wsId={}",
-                saved.getId(), saved.getFullName(), saved.getGithubRepoId(), organizationId, targetWorkspaceId);
+        outboxService.publish(event, "connect-" + saved.getId(), "Repository", String.valueOf(saved.getId()));
+        log.info("[GitHub] Connected repository: id={}, fullName={}, githubRepoId={}, orgId={}, wsId={}, scope={}",
+                saved.getId(), saved.getFullName(), saved.getGithubRepoId(), targetOrg, targetWs, scope);
+        return saved;
+    }
 
-        try {
-            syncCommits(organizationId, targetWs, saved.getId(), saved.getDefaultBranch());
-            syncPullRequests(organizationId, targetWs, saved.getId());
-            reconcileRepository(organizationId, targetWs, saved.getId(), saved.getDefaultBranch());
-            return getRepository(organizationId, targetWs, saved.getId(), callerUserId);
-        } catch (Exception syncEx) {
-            log.warn("[GitHub] Initial sync deferred for repo {}: {}", saved.getFullName(), syncEx.getMessage());
+    private Repository performInitialSync(
+            Repository saved,
+            ResolvedRepositoryScope resolved,
+            UUID callerUserId) {
+        if (saved.getId() == null) {
             return saved;
         }
+        try {
+            return executeInNewTransaction(() -> {
+                syncCommits(resolved.organizationId(), resolved.workspaceId(), saved.getId(), saved.getDefaultBranch());
+                syncPullRequests(resolved.organizationId(), resolved.workspaceId(), saved.getId());
+                com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO syncResult =
+                        reconcileRepository(resolved.organizationId(), resolved.workspaceId(), saved.getId(), saved.getDefaultBranch());
+                Repository latest = getRepository(resolved.organizationId(), resolved.workspaceId(), saved.getId(), callerUserId);
+                if (syncResult != null && syncResult.getSyncStatus() != null) {
+                    latest.setSyncStatus(syncResult.getSyncStatus());
+                    latest.setLastError(syncResult.getLastError());
+                    if (syncResult.getLastSyncedAt() != null) {
+                        latest.setLastSyncedAt(syncResult.getLastSyncedAt());
+                    }
+                }
+                return latest;
+            });
+        } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+            log.warn("[GitHub] Initial sync deferred (rate limited) for repo {}: {}", saved.getFullName(), rateEx.getMessage());
+            return persistInitialSyncOutcome(
+                    saved,
+                    com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING,
+                    truncateSyncError("Initial sync pending due to GitHub rate limit: " + rateEx.getMessage()));
+        } catch (Exception syncEx) {
+            log.warn("[GitHub] Initial sync failed for repo {}: {}", saved.getFullName(), syncEx.getMessage());
+            return persistInitialSyncOutcome(
+                    saved,
+                    com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED,
+                    truncateSyncError(syncEx.getMessage() != null ? syncEx.getMessage() : "Initial synchronization failed"));
+        }
+    }
+
+    private Repository persistInitialSyncOutcome(
+            Repository saved,
+            com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus status,
+            String errorMessage) {
+        return executeInNewTransaction(() -> {
+            Repository target = (saved.getId() != null
+                    ? repositoryRepository.findById(saved.getId()).orElse(saved)
+                    : saved);
+            target.setSyncStatus(status);
+            target.setLastError(errorMessage);
+            target.setUpdatedAt(Instant.now());
+            Repository persisted = repositoryRepository.save(target);
+            return persisted != null ? persisted : target;
+        });
     }
 
     @Transactional
@@ -982,7 +1046,7 @@ public class RepositoryApplicationService {
 
     @Transactional
     public GitHubInstallation getClaimedInstallation(UUID organizationId, UUID workspaceId, UUID callerUserId) {
-        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
+        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);
         validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
         boolean personalWs = isPersonalWorkspace(effectiveWsId);
         Optional<GitHubInstallation> opt;
@@ -1105,7 +1169,8 @@ public class RepositoryApplicationService {
         }
 
         if (status != com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCING &&
-                status != com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED) {
+                status != com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED &&
+                status != com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING) {
             if (repo.getLatestObservedSha() != null &&
                     !repo.getLatestObservedSha().isBlank() &&
                     !repo.getLatestObservedSha().equals(repo.getLatestIndexedSha())) {
@@ -1278,6 +1343,7 @@ public class RepositoryApplicationService {
         } else {
             repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED);
             repo.setLastSyncedAt(Instant.now());
+            repo.setLastError(null);
         }
 
         repositoryRepository.save(repo);
@@ -1337,6 +1403,39 @@ public class RepositoryApplicationService {
     // Helpers
     // -------------------------------------------------------------------------
 
+    private record ResolvedRepositoryScope(
+            UUID organizationId,
+            UUID workspaceId,
+            String scope,
+            boolean organizationScoped) {}
+
+    private ResolvedRepositoryScope resolveRepositoryScope(UUID organizationId, UUID workspaceId, UUID callerUserId) {
+        UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);
+        validateWorkspaceAccess(effectiveWsId, organizationId, callerUserId);
+        boolean orgScoped = organizationId != null && !isPersonalWorkspace(effectiveWsId);
+        if (orgScoped) {
+            return new ResolvedRepositoryScope(organizationId, organizationId, "ORGANIZATION", true);
+        }
+        return new ResolvedRepositoryScope(null, effectiveWsId, "PERSONAL", false);
+    }
+
+    private <T> T executeInNewTransaction(java.util.function.Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template.execute(status -> action.get());
+    }
+
+    private static String truncateSyncError(String message) {
+        if (message == null || message.isBlank()) {
+            return "Synchronization failed";
+        }
+        String trimmed = message.trim();
+        return trimmed.length() > 1000 ? trimmed.substring(0, 1000) : trimmed;
+    }
+
     private void requireTenant(UUID organizationId) {
         if (organizationId == null) {
             throw new IllegalArgumentException("Organization ID must be provided via tenant context");
@@ -1353,6 +1452,13 @@ public class RepositoryApplicationService {
     }
 
     private UUID resolveEffectiveWorkspaceId(UUID organizationId, UUID workspaceId) {
+        return resolveEffectiveWorkspaceId(
+                organizationId,
+                workspaceId,
+                com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId());
+    }
+
+    private UUID resolveEffectiveWorkspaceId(UUID organizationId, UUID workspaceId, UUID callerUserId) {
         String scope = com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getWorkspaceScope();
         if (organizationId != null) {
             if (workspaceId != null) {
@@ -1381,6 +1487,9 @@ public class RepositoryApplicationService {
                                     + workspaceId);
                 }
             }
+            if (isPersonalWorkspace(workspaceId)) {
+                return workspaceId;
+            }
             if (!isPersonalWorkspace(workspaceId) || "ORGANIZATION".equalsIgnoreCase(scope)) {
                 return organizationId;
             }
@@ -1389,13 +1498,11 @@ public class RepositoryApplicationService {
         if (workspaceId != null) {
             return workspaceId;
         }
-        if (organizationId != null) {
-            return organizationId;
-        }
-        if (com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId() != null
-                && workspaceRepository != null) {
-            var personalWs = workspaceRepository.findByOwnerUserIdAndType(
-                    com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId(), "PERSONAL");
+        UUID effectiveUserId = callerUserId != null
+                ? callerUserId
+                : com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId();
+        if (effectiveUserId != null && workspaceRepository != null) {
+            var personalWs = workspaceRepository.findByOwnerUserIdAndType(effectiveUserId, "PERSONAL");
             if (personalWs.isPresent()) {
                 return personalWs.get().getId();
             }

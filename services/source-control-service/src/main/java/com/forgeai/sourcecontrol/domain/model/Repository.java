@@ -32,4 +32,20 @@ public class Repository {
     private String lastDeliveryId;
     private Instant createdAt;
     private Instant updatedAt;
+
+    /**
+     * Explicit connection sync outcome summary for UI and API callers:
+     * {@code COMPLETED} only after verified sync completion, {@code PENDING} while
+     * initial/deferred sync is in flight, and {@code FAILED} when sync failed.
+     */
+    public String getSyncOutcome() {
+        if (syncStatus == null) {
+            return "PENDING";
+        }
+        return switch (syncStatus) {
+            case SYNCED -> "COMPLETED";
+            case FAILED, INACCESSIBLE, DISCONNECTED -> "FAILED";
+            case PENDING, SYNCING, STALE -> "PENDING";
+        };
+    }
 }

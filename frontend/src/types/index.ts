@@ -160,7 +160,9 @@ export interface Repository {
   webhookInstalled: boolean;
   openPullRequestsCount: number;
   lastSyncAt: string;
-  syncStatus?: "SYNCED" | "SYNCING" | "STALE" | "FAILED" | "INACCESSIBLE" | "DISCONNECTED" | string;
+  lastSyncedAt?: string | null;
+  syncStatus?: "PENDING" | "SYNCED" | "SYNCING" | "STALE" | "FAILED" | "INACCESSIBLE" | "DISCONNECTED" | string;
+  syncOutcome?: "COMPLETED" | "PENDING" | "FAILED" | string;
   latestObservedSha?: string | null;
   latestIndexedSha?: string | null;
   lastError?: string | null;
@@ -205,16 +207,21 @@ export interface TestSuite {
 
 export interface TestRun {
   id: string;
+  repositoryId?: string;
   repositoryFullName: string;
   commitSha: string;
   branch: string;
   prNumber?: number;
+  runNumber?: number | null;
+  workflowRunId?: number | null;
   status: "PASSED" | "FAILED" | "RUNNING" | "QUEUED";
   passedCount: number;
   failedCount: number;
   skippedCount: number;
   totalCount: number;
   durationMs: number;
+  startedAt?: string | null;
+  runTimestamp?: string | null;
   createdAt: string;
   suites?: TestSuite[];
 }
@@ -477,6 +484,9 @@ export interface ProjectTraceabilityResponse {
     repositoryId: string;
     repositoryName: string;
     createdAt: string;
+    syncStatus?: string | null;
+    lastSyncedAt?: string | null;
+    lastError?: string | null;
   }>;
   links: Array<{
     id: string;

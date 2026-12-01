@@ -5,9 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatDate(dateString: string): string {
+export function formatDate(dateString?: string | null): string {
+  if (!dateString || !dateString.trim()) {
+    return "Unknown date";
+  }
   try {
-    const d = new Date(dateString);
+    const parsed = Date.parse(dateString);
+    if (!Number.isFinite(parsed)) {
+      return "Unknown date";
+    }
+    const d = new Date(parsed);
     return d.toLocaleDateString("en-US", {
       month: "short",
       day: "numeric",
@@ -15,7 +22,7 @@ export function formatDate(dateString: string): string {
       minute: "2-digit",
     });
   } catch {
-    return dateString;
+    return "Unknown date";
   }
 }
 

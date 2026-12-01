@@ -350,9 +350,9 @@ public class TraceabilityAggregationService {
         // 7. Compute deterministic ProjectHealth from authoritative downstream intelligence
         ProjectHealth projectHealth = computeProjectHealth(requirements, tasks, chains, allGaps, allPrs, allAnalyses, testRunsBySha);
 
-        // 8. Map repositories and links
+        // 8. Map repositories and links (enriching with authoritative source-control sync status when available)
         List<ProjectRepositoryLinkDto> repoDtos = repoLinks.stream()
-                .map(ProjectRepositoryLinkDto::from)
+                .map(rl -> ProjectRepositoryLinkDto.from(rl, repoDetails.get(rl.getRepositoryId())))
                 .collect(Collectors.toList());
 
         List<TraceabilityLinkDto> linkDtos = persistedLinks.stream()
@@ -951,14 +951,40 @@ public class TraceabilityAggregationService {
             if (!organizationId.equals(project.getOrganizationId())) {
                 return Collections.emptyList();
             }
+            Map<UUID, RemoteRepositoryDto> remoteById = fetchAuthoritativeRepositoriesMap(
+                    project.getWorkspaceId(), organizationId);
             return projectRepositoryLinkRepository.findByProjectId(organizationId, projectId).stream()
-                    .map(ProjectRepositoryLinkDto::from)
+                    .map(rl -> ProjectRepositoryLinkDto.from(rl, remoteById.get(rl.getRepositoryId())))
                     .collect(Collectors.toList());
         }
         verifyPersonalProjectOwnership(project, userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
+        Map<UUID, RemoteRepositoryDto> remoteById = fetchAuthoritativeRepositoriesMap(
+                project.getWorkspaceId(), null);
         return projectRepositoryLinkRepository.findByProjectId(projectId).stream()
-                .map(ProjectRepositoryLinkDto::from)
+                .map(rl -> ProjectRepositoryLinkDto.from(rl, remoteById.get(rl.getRepositoryId())))
                 .collect(Collectors.toList());
+    }
+
+    private Map<UUID, RemoteRepositoryDto> fetchAuthoritativeRepositoriesMap(UUID workspaceId, UUID organizationId) {
+        if (sourceControlClient == null) {
+            return Collections.emptyMap();
+        }
+        try {
+            List<RemoteRepositoryDto> repos = sourceControlClient.listRepositories(workspaceId, organizationId);
+            if (repos == null || repos.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            Map<UUID, RemoteRepositoryDto> byId = new HashMap<>();
+            for (RemoteRepositoryDto repo : repos) {
+                if (repo != null && repo.getId() != null) {
+                    byId.put(repo.getId(), repo);
+                }
+            }
+            return byId;
+        } catch (Exception e) {
+            log.warn("Could not enrich project repository links with source-control sync status: {}", e.getMessage());
+            return Collections.emptyMap();
+        }
     }
 
     public Project resolveProject(UUID organizationId, UUID projectId, UUID userId) {

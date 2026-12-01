@@ -24,9 +24,11 @@ import { useTenant } from "@/lib/tenant-context";
 import { apiClient } from "@/lib/api-client";
 import {
   ProjectTraceabilityResponse,
+  Repository,
   TraceabilitySnapshot,
   TraceabilityGap,
 } from "@/types";
+import { resolveProjectRepoSyncPresentation } from "@/lib/repository-sync-helpers";
 
 function TraceabilityMatrixContent() {
   const params = useParams();
@@ -36,6 +38,7 @@ function TraceabilityMatrixContent() {
   const [traceData, setTraceData] = useState<ProjectTraceabilityResponse | null>(null);
   const [snapshots, setSnapshots] = useState<TraceabilitySnapshot[]>([]);
   const [repositories, setRepositories] = useState<any[]>([]);
+  const [authoritativeRepos, setAuthoritativeRepos] = useState<Record<string, Repository>>({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSnapshotting, setIsSnapshotting] = useState<boolean>(false);
@@ -53,11 +56,13 @@ function TraceabilityMatrixContent() {
     }
     setIsLoading(true);
     setErrorMessage(null);
+    setAuthoritativeRepos({});
     try {
-      const [traceResp, snapResp, repoResp] = await Promise.allSettled([
+      const [traceResp, snapResp, repoResp, scRepoResp] = await Promise.allSettled([
         apiClient.getProjectTraceability<ProjectTraceabilityResponse>(projectId),
         apiClient.listTraceabilitySnapshots<TraceabilitySnapshot[]>(projectId),
         apiClient.listProjectRepositories<any[]>(projectId),
+        apiClient.get<Repository[]>("/api/v1/repositories"),
       ]);
 
       if (traceResp.status === "fulfilled") {
@@ -85,6 +90,18 @@ function TraceabilityMatrixContent() {
         setRepositories(repoResp.value);
       } else {
         setRepositories([]);
+      }
+
+      if (scRepoResp.status === "fulfilled" && Array.isArray(scRepoResp.value)) {
+        const nextMap: Record<string, Repository> = {};
+        for (const r of scRepoResp.value) {
+          if (r && r.id) {
+            nextMap[r.id] = r;
+          }
+        }
+        setAuthoritativeRepos(nextMap);
+      } else {
+        setAuthoritativeRepos({});
       }
     } catch (err: any) {
       setTraceData(null);
@@ -589,27 +606,49 @@ function TraceabilityMatrixContent() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {(traceData?.repositories || repositories).map((repo: any) => (
-                <div
-                  key={repo.id || repo.repositoryId}
-                  className="p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11] space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <GitBranch className="h-4 w-4 text-zinc-400" />
-                      <span className="font-medium text-sm text-zinc-200">
-                        {repo.repositoryName || repo.name || "Connected Repository"}
-                      </span>
+              {(traceData?.repositories || repositories).map((repo: any) => {
+                const syncInfo = resolveProjectRepoSyncPresentation(repo, authoritativeRepos);
+                const badgeClass =
+                  syncInfo.tone === "emerald"
+                    ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                    : syncInfo.tone === "rose"
+                      ? "text-rose-400 border-rose-900 bg-rose-950/20"
+                      : syncInfo.tone === "amber"
+                        ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                        : syncInfo.tone === "sky"
+                          ? "text-sky-400 border-sky-900 bg-sky-950/20"
+                          : "text-zinc-400 border-zinc-700 bg-zinc-900/40";
+                return (
+                  <div
+                    key={repo.id || repo.repositoryId}
+                    className="p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <GitBranch className="h-4 w-4 text-zinc-400 shrink-0" />
+                        <span className="font-medium text-sm text-zinc-200 truncate">
+                          {repo.repositoryName || repo.name || "Connected Repository"}
+                        </span>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className={`font-mono text-[10px] shrink-0 ${badgeClass}`}
+                        title={syncInfo.lastError || undefined}
+                      >
+                        {syncInfo.label}
+                      </Badge>
                     </div>
-                    <Badge variant="outline" className="font-mono text-[10px] text-emerald-400 border-emerald-900">
-                      SYNCED
-                    </Badge>
+                    <div className="text-[11px] text-zinc-500 font-mono">
+                      Repository ID: {repo.repositoryId || repo.id}
+                    </div>
+                    {syncInfo.lastError && syncInfo.tone === "rose" && (
+                      <div className="text-[11px] text-rose-400/90 font-mono truncate" title={syncInfo.lastError}>
+                        {syncInfo.lastError}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[11px] text-zinc-500 font-mono">
-                    Repository ID: {repo.repositoryId || repo.id}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )
