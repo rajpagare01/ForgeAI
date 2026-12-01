@@ -299,7 +299,7 @@ async def test_zero_secret_leakage():
     assert "[REDACTED]" in sanitized
 
     # 3. Outbound email alert redacts raw secrets in HTML and text bodies
-    email_notifier = EmailNotificationService()  # Unconfigured SMTP -> LOGGED_DRY_RUN
+    email_notifier = EmailNotificationService(enabled=False, smtp_host="")  # Unconfigured SMTP -> LOGGED_DRY_RUN
     findings = [
         {
             "category": "SECRET_LEAK",
@@ -614,8 +614,8 @@ async def test_push_triggered_commit_report_and_alert_email(test_setup):
     system_design_doc = docs[0]
     assert system_design_doc.doc_type == "SYSTEM_DESIGN"
 
-    # Trigger Email Notification
-    email_notifier = EmailNotificationService()
+    # Trigger Email Notification (explicit dry-run in offline test)
+    email_notifier = EmailNotificationService(enabled=False, smtp_host="")
     alert_sent, alert_status, recipient = await email_notifier.send_commit_alert_email(
         to_email="committer@forgeai.dev",
         repo_name="PushGuardRepo",
@@ -867,4 +867,177 @@ def test_router_validate_post_pr_test_execution_with_empty_executed_tests():
         assert data["metrics"]["recommended_count"] == 1
         assert data["metrics"]["executed_count"] == 1
         mock_repo_inst.save_analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_email_notification_service_dry_run_when_disabled_even_with_smtp_host():
+    from unittest.mock import patch
+
+    notifier = EmailNotificationService(
+        smtp_host="smtp.resend.com",
+        smtp_port=587,
+        smtp_user="resend",
+        smtp_password="re_dummy_password",
+        from_email="onboarding@resend.dev",
+        use_tls=True,
+        enabled=False,
+    )
+    with patch("app.infrastructure.notifications.email_notifier.smtplib.SMTP") as mock_smtp:
+        sent, status, recipient = await notifier.send_commit_alert_email(
+            to_email="dev@example.com",
+            repo_name="rajpagare01/ForgeAI",
+            commit_sha="1b3d3d7a",
+            status="CRITICAL_ALERT",
+            secrets_detected=1,
+        )
+    assert sent is True
+    assert status == "LOGGED_DRY_RUN"
+    assert recipient == "dev@example.com"
+    mock_smtp.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_email_notification_service_sends_via_smtp_with_starttls_and_secret_redaction(monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ALERT_FALLBACK_EMAIL", "owner@example.com")
+    raw_secret = "AKIA" + "IOSFODNN7EXAMPLE"
+
+    smtp_instance = MagicMock()
+    smtp_cm = MagicMock()
+    smtp_cm.__enter__.return_value = smtp_instance
+    smtp_cm.__exit__.return_value = False
+
+    notifier = EmailNotificationService(
+        smtp_host="smtp.resend.com",
+        smtp_port=587,
+        smtp_user="resend",
+        smtp_password="re_dummy_password",
+        from_email="onboarding@resend.dev",
+        use_tls=True,
+        enabled=True,
+    )
+
+    with patch("app.infrastructure.notifications.email_notifier.smtplib.SMTP", return_value=smtp_cm) as mock_smtp:
+        sent, status, recipient = await notifier.send_commit_alert_email(
+            to_email="12345+dev@users.noreply.github.com",
+            repo_name="rajpagare01/ForgeAI",
+            commit_sha="1b3d3d7abcdef",
+            branch_ref="main",
+            author_name="Dev",
+            risk_score=92.0,
+            status="CRITICAL_ALERT",
+            secrets_detected=1,
+            findings=[{
+                "severity": "CRITICAL",
+                "category": "SECRET_LEAK",
+                "title": "Exposed AWS Key",
+                "file_path": "config.py",
+                "line_number": 5,
+                "evidence": f'AWS_ACCESS_KEY_ID = "{raw_secret}"',
+                "remediation": "Rotate key immediately.",
+            }],
+        )
+
+    assert sent is True
+    assert status == "SENT"
+    assert recipient == "owner@example.com"
+    assert notifier.last_error is None
+    mock_smtp.assert_called_once_with("smtp.resend.com", 587, timeout=10)
+    smtp_instance.starttls.assert_called_once()
+    smtp_instance.login.assert_called_once_with("resend", "re_dummy_password")
+    smtp_instance.send_message.assert_called_once()
+    sent_msg = smtp_instance.send_message.call_args.args[0]
+    assert sent_msg["From"] == "onboarding@resend.dev"
+    assert sent_msg["To"] == "owner@example.com"
+    body_dump = sent_msg.as_string()
+    assert raw_secret not in body_dump
+
+
+@pytest.mark.asyncio
+async def test_email_notification_service_handles_smtp_failure_cleanly():
+    import smtplib
+    from unittest.mock import patch
+
+    notifier = EmailNotificationService(
+        smtp_host="smtp.resend.com",
+        smtp_port=587,
+        smtp_user="resend",
+        smtp_password="bad_password",
+        from_email="onboarding@resend.dev",
+        use_tls=True,
+        enabled=True,
+    )
+
+    with patch(
+        "app.infrastructure.notifications.email_notifier.smtplib.SMTP",
+        side_effect=smtplib.SMTPAuthenticationError(535, b"Authentication failed"),
+    ):
+        sent, status, recipient = await notifier.send_commit_alert_email(
+            to_email="owner@example.com",
+            repo_name="rajpagare01/ForgeAI",
+            commit_sha="1b3d3d7",
+            status="CRITICAL_ALERT",
+            secrets_detected=1,
+        )
+
+    assert sent is False
+    assert status == "FAILED"
+    assert recipient == "owner@example.com"
+    assert notifier.last_error is not None
+    assert "Authentication failed" in notifier.last_error
+
+
+def test_notifications_test_email_endpoint_reflects_enabled_and_smtp_status(monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.core.config import settings
+
+    client = TestClient(app)
+    org_id = uuid4()
+
+    # 1. Disabled -> LOGGED_DRY_RUN and smtp_configured=False even when SMTP_HOST exists
+    monkeypatch.setattr(settings, "ENABLE_EMAIL_ALERTS", False)
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.resend.com")
+    res_disabled = client.post(
+        "/api/v1/ai/notifications/test-email",
+        json={"to_email": "owner@example.com"},
+        headers={"X-Org-Id": str(org_id), "X-ForgeAI-Internal": "attested"},
+    )
+    assert res_disabled.status_code == 200
+    body_disabled = res_disabled.json()
+    assert body_disabled["alert_sent"] is True
+    assert body_disabled["alert_status"] == "LOGGED_DRY_RUN"
+    assert body_disabled["email_alerts_enabled"] is False
+    assert body_disabled["smtp_configured"] is False
+
+    # 2. Enabled + SMTP_HOST -> sends via SMTP and reports smtp_configured=True
+    monkeypatch.setattr(settings, "ENABLE_EMAIL_ALERTS", True)
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.resend.com")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USER", "resend")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "re_dummy_password")
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "onboarding@resend.dev")
+
+    smtp_instance = MagicMock()
+    smtp_cm = MagicMock()
+    smtp_cm.__enter__.return_value = smtp_instance
+    smtp_cm.__exit__.return_value = False
+
+    with patch("app.infrastructure.notifications.email_notifier.smtplib.SMTP", return_value=smtp_cm):
+        res_enabled = client.post(
+            "/api/v1/ai/notifications/test-email",
+            json={"to_email": "owner@example.com"},
+            headers={"X-Org-Id": str(org_id), "X-ForgeAI-Internal": "attested"},
+        )
+    assert res_enabled.status_code == 200
+    body_enabled = res_enabled.json()
+    assert body_enabled["alert_sent"] is True
+    assert body_enabled["alert_status"] == "SENT"
+    assert body_enabled["email_alerts_enabled"] is True
+    assert body_enabled["smtp_configured"] is True
+    assert body_enabled["smtp_host"] == "smtp.resend.com"
+
 

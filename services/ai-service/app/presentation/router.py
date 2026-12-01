@@ -2653,8 +2653,10 @@ async def send_test_alert_email(
         "alert_sent": sent,
         "alert_status": status,
         "recipient": recipient,
-        "smtp_configured": bool(email_notifier.smtp_host),
+        "email_alerts_enabled": bool(email_notifier.enabled),
+        "smtp_configured": bool(email_notifier.enabled and email_notifier.smtp_host),
         "smtp_host": email_notifier.smtp_host or None,
+        "error": email_notifier.last_error,
     }
 
 

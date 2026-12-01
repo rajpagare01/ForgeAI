@@ -34,13 +34,18 @@ class EmailNotificationService:
         smtp_password: Optional[str] = None,
         from_email: Optional[str] = None,
         use_tls: Optional[bool] = None,
+        enabled: Optional[bool] = None,
     ):
+        self.enabled = bool(
+            enabled if enabled is not None else getattr(settings, "ENABLE_EMAIL_ALERTS", False)
+        )
         self.smtp_host = smtp_host if smtp_host is not None else settings.SMTP_HOST
         self.smtp_port = smtp_port if smtp_port is not None else settings.SMTP_PORT
         self.smtp_user = smtp_user if smtp_user is not None else settings.SMTP_USER
         self.smtp_password = smtp_password if smtp_password is not None else settings.SMTP_PASSWORD
         self.from_email = from_email if from_email is not None else settings.SMTP_FROM_EMAIL
         self.use_tls = use_tls if use_tls is not None else settings.SMTP_USE_TLS
+        self.last_error: Optional[str] = None
 
     def _resolve_deliverable_recipient(self, to_email: Optional[str]) -> str:
         candidate = (to_email or "").strip()
@@ -220,10 +225,14 @@ System Design Doc ID: {str(system_design_doc_id) if system_design_doc_id else 'G
 </html>
 """
 
+        self.last_error = None
+
         # 2. Check if email alerting is enabled and SMTP_HOST is configured
-        if not getattr(settings, "ENABLE_EMAIL_ALERTS", False) or not self.smtp_host:
+        if not self.enabled or not self.smtp_host:
             logger.info(
-                "[EmailNotificationService:DRY_RUN] Email service temporarily stopped/disabled. Audit logged for recipient=%s, repo=%s, commit=%s, status=%s, secrets=%d",
+                "[EmailNotificationService:DRY_RUN] Email alerting disabled or SMTP_HOST unconfigured (enabled=%s, smtp_host=%s). Audit logged for recipient=%s, repo=%s, commit=%s, status=%s, secrets=%d",
+                self.enabled,
+                bool(self.smtp_host),
                 recipient,
                 repo_name,
                 commit_sha[:8] if commit_sha else "HEAD",
@@ -271,6 +280,7 @@ System Design Doc ID: {str(system_design_doc_id) if system_design_doc_id else 'G
             )
             return True, "SENT", recipient
         except Exception as e:
+            self.last_error = str(e)
             logger.error(
                 "[EmailNotificationService:FAILED] Failed to send email to %s: %s",
                 recipient,
