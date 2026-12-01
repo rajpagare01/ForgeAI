@@ -1,7 +1,14 @@
 package com.forgeai.sourcecontrol.presentation.controller;
 
+import com.forgeai.sourcecontrol.application.dto.BatchConnectRepositoryResult;
 import com.forgeai.sourcecontrol.application.service.RepositoryApplicationService;
+import com.forgeai.sourcecontrol.domain.exception.DuplicateResourceException;
+import com.forgeai.sourcecontrol.domain.exception.ResourceNotFoundException;
 import com.forgeai.sourcecontrol.domain.model.Repository;
+import com.forgeai.sourcecontrol.infrastructure.github.GitHubAccessDeniedException;
+import com.forgeai.sourcecontrol.infrastructure.github.GitHubApiException;
+import com.forgeai.sourcecontrol.infrastructure.github.GitHubAppNotConfiguredException;
+import com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubRepositoryMetadata;
 import com.forgeai.sourcecontrol.infrastructure.security.TenantContext;
 import lombok.RequiredArgsConstructor;
@@ -352,18 +359,51 @@ public class RepositoryController {
     public record BatchConnectRequest(List<String> repositoryNames, UUID workspaceId) {}
 
     @PostMapping("/batch-connect")
-    public ResponseEntity<List<Repository>> batchConnectRepositories(@RequestBody BatchConnectRequest request) {
+    public ResponseEntity<List<BatchConnectRepositoryResult>> batchConnectRepositories(@RequestBody BatchConnectRequest request) {
         UUID organizationId = TenantContext.getOrganizationId();
         if (request == null || request.repositoryNames() == null || request.repositoryNames().isEmpty()) {
             throw new IllegalArgumentException("repositoryNames list is required");
         }
         UUID effectiveWsId = resolveEffectiveRequestWorkspaceId(organizationId, request.workspaceId());
-        List<Repository> results = new java.util.ArrayList<>();
+        UUID callerUserId = TenantContext.getUserId();
+        List<BatchConnectRepositoryResult> results = new java.util.ArrayList<>();
         for (String fullName : request.repositoryNames()) {
-            if (fullName != null && !fullName.isBlank()) {
-                results.add(repositoryApplicationService.connectRepository(
-                        organizationId, effectiveWsId, fullName.trim(), TenantContext.getUserId()));
+            if (fullName == null || fullName.isBlank()) {
+                continue;
             }
+            String trimmedName = fullName.trim();
+            try {
+                Repository connected = repositoryApplicationService.connectRepository(
+                        organizationId, effectiveWsId, trimmedName, callerUserId);
+                results.add(BatchConnectRepositoryResult.fromConnected(connected));
+            } catch (DuplicateResourceException ex) {
+                log.warn("[GitHub] Batch connect conflict for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.CONFLICT.value(), ex.getMessage()));
+            } catch (GitHubAccessDeniedException ex) {
+                log.warn("[GitHub] Batch connect access denied for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.FORBIDDEN.value(), ex.getMessage()));
+            } catch (ResourceNotFoundException ex) {
+                log.warn("[GitHub] Batch connect resource not found for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.NOT_FOUND.value(), ex.getMessage()));
+            } catch (GitHubRateLimitException ex) {
+                log.warn("[GitHub] Batch connect rate-limited for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.TOO_MANY_REQUESTS.value(), ex.getMessage()));
+            } catch (GitHubAppNotConfiguredException ex) {
+                log.warn("[GitHub] Batch connect service unavailable for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.SERVICE_UNAVAILABLE.value(), ex.getMessage()));
+            } catch (IllegalArgumentException ex) {
+                log.warn("[GitHub] Batch connect invalid repository {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.BAD_REQUEST.value(), ex.getMessage()));
+            } catch (GitHubApiException ex) {
+                log.warn("[GitHub] Batch connect GitHub API error for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.BAD_GATEWAY.value(), ex.getMessage()));
+            } catch (Exception ex) {
+                log.warn("[GitHub] Batch connect unexpected failure for {}: {}", trimmedName, ex.getMessage());
+                results.add(BatchConnectRepositoryResult.rejected(trimmedName, HttpStatus.INTERNAL_SERVER_ERROR.value(), ex.getMessage()));
+            }
+        }
+        if (results.isEmpty()) {
+            throw new IllegalArgumentException("At least one valid repository name is required");
         }
         return ResponseEntity.ok(results);
     }

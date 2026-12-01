@@ -1215,35 +1215,31 @@ public class RepositoryApplicationService {
                 ? targetBranch.trim()
                 : (repo.getDefaultBranch() != null ? repo.getDefaultBranch() : "main");
 
-        String currentHead = null;
-        if (gitHubAppConfig.isConfigured() && repo.getInstallationId() != null && repo.getInstallationId() > 0) {
-            try {
-                // Find branch HEAD
-                var branches = gitHubAppClient.listBranches(repo.getInstallationId(), repo.getFullName());
-                for (var b : branches) {
-                    if (effectiveBranch.equalsIgnoreCase(b.name())) {
-                        currentHead = b.commitSha();
-                        break;
-                    }
-                }
-                if (currentHead == null) {
-                    var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(),
-                            effectiveBranch, 1);
-                    if (!commits.isEmpty()) {
-                        currentHead = commits.get(0).sha();
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("[GitHub] Could not query remote HEAD during reconciliation for repo {} (branch {}): {}",
-                        repo.getFullName(), effectiveBranch, e.getMessage());
-            }
+        RemoteHeadLookupResult headLookup = resolveRemoteHead(repo, effectiveBranch);
+        if (headLookup.status() == RemoteHeadLookupStatus.RATE_LIMITED) {
+            repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING);
+            repo.setLastError(truncateSyncError(headLookup.errorMessage()));
+            repo.setUpdatedAt(Instant.now());
+            repositoryRepository.save(repo);
+            return getSyncStatus(organizationId, workspaceId, repositoryId);
+        }
+        if (headLookup.status() == RemoteHeadLookupStatus.FAILED) {
+            repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
+            repo.setLastError(truncateSyncError(headLookup.errorMessage()));
+            repo.setUpdatedAt(Instant.now());
+            repositoryRepository.save(repo);
+            return getSyncStatus(organizationId, workspaceId, repositoryId);
         }
 
-        if (currentHead != null && !currentHead.isBlank()) {
-            repo.setLatestObservedSha(currentHead);
-        } else if (repo.getLatestObservedSha() != null) {
-            currentHead = repo.getLatestObservedSha();
-        }
+        String currentHead = switch (headLookup.status()) {
+            case RESOLVED -> {
+                repo.setLatestObservedSha(headLookup.headSha());
+                yield headLookup.headSha();
+            }
+            case CONFIRMED_EMPTY -> null;
+            case NOT_QUERIED -> repo.getLatestObservedSha();
+            case RATE_LIMITED, FAILED -> null;
+        };
 
         if (currentHead != null && !currentHead.isBlank()) {
             final String finalHead = currentHead;
@@ -1341,6 +1337,8 @@ public class RepositoryApplicationService {
                 repo.setLastError(null);
             }
         } else {
+            // Only CONFIRMED_EMPTY or NOT_QUERIED without a cached SHA reaches here;
+            // RATE_LIMITED and FAILED returned above with preserved lastSyncedAt and latestIndexedSha.
             repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED);
             repo.setLastSyncedAt(Instant.now());
             repo.setLastError(null);
@@ -1402,6 +1400,84 @@ public class RepositoryApplicationService {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private enum RemoteHeadLookupStatus {
+        RESOLVED,
+        CONFIRMED_EMPTY,
+        RATE_LIMITED,
+        FAILED,
+        NOT_QUERIED
+    }
+
+    private record RemoteHeadLookupResult(
+            RemoteHeadLookupStatus status,
+            String headSha,
+            String errorMessage) {
+        static RemoteHeadLookupResult resolved(String headSha) {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.RESOLVED, headSha, null);
+        }
+
+        static RemoteHeadLookupResult confirmedEmpty() {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.CONFIRMED_EMPTY, null, null);
+        }
+
+        static RemoteHeadLookupResult rateLimited(String message) {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.RATE_LIMITED, null, message);
+        }
+
+        static RemoteHeadLookupResult failed(String message) {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.FAILED, null, message);
+        }
+
+        static RemoteHeadLookupResult notQueried() {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.NOT_QUERIED, null, null);
+        }
+    }
+
+    private RemoteHeadLookupResult resolveRemoteHead(Repository repo, String effectiveBranch) {
+        if (!gitHubAppConfig.isConfigured() || repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
+            return RemoteHeadLookupResult.notQueried();
+        }
+        try {
+            var branches = gitHubAppClient.listBranches(repo.getInstallationId(), repo.getFullName());
+            if (branches == null) {
+                return RemoteHeadLookupResult.failed("GitHub branch lookup returned no response for " + repo.getFullName());
+            }
+            for (var b : branches) {
+                if (effectiveBranch.equalsIgnoreCase(b.name()) && b.commitSha() != null && !b.commitSha().isBlank()) {
+                    return RemoteHeadLookupResult.resolved(b.commitSha());
+                }
+            }
+            var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(), effectiveBranch, 1);
+            if (commits == null) {
+                return RemoteHeadLookupResult.failed("GitHub commit lookup returned no response for " + repo.getFullName());
+            }
+            if (!commits.isEmpty() && commits.get(0).sha() != null && !commits.get(0).sha().isBlank()) {
+                return RemoteHeadLookupResult.resolved(commits.get(0).sha());
+            }
+            if (branches.isEmpty()) {
+                return RemoteHeadLookupResult.confirmedEmpty();
+            }
+            return RemoteHeadLookupResult.failed(
+                    "Branch '" + effectiveBranch + "' was not found or has no commits in " + repo.getFullName());
+        } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+            log.warn("[GitHub] Rate limited querying remote HEAD during reconciliation for repo {} (branch {}): {}",
+                    repo.getFullName(), effectiveBranch, rateEx.getMessage());
+            String reason = rateEx.getMessage() != null && !rateEx.getMessage().isBlank()
+                    ? rateEx.getMessage()
+                    : "GitHub API rate limit exceeded";
+            return RemoteHeadLookupResult.rateLimited(
+                    "Remote HEAD lookup deferred (GitHub rate limit): " + reason);
+        } catch (Exception e) {
+            log.warn("[GitHub] Failed to query remote HEAD during reconciliation for repo {} (branch {}): {}",
+                    repo.getFullName(), effectiveBranch, e.getMessage());
+            String reason = e.getMessage() != null && !e.getMessage().isBlank()
+                    ? e.getMessage()
+                    : e.getClass().getSimpleName();
+            return RemoteHeadLookupResult.failed(
+                    "Failed to query remote HEAD for branch '" + effectiveBranch + "': " + reason);
+        }
+    }
 
     private record ResolvedRepositoryScope(
             UUID organizationId,

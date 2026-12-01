@@ -1,4 +1,8 @@
-import type { Repository } from "@/types";
+import type {
+  BatchConnectRepositoryResult,
+  Repository,
+  RepositorySyncStatusDto,
+} from "@/types";
 
 export type ResolvedProjectRepoSyncState =
   | "SYNCED"
@@ -158,7 +162,7 @@ export interface SingleConnectOutcome {
  */
 export function classifyRepositoryConnectOutcome(
   fullName: string,
-  repo?: Partial<Repository> | null
+  repo?: Partial<Repository> | Partial<BatchConnectRepositoryResult> | null
 ): SingleConnectOutcome {
   const name = repo?.fullName || fullName;
   const rawStatus = (repo?.syncStatus || "").trim().toUpperCase();
@@ -193,88 +197,283 @@ export function classifyRepositoryConnectOutcome(
 export interface BatchConnectOutcomeSummary {
   kind: ConnectSyncOutcomeKind;
   successMessage: string | null;
+  warningMessage: string | null;
   errorMessage: string | null;
+  hasConnected: boolean;
   counts: {
     total: number;
     completed: number;
     pending: number;
     failed: number;
+    rejected: number;
+  };
+}
+
+export interface ReconcileOutcome {
+  kind: "COMPLETED" | "PENDING" | "FAILED" | "UNVERIFIED";
+  successMessage: string | null;
+  warningMessage: string | null;
+  errorMessage: string | null;
+}
+
+/**
+ * Classifies POST /api/v1/repositories/{id}/reconcile responses so HTTP 200 with
+ * FAILED/PENDING/unknown syncStatus never reports "synchronized successfully".
+ */
+export function classifyRepositoryReconcileOutcome(
+  fullName: string,
+  statusDto?: Partial<RepositorySyncStatusDto> | null
+): ReconcileOutcome {
+  const name = statusDto?.repositoryFullName || fullName;
+  const rawStatus = (statusDto?.syncStatus || "").trim().toUpperCase();
+  const reason = statusDto?.lastError?.trim() || "";
+
+  if (rawStatus === "SYNCED") {
+    return {
+      kind: "COMPLETED",
+      successMessage: `Repository '${name}' synchronized successfully.`,
+      warningMessage: null,
+      errorMessage: null,
+    };
+  }
+
+  if (rawStatus === "FAILED" || rawStatus === "INACCESSIBLE" || rawStatus === "DISCONNECTED") {
+    return {
+      kind: "FAILED",
+      successMessage: null,
+      warningMessage: null,
+      errorMessage: `Synchronization failed for '${name}'${reason ? `: ${reason}` : "."}`,
+    };
+  }
+
+  if (rawStatus === "PENDING" || rawStatus === "SYNCING" || rawStatus === "STALE") {
+    return {
+      kind: "PENDING",
+      successMessage: null,
+      warningMessage: `Synchronization for '${name}' is ${rawStatus.toLowerCase()}${reason ? `: ${reason}` : "."}`,
+      errorMessage: null,
+    };
+  }
+
+  return {
+    kind: "UNVERIFIED",
+    successMessage: null,
+    warningMessage: `Synchronization status for '${name}' could not be verified. Check repository status below.`,
+    errorMessage: null,
   };
 }
 
 /**
- * Summarizes batch-connect results accurately across completed, pending, and failed repos.
+ * Executes manual repository reconcile, refreshes the workspace repository list,
+ * and applies the outcome message strictly after the refresh completes.
+ */
+export async function executeRepositoryManualSync(params: {
+  repoId: string;
+  fullName: string;
+  workspaceId: string;
+  reconcileFn: (endpoint: string) => Promise<Partial<RepositorySyncStatusDto> | null | undefined>;
+  refreshFn: () => Promise<void>;
+  formatErrorFn: (err: unknown, fallback: string) => string;
+  setSuccess: (msg: string | null) => void;
+  setWarning: (msg: string | null) => void;
+  setError: (msg: string | null) => void;
+}): Promise<ReconcileOutcome | null> {
+  const {
+    repoId,
+    fullName,
+    workspaceId,
+    reconcileFn,
+    refreshFn,
+    formatErrorFn,
+    setSuccess,
+    setWarning,
+    setError,
+  } = params;
+
+  setError(null);
+  setWarning(null);
+  setSuccess(null);
+
+  try {
+    const statusDto = await reconcileFn(
+      `/api/v1/repositories/${repoId}/reconcile?workspaceId=${workspaceId}`
+    );
+    const outcome = classifyRepositoryReconcileOutcome(fullName, statusDto);
+    await refreshFn();
+    setSuccess(outcome.successMessage);
+    setWarning(outcome.warningMessage);
+    setError(outcome.errorMessage);
+    return outcome;
+  } catch (err) {
+    setSuccess(null);
+    setWarning(null);
+    setError(formatErrorFn(err, `Failed to synchronize repository '${fullName}'.`));
+    return null;
+  }
+}
+
+/**
+ * Summarizes batch-connect results accurately across connected (synced, pending,
+ * sync-failed) and rejected repositories, naming each item explicitly.
  */
 export function summarizeBatchRepositoryConnectOutcome(
-  repos: Array<Partial<Repository>>,
+  repos: Array<Partial<Repository> | Partial<BatchConnectRepositoryResult>>,
   fallbackCount: number
 ): BatchConnectOutcomeSummary {
   if (!Array.isArray(repos) || repos.length === 0) {
     return {
       kind: "PENDING",
-      successMessage:
+      successMessage: null,
+      warningMessage:
         fallbackCount > 0
           ? `Processed ${fallbackCount} repository/repositories; verify synchronization status below.`
           : "No repositories were connected.",
       errorMessage: null,
-      counts: { total: fallbackCount, completed: 0, pending: fallbackCount, failed: 0 },
+      hasConnected: false,
+      counts: { total: fallbackCount, completed: 0, pending: fallbackCount, failed: 0, rejected: 0 },
     };
   }
 
   let completed = 0;
   let pending = 0;
   let failed = 0;
-  const failedNames: string[] = [];
+  let rejected = 0;
+
+  const syncedNames: string[] = [];
+  const pendingDetails: string[] = [];
+  const syncFailedDetails: string[] = [];
+  const rejectedDetails: string[] = [];
 
   for (const r of repos) {
-    const outcome = classifyRepositoryConnectOutcome(r.fullName || r.name || "repository", r);
+    const item = r as Partial<BatchConnectRepositoryResult>;
+    const name = String(item.fullName || item.name || "repository");
+    const explicitOutcome = (item.outcome || "").trim().toUpperCase();
+    const isRejected =
+      explicitOutcome === "REJECTED" ||
+      item.connected === false ||
+      (item.syncOutcome || "").trim().toUpperCase() === "REJECTED";
+
+    if (isRejected) {
+      rejected++;
+      const reason = item.message?.trim() || item.lastError?.trim() || "connection rejected";
+      rejectedDetails.push(`${name} (${reason})`);
+      continue;
+    }
+
+    const outcome = classifyRepositoryConnectOutcome(name, r);
     if (outcome.kind === "COMPLETED") {
       completed++;
+      syncedNames.push(name);
     } else if (outcome.kind === "FAILED") {
       failed++;
-      if (r.fullName || r.name) {
-        failedNames.push(String(r.fullName || r.name));
-      }
+      const reason = item.lastError?.trim();
+      syncFailedDetails.push(reason ? `${name} (${reason})` : name);
     } else {
       pending++;
+      const reason = item.lastError?.trim();
+      pendingDetails.push(reason ? `${name} (${reason})` : name);
     }
   }
 
   const total = repos.length;
+  const connectedCount = completed + pending + failed;
+
   if (completed === total) {
     return {
       kind: "COMPLETED",
-      successMessage: `Successfully connected and synchronized ${total} repository/repositories.`,
+      successMessage: `Connected and synchronized ${total} repository/repositories: ${syncedNames.join(", ")}.`,
+      warningMessage: null,
       errorMessage: null,
-      counts: { total, completed, pending, failed },
+      hasConnected: true,
+      counts: { total, completed, pending, failed, rejected },
     };
   }
 
-  if (failed > 0) {
-    const linkedParts: string[] = [];
-    if (completed > 0) linkedParts.push(`${completed} synchronized`);
-    if (pending > 0) linkedParts.push(`${pending} pending initial sync`);
+  const successMessage =
+    syncedNames.length > 0
+      ? `Connected and synchronized: ${syncedNames.join(", ")}.`
+      : null;
+  const warningMessage =
+    pendingDetails.length > 0
+      ? `Connected with pending initial synchronization: ${pendingDetails.join("; ")}.`
+      : null;
 
-    return {
-      kind: "FAILED",
-      successMessage:
-        linkedParts.length > 0
-          ? `Connected ${total} repository/repositories (${linkedParts.join(", ")}).`
-          : null,
-      errorMessage: `Initial synchronization failed for ${failed} connected repository/repositories${
-        failedNames.length > 0 ? ` (${failedNames.join(", ")})` : ""
-      }. Repository links were preserved; click Sync to retry.`,
-      counts: { total, completed, pending, failed },
-    };
+  const errorParts: string[] = [];
+  if (syncFailedDetails.length > 0) {
+    errorParts.push(
+      `Linked, but initial synchronization failed for: ${syncFailedDetails.join("; ")}. Click Sync to retry.`
+    );
   }
+  if (rejectedDetails.length > 0) {
+    errorParts.push(`Rejected (not connected): ${rejectedDetails.join("; ")}.`);
+  }
+  const errorMessage = errorParts.length > 0 ? errorParts.join(" ") : null;
 
   return {
-    kind: "PENDING",
-    successMessage:
-      completed > 0
-        ? `Connected ${total} repository/repositories (${completed} synchronized, ${pending} pending initial synchronization).`
-        : `Connected ${total} repository/repositories; initial synchronization is pending.`,
-    errorMessage: null,
-    counts: { total, completed, pending, failed },
+    kind: errorMessage ? "FAILED" : "PENDING",
+    successMessage,
+    warningMessage,
+    errorMessage,
+    hasConnected: connectedCount > 0,
+    counts: { total, completed, pending, failed, rejected },
   };
+}
+
+/**
+ * Executes batch repository connect, always refreshes the workspace repository list
+ * when any item completed or partially processed, and preserves per-repo outcomes.
+ */
+export async function executeRepositoryBatchImport(params: {
+  repositoryNames: string[];
+  workspaceId: string;
+  batchConnectFn: (
+    endpoint: string,
+    payload: { repositoryNames: string[]; workspaceId: string }
+  ) => Promise<Array<Partial<BatchConnectRepositoryResult>>>;
+  refreshFn: () => Promise<void>;
+  formatErrorFn: (err: unknown, fallback: string) => string;
+  setSuccess: (msg: string | null) => void;
+  setWarning: (msg: string | null) => void;
+  setError: (msg: string | null) => void;
+}): Promise<BatchConnectOutcomeSummary | null> {
+  const {
+    repositoryNames,
+    workspaceId,
+    batchConnectFn,
+    refreshFn,
+    formatErrorFn,
+    setSuccess,
+    setWarning,
+    setError,
+  } = params;
+
+  setError(null);
+  setWarning(null);
+  setSuccess(null);
+
+  try {
+    const res = await batchConnectFn("/api/v1/repositories/batch-connect", {
+      repositoryNames,
+      workspaceId,
+    });
+    const summary = summarizeBatchRepositoryConnectOutcome(
+      Array.isArray(res) ? res : [],
+      repositoryNames.length
+    );
+    await refreshFn();
+    setSuccess(summary.successMessage);
+    setWarning(summary.warningMessage);
+    setError(summary.errorMessage);
+    return summary;
+  } catch (err) {
+    try {
+      await refreshFn();
+    } catch {
+      // ignore secondary refresh failure so primary batch error stays visible
+    }
+    setSuccess(null);
+    setWarning(null);
+    setError(formatErrorFn(err, "Failed to import selected repositories."));
+    return null;
+  }
 }

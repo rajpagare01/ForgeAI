@@ -162,9 +162,45 @@ export interface Repository {
   lastSyncAt: string;
   lastSyncedAt?: string | null;
   syncStatus?: "PENDING" | "SYNCED" | "SYNCING" | "STALE" | "FAILED" | "INACCESSIBLE" | "DISCONNECTED" | string;
-  syncOutcome?: "COMPLETED" | "PENDING" | "FAILED" | string;
+  syncOutcome?: "COMPLETED" | "PENDING" | "FAILED" | "REJECTED" | string;
   latestObservedSha?: string | null;
   latestIndexedSha?: string | null;
+  lastError?: string | null;
+}
+
+export interface BatchConnectRepositoryResult {
+  id?: string | null;
+  repositoryId?: string | null;
+  organizationId?: string | null;
+  workspaceId?: string | null;
+  scope?: string | null;
+  githubRepoId?: number | null;
+  installationId?: number | null;
+  name?: string | null;
+  fullName: string;
+  defaultBranch?: string | null;
+  isPrivate?: boolean | null;
+  syncStatus?: Repository["syncStatus"] | null;
+  syncOutcome?: Repository["syncOutcome"] | null;
+  lastSyncedAt?: string | null;
+  lastError?: string | null;
+  outcome: "CONNECTED_SYNCED" | "CONNECTED_PENDING" | "CONNECTED_SYNC_FAILED" | "REJECTED" | string;
+  connected: boolean;
+  httpStatus: number;
+  message?: string | null;
+}
+
+export interface RepositorySyncStatusDto {
+  repositoryId?: string;
+  organizationId?: string | null;
+  repositoryFullName?: string;
+  defaultBranch?: string;
+  currentGithubHead?: string | null;
+  indexedHead?: string | null;
+  latestObservedSha?: string | null;
+  latestIndexedSha?: string | null;
+  syncStatus?: Repository["syncStatus"] | null;
+  lastSyncedAt?: string | null;
   lastError?: string | null;
 }
 

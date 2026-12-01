@@ -1,5 +1,6 @@
 package com.forgeai.sourcecontrol;
 
+import com.forgeai.sourcecontrol.application.dto.BatchConnectRepositoryResult;
 import com.forgeai.sourcecontrol.application.service.RepositoryApplicationService;
 import com.forgeai.sourcecontrol.domain.exception.DuplicateResourceException;
 import com.forgeai.sourcecontrol.domain.model.*;
@@ -226,6 +227,14 @@ class RepositoryWorkflowAndSyncRegressionTest {
         service.setWorkspaceRepository(workspaceRepository);
         controller = new RepositoryController(service);
 
+        lenient().when(commitRepository.save(any(Commit.class))).thenAnswer(inv -> {
+            Commit c = inv.getArgument(0);
+            if (c.getId() == null) {
+                c.setId(UUID.randomUUID());
+            }
+            return c;
+        });
+
         lenient().when(workspaceRepository.findById(WS_PERSONAL_A)).thenReturn(Optional.of(
                 WorkspaceJpaEntity.builder()
                         .id(WS_PERSONAL_A)
@@ -417,10 +426,14 @@ class RepositoryWorkflowAndSyncRegressionTest {
                 .isInstanceOf(GitHubAccessDeniedException.class);
 
         // Batch-connect in WS_PERSONAL_A persists and appears immediately in controller list
-        ResponseEntity<List<Repository>> batchRes = controller.batchConnectRepositories(
+        ResponseEntity<List<BatchConnectRepositoryResult>> batchRes = controller.batchConnectRepositories(
                 new RepositoryController.BatchConnectRequest(List.of("rajpagare01/ForgeAI"), WS_PERSONAL_A));
         assertThat(batchRes.getBody()).hasSize(1);
-        UUID connectedId = batchRes.getBody().get(0).getId();
+        BatchConnectRepositoryResult connectedItem = batchRes.getBody().get(0);
+        assertThat(connectedItem.connected()).isTrue();
+        assertThat(connectedItem.outcome()).isEqualTo("CONNECTED_SYNCED");
+        assertThat(connectedItem.syncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        UUID connectedId = connectedItem.id();
 
         ResponseEntity<List<Repository>> listRes = controller.listRepositories(WS_PERSONAL_A);
         assertThat(listRes.getBody()).extracting(Repository::getId).containsExactly(connectedId);
@@ -461,19 +474,35 @@ class RepositoryWorkflowAndSyncRegressionTest {
         assertThat(afterFailList.get(0).getId()).isEqualTo(failedConnect.getId());
         assertThat(afterFailList.get(0).getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
 
-        // Retry after repo has commits: initial sync now succeeds without duplicating the repo
+        // Retry after repo has commits: initial sync now succeeds with real branch & commit SHA without duplicating the repo
+        String headSha = "deadbeef1234567890abcdef1234567890abcdef";
+        GitHubCommitMetadata initialCommit = new GitHubCommitMetadata(
+                headSha, "Initial commit", "Raj", "raj@example.com", Instant.parse("2026-11-15T10:00:00Z"));
+        GitHubBranchMetadata mainBranch = new GitHubBranchMetadata("main", headSha, true);
+
         reset(gitHubAppClient);
         when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/Bank-managment-system")).thenReturn(emptyMeta);
-        when(gitHubAppClient.listCommits(instId, "rajpagare01/Bank-managment-system", "main", 30)).thenReturn(List.of());
+        when(gitHubAppClient.listCommits(instId, "rajpagare01/Bank-managment-system", "main", 30))
+                .thenReturn(List.of(initialCommit));
         when(gitHubAppClient.listPullRequests(instId, "rajpagare01/Bank-managment-system")).thenReturn(List.of());
-        when(gitHubAppClient.listBranches(instId, "rajpagare01/Bank-managment-system")).thenReturn(List.of());
-        when(gitHubAppClient.listCommits(instId, "rajpagare01/Bank-managment-system", "main", 1)).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/Bank-managment-system"))
+                .thenReturn(List.of(mainBranch));
 
         Repository retriedConnect = service.connectRepository(null, WS_PERSONAL_A, "rajpagare01/Bank-managment-system", USER_A);
         assertThat(retriedConnect.getId()).isEqualTo(failedConnect.getId());
         assertThat(retriedConnect.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
         assertThat(retriedConnect.getSyncOutcome()).isEqualTo("COMPLETED");
+        assertThat(retriedConnect.getLatestObservedSha()).isEqualTo(headSha);
+        assertThat(retriedConnect.getLatestIndexedSha()).isEqualTo(headSha);
+        assertThat(retriedConnect.getLastSyncedAt()).isNotNull();
         assertThat(retriedConnect.getLastError()).isNull();
+
+        Repository persistedRetried = repositoryStore.findById(failedConnect.getId()).orElseThrow();
+        assertThat(persistedRetried.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(persistedRetried.getLatestObservedSha()).isEqualTo(headSha);
+        assertThat(persistedRetried.getLatestIndexedSha()).isEqualTo(headSha);
+        assertThat(persistedRetried.getLastSyncedAt()).isEqualTo(retriedConnect.getLastSyncedAt());
+        assertThat(persistedRetried.getLastError()).isNull();
 
         List<Repository> afterRetryList = service.listRepositories(null, WS_PERSONAL_A, USER_A);
         assertThat(afterRetryList).extracting(Repository::getId).containsExactly(failedConnect.getId());
@@ -489,6 +518,260 @@ class RepositoryWorkflowAndSyncRegressionTest {
         assertThat(pendingConnect.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
         assertThat(pendingConnect.getSyncOutcome()).isEqualTo("PENDING");
         assertThat(pendingConnect.getLastError()).contains("rate limit");
+    }
+
+    @Test
+    @DisplayName("Follow-up Bug 1: Failed or rate-limited HEAD lookup never produces SYNCED and preserves previous SHA/timestamps")
+    void reconcileHeadLookupFailuresAndRateLimitsDoNotMarkSynced() {
+        long instId = 654321L;
+        installationStore.save(GitHubInstallation.builder()
+                .installationId(instId)
+                .scope("PERSONAL")
+                .organizationId(null)
+                .workspaceId(WS_PERSONAL_A)
+                .claimedByUserId(USER_A)
+                .accountLogin("rajpagare01")
+                .accountType("User")
+                .status(InstallationStatus.ACTIVE)
+                .build());
+
+        // Case A: Repository has no cached SHA and no prior lastSyncedAt; earlier sync steps succeed, HEAD lookup fails
+        Repository noCacheRepo = repositoryStore.save(Repository.builder()
+                .workspaceId(WS_PERSONAL_A)
+                .scope("PERSONAL")
+                .githubRepoId(888101L)
+                .installationId(instId)
+                .name("no-cache")
+                .fullName("rajpagare01/no-cache")
+                .defaultBranch("main")
+                .isPrivate(false)
+                .syncStatus(RepositorySyncStatus.FAILED)
+                .lastError("Previous sync failed")
+                .build());
+
+        String fetchedSha = "abc123def456abc123def456abc123def456abc1";
+        when(gitHubAppClient.listCommits(instId, "rajpagare01/no-cache", "main", 30))
+                .thenReturn(List.of(new GitHubCommitMetadata(
+                        fetchedSha, "Commit ok", "Raj", "raj@example.com", Instant.parse("2026-11-12T08:00:00Z"))));
+        when(gitHubAppClient.listPullRequests(instId, "rajpagare01/no-cache")).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/no-cache"))
+                .thenThrow(new GitHubApiException("GitHub API 502 Bad Gateway while listing branches"));
+
+        assertThat(service.syncCommits(null, WS_PERSONAL_A, noCacheRepo.getId(), "main")).hasSize(1);
+        assertThat(service.syncPullRequests(null, WS_PERSONAL_A, noCacheRepo.getId())).isEmpty();
+
+        RepositorySyncStatusDTO noCacheStatus = service.reconcileRepository(null, WS_PERSONAL_A, noCacheRepo.getId(), "main");
+        assertThat(noCacheStatus.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(noCacheStatus.getLastError()).contains("502 Bad Gateway");
+        assertThat(noCacheStatus.getLastSyncedAt()).isNull();
+        assertThat(noCacheStatus.getLatestIndexedSha()).isNull();
+        assertThat(noCacheStatus.getLatestObservedSha()).isNull();
+
+        Repository persistedNoCache = repositoryStore.findById(noCacheRepo.getId()).orElseThrow();
+        assertThat(persistedNoCache.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(persistedNoCache.getLastError()).contains("502 Bad Gateway");
+        assertThat(persistedNoCache.getLastSyncedAt()).isNull();
+        assertThat(persistedNoCache.getLatestIndexedSha()).isNull();
+        assertThat(persistedNoCache.getLatestObservedSha()).isNull();
+
+        // Case B: Repository has cached SHA + prior lastSyncedAt; earlier sync steps succeed, HEAD lookup fails -> FAILED & cached values preserved
+        String cachedSha = "9999888877776666555544443333222211110000";
+        Instant priorSyncedAt = Instant.parse("2026-11-10T09:30:00Z");
+        Repository cachedRepo = repositoryStore.save(Repository.builder()
+                .workspaceId(WS_PERSONAL_A)
+                .scope("PERSONAL")
+                .githubRepoId(888102L)
+                .installationId(instId)
+                .name("with-cache")
+                .fullName("rajpagare01/with-cache")
+                .defaultBranch("main")
+                .isPrivate(false)
+                .latestObservedSha(cachedSha)
+                .latestIndexedSha(cachedSha)
+                .lastSyncedAt(priorSyncedAt)
+                .syncStatus(RepositorySyncStatus.SYNCED)
+                .build());
+
+        when(gitHubAppClient.listCommits(instId, "rajpagare01/with-cache", "main", 30))
+                .thenReturn(List.of(new GitHubCommitMetadata(
+                        cachedSha, "Prior commit", "Raj", "raj@example.com", priorSyncedAt)));
+        when(gitHubAppClient.listPullRequests(instId, "rajpagare01/with-cache")).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/with-cache"))
+                .thenThrow(new GitHubAccessDeniedException("GitHub API 403 Forbidden"));
+
+        assertThat(service.syncCommits(null, WS_PERSONAL_A, cachedRepo.getId(), "main")).hasSize(1);
+        assertThat(service.syncPullRequests(null, WS_PERSONAL_A, cachedRepo.getId())).isEmpty();
+
+        RepositorySyncStatusDTO cachedFailStatus = service.reconcileRepository(null, WS_PERSONAL_A, cachedRepo.getId(), "main");
+        assertThat(cachedFailStatus.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(cachedFailStatus.getLastError()).contains("403 Forbidden");
+        assertThat(cachedFailStatus.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(cachedFailStatus.getLatestIndexedSha()).isEqualTo(cachedSha);
+        assertThat(cachedFailStatus.getLatestObservedSha()).isEqualTo(cachedSha);
+
+        Repository persistedCachedFail = repositoryStore.findById(cachedRepo.getId()).orElseThrow();
+        assertThat(persistedCachedFail.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(persistedCachedFail.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(persistedCachedFail.getLatestIndexedSha()).isEqualTo(cachedSha);
+        assertThat(persistedCachedFail.getLatestObservedSha()).isEqualTo(cachedSha);
+        assertThat(persistedCachedFail.getLastError()).contains("403 Forbidden");
+
+        // Case C: Rate-limited HEAD lookup preserves link + cached SHA/timestamp and returns PENDING
+        reset(gitHubAppClient);
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/with-cache"))
+                .thenThrow(new GitHubRateLimitException("Rate limit exceeded for installation", 120L, 0,
+                        Instant.now().getEpochSecond() + 120));
+
+        RepositorySyncStatusDTO rateLimitedStatus = service.reconcileRepository(null, WS_PERSONAL_A, cachedRepo.getId(), "main");
+        assertThat(rateLimitedStatus.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(rateLimitedStatus.getLastError()).containsIgnoringCase("rate limit");
+        assertThat(rateLimitedStatus.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(rateLimitedStatus.getLatestIndexedSha()).isEqualTo(cachedSha);
+
+        Repository persistedRateLimited = repositoryStore.findById(cachedRepo.getId()).orElseThrow();
+        assertThat(persistedRateLimited.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(persistedRateLimited.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(persistedRateLimited.getLatestIndexedSha()).isEqualTo(cachedSha);
+        assertThat(persistedRateLimited.getLastError()).containsIgnoringCase("rate limit");
+
+        // Case D: Successful GitHub response confirming an empty repository (200 OK empty lists) is handled cleanly as SYNCED
+        reset(gitHubAppClient);
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/no-cache")).thenReturn(List.of());
+        when(gitHubAppClient.listCommits(instId, "rajpagare01/no-cache", "main", 1)).thenReturn(List.of());
+
+        RepositorySyncStatusDTO confirmedEmptyStatus = service.reconcileRepository(null, WS_PERSONAL_A, noCacheRepo.getId(), "main");
+        assertThat(confirmedEmptyStatus.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(confirmedEmptyStatus.getLastError()).isNull();
+        assertThat(confirmedEmptyStatus.getLastSyncedAt()).isNotNull();
+
+        Repository persistedEmpty = repositoryStore.findById(noCacheRepo.getId()).orElseThrow();
+        assertThat(persistedEmpty.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(persistedEmpty.getLastError()).isNull();
+        assertThat(persistedEmpty.getLastSyncedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Follow-up Bug 3: Partial batch import returns identifiable per-repo outcomes, keeps successful links, and leaves conflicting owners intact")
+    void partialBatchConnectPreservesSuccessfulLinkAndIdentifiesConflict() {
+        long personalAInst = 515151L;
+        long orgAInst = 616161L;
+
+        installationStore.save(GitHubInstallation.builder()
+                .installationId(personalAInst)
+                .scope("PERSONAL")
+                .organizationId(null)
+                .workspaceId(WS_PERSONAL_A)
+                .claimedByUserId(USER_A)
+                .accountLogin("rajpagare01")
+                .accountType("User")
+                .status(InstallationStatus.ACTIVE)
+                .build());
+        installationStore.save(GitHubInstallation.builder()
+                .installationId(orgAInst)
+                .scope("ORGANIZATION")
+                .organizationId(ORG_A)
+                .workspaceId(ORG_A)
+                .claimedByUserId(USER_A)
+                .accountLogin("org-a")
+                .accountType("Organization")
+                .status(InstallationStatus.ACTIVE)
+                .build());
+
+        // Repo B is already owned by ORG_A
+        GitHubRepositoryMetadata conflictMeta = new GitHubRepositoryMetadata(
+                990002L, orgAInst, "repo-b", "rajpagare01/repo-b", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(orgAInst, "rajpagare01/repo-b")).thenReturn(conflictMeta);
+        when(gitHubAppClient.listCommits(orgAInst, "rajpagare01/repo-b", "main", 30)).thenReturn(List.of());
+        when(gitHubAppClient.listPullRequests(orgAInst, "rajpagare01/repo-b")).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(orgAInst, "rajpagare01/repo-b")).thenReturn(List.of());
+        when(gitHubAppClient.listCommits(orgAInst, "rajpagare01/repo-b", "main", 1)).thenReturn(List.of());
+
+        Repository orgBOwnerRepo = service.connectRepository(ORG_A, null, "rajpagare01/repo-b", USER_A);
+        assertThat(orgBOwnerRepo.getOrganizationId()).isEqualTo(ORG_A);
+        assertThat(orgBOwnerRepo.getWorkspaceId()).isEqualTo(ORG_A);
+
+        // Now switch authenticated context to USER_A's PERSONAL workspace
+        TenantContext.setUserId(USER_A);
+        TenantContext.setWorkspaceId(WS_PERSONAL_A);
+        TenantContext.setWorkspaceScope("PERSONAL");
+
+        String shaA = "feedface1234567890abcdef1234567890abcdef";
+        GitHubRepositoryMetadata metaA = new GitHubRepositoryMetadata(
+                990001L, personalAInst, "repo-a", "rajpagare01/repo-a", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(personalAInst, "rajpagare01/repo-a")).thenReturn(metaA);
+        when(gitHubAppClient.listCommits(personalAInst, "rajpagare01/repo-a", "main", 30))
+                .thenReturn(List.of(new GitHubCommitMetadata(shaA, "Init A", "Raj", "raj@example.com", Instant.now())));
+        when(gitHubAppClient.listPullRequests(personalAInst, "rajpagare01/repo-a")).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(personalAInst, "rajpagare01/repo-a"))
+                .thenReturn(List.of(new GitHubBranchMetadata("main", shaA, true)));
+
+        // Repo B also resolves under USER_A's personal installation, triggering DuplicateResourceException ownership conflict
+        when(gitHubAppClient.getVerifiedRepository(personalAInst, "rajpagare01/repo-b")).thenReturn(conflictMeta);
+
+        // Repo C connects cleanly in WS_PERSONAL_A, but initial sync fails (linked, sync failed)
+        GitHubRepositoryMetadata metaC = new GitHubRepositoryMetadata(
+                990003L, personalAInst, "repo-c", "rajpagare01/repo-c", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(personalAInst, "rajpagare01/repo-c")).thenReturn(metaC);
+        when(gitHubAppClient.listCommits(personalAInst, "rajpagare01/repo-c", "main", 30))
+                .thenThrow(new GitHubApiException("GitHub API error HTTP 500 during commit sync"));
+
+        ResponseEntity<List<BatchConnectRepositoryResult>> batchResponse = controller.batchConnectRepositories(
+                new RepositoryController.BatchConnectRequest(
+                        List.of("rajpagare01/repo-a", "rajpagare01/repo-b", "rajpagare01/repo-c"),
+                        WS_PERSONAL_A));
+
+        assertThat(batchResponse.getStatusCode().value()).isEqualTo(200);
+        List<BatchConnectRepositoryResult> results = batchResponse.getBody();
+        assertThat(results).hasSize(3);
+
+        BatchConnectRepositoryResult resA = results.stream()
+                .filter(r -> "rajpagare01/repo-a".equals(r.fullName()))
+                .findFirst().orElseThrow();
+        assertThat(resA.connected()).isTrue();
+        assertThat(resA.outcome()).isEqualTo("CONNECTED_SYNCED");
+        assertThat(resA.syncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(resA.id()).isNotNull();
+
+        BatchConnectRepositoryResult resB = results.stream()
+                .filter(r -> "rajpagare01/repo-b".equals(r.fullName()))
+                .findFirst().orElseThrow();
+        assertThat(resB.connected()).isFalse();
+        assertThat(resB.outcome()).isEqualTo("REJECTED");
+        assertThat(resB.httpStatus()).isEqualTo(409);
+        assertThat(resB.syncOutcome()).isEqualTo("REJECTED");
+        assertThat(resB.message()).contains("already connected to another organization or workspace");
+        assertThat(resB.id()).isNull();
+
+        BatchConnectRepositoryResult resC = results.stream()
+                .filter(r -> "rajpagare01/repo-c".equals(r.fullName()))
+                .findFirst().orElseThrow();
+        assertThat(resC.connected()).isTrue();
+        assertThat(resC.outcome()).isEqualTo("CONNECTED_SYNC_FAILED");
+        assertThat(resC.syncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(resC.id()).isNotNull();
+
+        // Refreshing WS_PERSONAL_A list returns A and C (once each), NOT B
+        ResponseEntity<List<Repository>> personalList = controller.listRepositories(WS_PERSONAL_A);
+        assertThat(personalList.getBody()).extracting(Repository::getFullName)
+                .containsExactly("rajpagare01/repo-a", "rajpagare01/repo-c");
+
+        // B remains untouched in ORG_A
+        Repository stillOrgB = repositoryStore.findById(orgBOwnerRepo.getId()).orElseThrow();
+        assertThat(stillOrgB.getOrganizationId()).isEqualTo(ORG_A);
+        assertThat(stillOrgB.getWorkspaceId()).isEqualTo(ORG_A);
+
+        // Retrying batch with repo-a again does not duplicate repo-a
+        ResponseEntity<List<BatchConnectRepositoryResult>> retryResponse = controller.batchConnectRepositories(
+                new RepositoryController.BatchConnectRequest(
+                        List.of("rajpagare01/repo-a", "rajpagare01/repo-b"),
+                        WS_PERSONAL_A));
+        assertThat(retryResponse.getBody()).hasSize(2);
+        assertThat(retryResponse.getBody().get(0).id()).isEqualTo(resA.id());
+        assertThat(retryResponse.getBody().get(1).outcome()).isEqualTo("REJECTED");
+
+        ResponseEntity<List<Repository>> personalListAfterRetry = controller.listRepositories(WS_PERSONAL_A);
+        assertThat(personalListAfterRetry.getBody()).extracting(Repository::getId)
+                .containsExactly(resA.id(), resC.id());
     }
 
     private static String generateRsaKey() {

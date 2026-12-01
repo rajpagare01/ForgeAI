@@ -6,7 +6,10 @@ import path from "node:path";
 const {
   resolveProjectRepoSyncPresentation,
   classifyRepositoryConnectOutcome,
+  classifyRepositoryReconcileOutcome,
+  executeRepositoryManualSync,
   summarizeBatchRepositoryConnectOutcome,
+  executeRepositoryBatchImport,
 } = await import("../lib/repository-sync-helpers.ts");
 
 const {
@@ -350,4 +353,246 @@ test("Bug 5: Orders shuffled CI runs Most Recent First by startedAt so old faile
     tied.map((r) => r.id),
     ["run-c", "run-a", "run-b"]
   );
+});
+
+// ---------------------------------------------------------------------------
+// Follow-up Bug 2: Manual Sync reads reconcile outcome & preserves alert across refresh
+// ---------------------------------------------------------------------------
+
+test("Follow-up Bug 2: executeRepositoryManualSync handles HTTP 200 FAILED, SYNCED, PENDING, unverified, and request errors without losing alert on refresh", async () => {
+  const createUiHarness = (initialRepos) => {
+    const state = {
+      repositories: [...initialRepos],
+      success: "stale success",
+      warning: "stale warning",
+      error: "stale error",
+      refreshCalls: 0,
+    };
+    const fetchData = async ({ preserveAlerts = false } = {}) => {
+      state.refreshCalls += 1;
+      if (!preserveAlerts) {
+        state.error = null;
+        state.warning = null;
+        state.success = null;
+      }
+      // Refresh returns latest repositories from backend
+      state.repositories = [...state.latestBackendRepos];
+    };
+    state.latestBackendRepos = [...initialRepos];
+    return { state, fetchData };
+  };
+
+  // 1. HTTP 200 with syncStatus: FAILED -> error shows backend reason, repo remains visible, refresh preserves error
+  {
+    const initialRepos = [
+      { id: "repo-1", fullName: "rajpagare01/ForgeAI", syncStatus: "PENDING" },
+    ];
+    const { state, fetchData } = createUiHarness(initialRepos);
+    state.latestBackendRepos = [
+      {
+        id: "repo-1",
+        fullName: "rajpagare01/ForgeAI",
+        syncStatus: "FAILED",
+        lastError: "GitHub branch HEAD lookup returned 502 Bad Gateway",
+      },
+    ];
+
+    const outcome = await executeRepositoryManualSync({
+      repoId: "repo-1",
+      fullName: "rajpagare01/ForgeAI",
+      workspaceId: "ws-1",
+      reconcileFn: async () => ({
+        repositoryId: "repo-1",
+        repositoryFullName: "rajpagare01/ForgeAI",
+        syncStatus: "FAILED",
+        lastError: "GitHub branch HEAD lookup returned 502 Bad Gateway",
+      }),
+      refreshFn: () => fetchData({ preserveAlerts: true }),
+      formatErrorFn: (err, fallback) => (err instanceof Error ? err.message : fallback),
+      setSuccess: (v) => { state.success = v; },
+      setWarning: (v) => { state.warning = v; },
+      setError: (v) => { state.error = v; },
+    });
+
+    assert.equal(outcome?.kind, "FAILED");
+    assert.equal(state.refreshCalls, 1);
+    assert.equal(state.repositories.length, 1);
+    assert.equal(state.repositories[0].syncStatus, "FAILED");
+    assert.equal(state.success, null);
+    assert.equal(state.warning, null);
+    assert.match(state.error || "", /rajpagare01\/ForgeAI/);
+    assert.match(state.error || "", /502 Bad Gateway/);
+  }
+
+  // 2. HTTP 200 with syncStatus: SYNCED -> success message confirmed and preserved after refresh
+  {
+    const { state, fetchData } = createUiHarness([
+      { id: "repo-1", fullName: "rajpagare01/ForgeAI", syncStatus: "FAILED" },
+    ]);
+    state.latestBackendRepos = [
+      { id: "repo-1", fullName: "rajpagare01/ForgeAI", syncStatus: "SYNCED" },
+    ];
+
+    const outcome = await executeRepositoryManualSync({
+      repoId: "repo-1",
+      fullName: "rajpagare01/ForgeAI",
+      workspaceId: "ws-1",
+      reconcileFn: async () => ({
+        repositoryId: "repo-1",
+        repositoryFullName: "rajpagare01/ForgeAI",
+        syncStatus: "SYNCED",
+      }),
+      refreshFn: () => fetchData({ preserveAlerts: true }),
+      formatErrorFn: (err, fallback) => (err instanceof Error ? err.message : fallback),
+      setSuccess: (v) => { state.success = v; },
+      setWarning: (v) => { state.warning = v; },
+      setError: (v) => { state.error = v; },
+    });
+
+    assert.equal(outcome?.kind, "COMPLETED");
+    assert.equal(state.refreshCalls, 1);
+    assert.equal(state.error, null);
+    assert.equal(state.warning, null);
+    assert.match(state.success || "", /rajpagare01\/ForgeAI/);
+    assert.match(state.success || "", /synchronized successfully/i);
+  }
+
+  // 3. HTTP 200 with PENDING and unverified empty payload -> warning message (never success)
+  {
+    const pendingRes = classifyRepositoryReconcileOutcome("rajpagare01/rate-repo", {
+      syncStatus: "PENDING",
+      lastError: "GitHub API rate limit exceeded; retry after 60s",
+    });
+    assert.equal(pendingRes.kind, "PENDING");
+    assert.equal(pendingRes.successMessage, null);
+    assert.match(pendingRes.warningMessage || "", /rate limit exceeded/i);
+
+    const unverifiedRes = classifyRepositoryReconcileOutcome("rajpagare01/ForgeAI", {});
+    assert.equal(unverifiedRes.kind, "UNVERIFIED");
+    assert.equal(unverifiedRes.successMessage, null);
+    assert.match(unverifiedRes.warningMessage || "", /could not be verified/i);
+  }
+
+  // 4. Network / HTTP error during reconcile -> shows formatted error, no success
+  {
+    const { state, fetchData } = createUiHarness([
+      { id: "repo-1", fullName: "rajpagare01/ForgeAI", syncStatus: "SYNCED" },
+    ]);
+
+    const outcome = await executeRepositoryManualSync({
+      repoId: "repo-1",
+      fullName: "rajpagare01/ForgeAI",
+      workspaceId: "ws-1",
+      reconcileFn: async () => {
+        throw new Error("Gateway returned 504 Gateway Timeout");
+      },
+      refreshFn: () => fetchData({ preserveAlerts: true }),
+      formatErrorFn: (err, fallback) => (err instanceof Error ? err.message : fallback),
+      setSuccess: (v) => { state.success = v; },
+      setWarning: (v) => { state.warning = v; },
+      setError: (v) => { state.error = v; },
+    });
+
+    assert.equal(outcome, null);
+    assert.equal(state.success, null);
+    assert.equal(state.warning, null);
+    assert.equal(state.error, "Gateway returned 504 Gateway Timeout");
+    assert.equal(state.repositories.length, 1);
+  }
+
+  // Verify repositories/page.tsx uses executeRepositoryManualSync + preserveAlerts
+  const repositoriesPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/repositories/page.tsx"),
+    "utf8"
+  );
+  assert.match(repositoriesPage, /executeRepositoryManualSync\(/);
+  assert.match(repositoriesPage, /preserveAlerts\s*:\s*true/);
+  assert.match(repositoriesPage, /executeRepositoryBatchImport\(/);
+});
+
+// ---------------------------------------------------------------------------
+// Follow-up Bug 3: Partial batch import refreshes list and names both outcomes
+// ---------------------------------------------------------------------------
+
+test("Follow-up Bug 3: executeRepositoryBatchImport refreshes after partial completion and identifies connected, sync-failed, and rejected repos by name", async () => {
+  const uiState = {
+    repositories: [],
+    success: null,
+    warning: null,
+    error: null,
+    refreshCalls: 0,
+  };
+
+  // Simulated server state after partial batch import: A connected, B rejected (belongs to another workspace), C linked with sync failure
+  const serverRepos = [
+    { id: "id-a", fullName: "rajpagare01/repo-a", syncStatus: "SYNCED", outcome: "CONNECTED_SYNCED", connected: true, httpStatus: 200 },
+    { id: "id-c", fullName: "rajpagare01/repo-c", syncStatus: "FAILED", outcome: "CONNECTED_SYNC_FAILED", connected: true, httpStatus: 200, lastError: "Git Repository is empty" },
+  ];
+
+  const batchPayloadFromServer = [
+    {
+      id: "id-a",
+      fullName: "rajpagare01/repo-a",
+      syncStatus: "SYNCED",
+      syncOutcome: "COMPLETED",
+      outcome: "CONNECTED_SYNCED",
+      connected: true,
+      httpStatus: 200,
+      message: "Connected and synchronized.",
+    },
+    {
+      id: null,
+      fullName: "rajpagare01/repo-b",
+      syncStatus: null,
+      syncOutcome: "REJECTED",
+      outcome: "REJECTED",
+      connected: false,
+      httpStatus: 409,
+      message: "Repository is already connected to another organization or workspace",
+    },
+    {
+      id: "id-c",
+      fullName: "rajpagare01/repo-c",
+      syncStatus: "FAILED",
+      syncOutcome: "FAILED",
+      outcome: "CONNECTED_SYNC_FAILED",
+      connected: true,
+      httpStatus: 200,
+      lastError: "Git Repository is empty",
+      message: "Git Repository is empty",
+    },
+  ];
+
+  const summary = await executeRepositoryBatchImport({
+    repositoryNames: ["rajpagare01/repo-a", "rajpagare01/repo-b", "rajpagare01/repo-c"],
+    workspaceId: "ws-personal-a",
+    batchConnectFn: async () => batchPayloadFromServer,
+    refreshFn: async () => {
+      uiState.refreshCalls += 1;
+      uiState.repositories = [...serverRepos];
+    },
+    formatErrorFn: (err, fallback) => (err instanceof Error ? err.message : fallback),
+    setSuccess: (v) => { uiState.success = v; },
+    setWarning: (v) => { uiState.warning = v; },
+    setError: (v) => { uiState.error = v; },
+  });
+
+  assert.equal(uiState.refreshCalls, 1);
+  assert.deepEqual(
+    uiState.repositories.map((r) => r.fullName),
+    ["rajpagare01/repo-a", "rajpagare01/repo-c"]
+  );
+  assert.equal(summary?.hasConnected, true);
+  assert.deepEqual(summary?.counts, {
+    total: 3,
+    completed: 1,
+    pending: 0,
+    failed: 1,
+    rejected: 1,
+  });
+
+  // UI displays both A's connection success and B/C's failure/rejection details by repository name
+  assert.match(uiState.success || "", /Connected and synchronized:\s*rajpagare01\/repo-a/);
+  assert.match(uiState.error || "", /Linked, but initial synchronization failed for:\s*rajpagare01\/repo-c \(Git Repository is empty\)/);
+  assert.match(uiState.error || "", /Rejected \(not connected\):\s*rajpagare01\/repo-b \(Repository is already connected to another organization or workspace\)/);
 });

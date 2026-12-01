@@ -4,16 +4,19 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   Repository,
+  BatchConnectRepositoryResult,
   GitHubHealth,
   AvailableRepository,
   GitHubConnectionResponse,
   GitHubConnectionState,
+  RepositorySyncStatusDto,
 } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
 import {
   classifyRepositoryConnectOutcome,
-  summarizeBatchRepositoryConnectOutcome,
+  executeRepositoryBatchImport,
+  executeRepositoryManualSync,
 } from "@/lib/repository-sync-helpers";
 import {
   GitPullRequest,
@@ -88,6 +91,7 @@ export default function RepositoriesPage() {
   const [disconnectingRepoId, setDisconnectingRepoId] = useState<string | null>(null);
   const [syncingRepoId, setSyncingRepoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   // Modal & Selection state
@@ -99,14 +103,18 @@ export default function RepositoriesPage() {
     : currentOrg?.name || "Organization Workspace";
 
   // Fetch unified connection status and repositories
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (options?: { preserveAlerts?: boolean }) => {
+    const preserveAlerts = Boolean(options?.preserveAlerts);
     if (isTenantLoading) return;
     if (!activeWorkspace?.id) {
       setIsLoading(false);
       return;
     }
     setIsLoading(true);
-    setError(null);
+    if (!preserveAlerts) {
+      setError(null);
+      setWarning(null);
+    }
 
     try {
       // 1. Fetch GitHub Health diagnostic
@@ -173,15 +181,17 @@ export default function RepositoriesPage() {
       }
     } catch (err: any) {
       console.warn("Failed to load GitHub connection or repositories:", err);
-      const status = err?.status;
-      if (status === 401 || status === 403) {
-        setConnectionState("INSTALLATION_NOT_AUTHORIZED");
-        setError("Authorization error: Access denied to repositories for this workspace.");
-      } else if (status === 503 || err?.isNetworkError) {
-        setConnectionState("GITHUB_UNAVAILABLE");
-        setError("Service unavailable: Unable to connect to GitHub service.");
-      } else {
-        setError(formatUserError(err, "Failed to load GitHub connection."));
+      if (!preserveAlerts) {
+        const status = err?.status;
+        if (status === 401 || status === 403) {
+          setConnectionState("INSTALLATION_NOT_AUTHORIZED");
+          setError("Authorization error: Access denied to repositories for this workspace.");
+        } else if (status === 503 || err?.isNetworkError) {
+          setConnectionState("GITHUB_UNAVAILABLE");
+          setError("Service unavailable: Unable to connect to GitHub service.");
+        } else {
+          setError(formatUserError(err, "Failed to load GitHub connection."));
+        }
       }
     } finally {
       setIsLoading(false);
@@ -389,31 +399,23 @@ export default function RepositoriesPage() {
     }
 
     setIsImporting(true);
-    setError(null);
-    setSuccess(null);
-
     try {
-      const res = await apiClient.post<Repository[]>("/api/v1/repositories/batch-connect", {
+      const summary = await executeRepositoryBatchImport({
         repositoryNames: selectedRepoNames,
         workspaceId: activeWorkspace.id,
+        batchConnectFn: (endpoint, payload) =>
+          apiClient.post<BatchConnectRepositoryResult[]>(endpoint, payload),
+        refreshFn: () => fetchData({ preserveAlerts: true }),
+        formatErrorFn: (err, fallback) => formatUserError(err, fallback),
+        setSuccess,
+        setWarning,
+        setError,
       });
 
-      setShowConnectModal(false);
-      setSelectedRepoNames([]);
-      const summary = summarizeBatchRepositoryConnectOutcome(
-        Array.isArray(res) ? res : [],
-        selectedRepoNames.length
-      );
-      await fetchData();
-      if (summary.successMessage) {
-        setSuccess(summary.successMessage);
+      if (summary?.hasConnected) {
+        setShowConnectModal(false);
+        setSelectedRepoNames([]);
       }
-      if (summary.errorMessage) {
-        setError(summary.errorMessage);
-      }
-    } catch (err: any) {
-      console.error("Batch repository import failed:", err);
-      setError(err?.message || "Failed to import selected repositories.");
     } finally {
       setIsImporting(false);
     }
@@ -425,6 +427,7 @@ export default function RepositoriesPage() {
     setImportingRepoName(fullName);
     setIsImporting(true);
     setError(null);
+    setWarning(null);
     setSuccess(null);
     try {
       const connectedRepo = await apiClient.post<Repository>("/api/v1/repositories/connect", {
@@ -432,9 +435,11 @@ export default function RepositoriesPage() {
         workspaceId: activeWorkspace.id,
       });
       const outcome = classifyRepositoryConnectOutcome(fullName, connectedRepo);
-      await fetchData();
+      await fetchData({ preserveAlerts: true });
       if (outcome.kind === "FAILED") {
         setError(outcome.message);
+      } else if (outcome.kind === "PENDING") {
+        setWarning(outcome.message);
       } else {
         setSuccess(outcome.message);
       }
@@ -456,12 +461,13 @@ export default function RepositoriesPage() {
   const handleDisconnectRepository = async (repoId: string, fullName: string) => {
     if (!activeWorkspace?.id) return;
     setError(null);
+    setWarning(null);
     setSuccess(null);
     setDisconnectingRepoId(repoId);
     try {
       await apiClient.delete(`/api/v1/repositories/${repoId}?workspaceId=${activeWorkspace.id}`);
+      await fetchData({ preserveAlerts: true });
       setSuccess(`Repository '${fullName}' disconnected successfully.`);
-      await fetchData();
     } catch (err: any) {
       console.error("Disconnect repository failed:", err);
       setError(formatUserError(err, `Failed to disconnect repository '${fullName}'.`));
@@ -473,16 +479,19 @@ export default function RepositoriesPage() {
   // Sync individual repository
   const handleSyncRepository = async (repoId: string, fullName: string) => {
     if (!activeWorkspace?.id) return;
-    setError(null);
-    setSuccess(null);
     setSyncingRepoId(repoId);
     try {
-      await apiClient.post(`/api/v1/repositories/${repoId}/reconcile?workspaceId=${activeWorkspace.id}`);
-      setSuccess(`Repository '${fullName}' synchronized successfully.`);
-      await fetchData();
-    } catch (err: any) {
-      console.error("Sync repository failed:", err);
-      setError(formatUserError(err, `Failed to synchronize repository '${fullName}'.`));
+      await executeRepositoryManualSync({
+        repoId,
+        fullName,
+        workspaceId: activeWorkspace.id,
+        reconcileFn: (endpoint) => apiClient.post<RepositorySyncStatusDto>(endpoint),
+        refreshFn: () => fetchData({ preserveAlerts: true }),
+        formatErrorFn: (err, fallback) => formatUserError(err, fallback),
+        setSuccess,
+        setWarning,
+        setError,
+      });
     } finally {
       setSyncingRepoId(null);
     }
@@ -584,7 +593,7 @@ export default function RepositoriesPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={fetchData}
+              onClick={() => void fetchData()}
               disabled={isLoading || isReconciling}
               className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
             >
@@ -621,11 +630,18 @@ export default function RepositoriesPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={fetchData}
+            onClick={() => fetchData()}
             className="text-xs text-rose-300 hover:text-white h-7 px-2"
           >
             Retry
           </Button>
+        </div>
+      )}
+
+      {warning && (
+        <div className="flex items-center gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-3 text-xs text-amber-300">
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>{warning}</span>
         </div>
       )}
 
@@ -1086,6 +1102,12 @@ export default function RepositoriesPage() {
             <div className="flex items-center gap-2 rounded-md border border-rose-900/60 bg-rose-950/20 p-2.5 text-xs text-rose-300">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+          {warning && (
+            <div className="flex items-center gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-2.5 text-xs text-amber-300">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>{warning}</span>
             </div>
           )}
           {success && (
