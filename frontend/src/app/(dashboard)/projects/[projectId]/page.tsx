@@ -1,11 +1,19 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, Suspense } from "react";
+import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Task, TaskStatus, TaskPriority, Project } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { MemberPicker } from "@/components/projects/MemberPicker";
+import {
+  type AssignableMembersLoadState,
+  createInitialMembersState,
+  executeWorkspaceScopedMembersLoad,
+  filterProjectRequirements,
+  resolveTaskAssigneeLabel,
+} from "@/lib/project-board-helpers";
 import {
   FolderGit2,
   Layers,
@@ -20,6 +28,8 @@ import {
   AlertCircle,
   Radio,
   ArrowLeft,
+  FileText,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,6 +77,14 @@ function ProjectDetailContent() {
   const [priority, setPriority] = useState<TaskPriority>("HIGH");
   const [assignee, setAssignee] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [assigningTaskId, setAssigningTaskId] = useState<string | null>(null);
+  const [showRequirementsPanel, setShowRequirementsPanel] = useState(false);
+  const [membersState, setMembersState] = useState<AssignableMembersLoadState>(() =>
+    createInitialMembersState(activeWorkspace?.id ?? null, rawProjectId ?? null)
+  );
+  const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
+  const activeProjectIdRef = useRef<string | null>(rawProjectId ?? null);
+  const membersRequestSeqRef = useRef<number>(0);
 
   // Create Requirement modal state
   const [showReqModal, setShowReqModal] = useState(false);
@@ -81,6 +99,66 @@ function ProjectDetailContent() {
   const [selectedRepoToLink, setSelectedRepoToLink] = useState("");
   const [isLoadingAvailableRepos, setIsLoadingAvailableRepos] = useState(false);
   const [isSubmittingRepo, setIsSubmittingRepo] = useState(false);
+
+  const loadAssignableMembers = useCallback(
+    async (projectIdToLoad: string) => {
+      const wsId = activeWorkspace?.id || "default";
+      const seq = ++membersRequestSeqRef.current;
+      setMembersState((prev) => ({
+        ...prev,
+        status: "loading",
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        members:
+          prev.projectId === projectIdToLoad && prev.workspaceId === wsId
+            ? prev.members
+            : [],
+        errorMessage: null,
+        requestSeq: seq,
+      }));
+
+      const outcome = await executeWorkspaceScopedMembersLoad({
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        requestSeq: seq,
+        fetcher: (id) => apiClient.get(`/api/v1/projects/${id}/assignable-members`),
+        isCurrentRequest: (reqWsId, reqProjId, reqSeq) =>
+          membersRequestSeqRef.current === reqSeq &&
+          (activeWorkspaceIdRef.current || "default") === reqWsId &&
+          activeProjectIdRef.current === reqProjId,
+        onErrorFormat: (err) => formatUserError(err, "Could not load teammates."),
+      });
+
+      if (!outcome.ignored) {
+        setMembersState(outcome.state);
+        setAssignee((prevAssignee) =>
+          outcome.state.canAssign &&
+          prevAssignee &&
+          outcome.state.members.some((m) => m.userId === prevAssignee)
+            ? prevAssignee
+            : ""
+        );
+      }
+    },
+    [activeWorkspace?.id]
+  );
+
+  useEffect(() => {
+    const nextWsId = activeWorkspace?.id ?? null;
+    if (activeWorkspaceIdRef.current !== nextWsId) {
+      activeWorkspaceIdRef.current = nextWsId;
+      membersRequestSeqRef.current += 1;
+      setAssignee("");
+      setMembersState(createInitialMembersState(nextWsId, rawProjectId ?? null));
+      if (rawProjectId) {
+        loadAssignableMembers(rawProjectId);
+      }
+    }
+  }, [activeWorkspace?.id, rawProjectId, loadAssignableMembers]);
+
+  useEffect(() => {
+    activeProjectIdRef.current = rawProjectId ?? null;
+  }, [rawProjectId]);
 
   const fetchProjectData = useCallback(async () => {
     if (!rawProjectId) {
@@ -106,6 +184,7 @@ function ProjectDetailContent() {
           id: p.id,
           organizationId: p.organizationId,
           workspaceId: p.workspaceId,
+          teamId: p.teamId ?? null,
           key: p.key,
           name: p.name,
           description: p.description || "",
@@ -125,15 +204,18 @@ function ProjectDetailContent() {
           tasksRes.value.map((t) => ({
             id: t.id,
             projectId: t.projectId || rawProjectId,
+            requirementId: t.requirementId,
             taskKey: t.taskKey,
             requirementKey: t.requirementKey,
             title: t.title,
             description: t.description || "",
             status: t.status || "TODO",
             priority: t.priority || "MEDIUM",
-            assigneeName: t.assigneeName || (t.assigneeId ? "Assignee" : undefined),
+            assigneeId: t.assigneeId ?? null,
+            assigneeName: resolveTaskAssigneeLabel(t),
             branchName: t.branchName,
             linkedPrNumber: t.linkedPrNumber,
+            version: t.version,
             updatedAt: t.updatedAt || t.createdAt || "",
           }))
         );
@@ -152,6 +234,7 @@ function ProjectDetailContent() {
       } else {
         setRequirements([]);
       }
+      loadAssignableMembers(rawProjectId);
     } catch (err: any) {
       console.warn("Failed to load project details:", err);
       setError(formatUserError(err, "Failed to load project details from Gateway."));
@@ -184,11 +267,8 @@ function ProjectDetailContent() {
         payload.requirementId = selectedReqId;
       }
 
-      if (assignee.trim()) {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignee.trim());
-        if (isUuid) {
-          payload.assigneeId = assignee.trim();
-        }
+      if (membersState.canAssign && assignee) {
+        payload.assigneeId = assignee;
       }
 
       const created = await apiClient.post<any>(`/api/v1/projects/${rawProjectId}/tasks`, payload);
@@ -196,13 +276,16 @@ function ProjectDetailContent() {
       const newTask: Task = {
         id: created.id,
         projectId: rawProjectId,
+        requirementId: created.requirementId,
         taskKey: created.taskKey || generatedKey,
         requirementKey: created.requirementKey,
         title: created.title || taskTitle.trim(),
         description: created.description || "",
         status: created.status || "TODO",
         priority: created.priority || priority,
-        assigneeName: assignee.trim() || undefined,
+        assigneeId: created.assigneeId ?? null,
+        assigneeName: resolveTaskAssigneeLabel(created, membersState.members),
+        version: created.version,
         updatedAt: created.updatedAt || new Date().toISOString(),
       };
 
@@ -212,6 +295,7 @@ function ProjectDetailContent() {
       setTaskKey("");
       setSelectedReqId("");
       setAssignee("");
+      fetchProjectData();
     } catch (err: any) {
       console.error("Failed to create task on backend:", err);
       setError(formatUserError(err, "Failed to create task on server."));
@@ -339,6 +423,40 @@ function ProjectDetailContent() {
     }
   };
 
+  const handleAssignTask = async (taskId: string, nextAssigneeId: string, version?: number) => {
+    setAssigningTaskId(taskId);
+    setError(null);
+    try {
+      const updated = await apiClient.patch<Task>(`/api/v1/tasks/${taskId}/assignee`, {
+        assigneeId: nextAssigneeId || null,
+        version: version ?? undefined,
+      });
+      const resolvedLabel = resolveTaskAssigneeLabel(updated, membersState.members);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                assigneeId: updated.assigneeId ?? null,
+                assigneeName: resolvedLabel,
+                version: updated.version ?? t.version,
+              }
+            : t
+        )
+      );
+      showNotification(
+        updated.assigneeId
+          ? `✓ Assigned task to ${resolvedLabel}`
+          : "✓ Task marked as Unassigned"
+      );
+    } catch (err: any) {
+      console.error("Failed to assign task:", err);
+      setError(formatUserError(err, "Could not assign task. Existing assignment preserved."));
+    } finally {
+      setAssigningTaskId(null);
+    }
+  };
+
   const moveTask = async (taskId: string, newStatus: TaskStatus) => {
     // Optimistic UI update
     setTasks((prev) =>
@@ -383,6 +501,7 @@ function ProjectDetailContent() {
   }
 
   const linkedRepo = repositories[0]?.repositoryName || project?.repositoryName;
+  const projectRequirements = filterProjectRequirements(requirements, rawProjectId ?? null, tasks);
 
   return (
     <div className="space-y-5">
@@ -393,6 +512,15 @@ function ProjectDetailContent() {
             <Badge variant="default" className="font-mono text-[11px]">
               {project?.key || "PROJECT"}
             </Badge>
+            <button
+              type="button"
+              onClick={() => setShowRequirementsPanel((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded border border-[#26262C] bg-[#141418] px-2 py-0.5 text-[11px] font-mono text-zinc-200 hover:border-zinc-500 cursor-pointer"
+              title="Toggle project requirements drawer"
+            >
+              <FileText className="h-3 w-3 text-sky-400" />
+              <span>{projectRequirements.length} Active Requirements</span>
+            </button>
             <span className="text-xs text-zinc-500">Repositories:</span>
             {repositories && repositories.length > 0 ? (
               repositories.map((r: any) => {
@@ -491,6 +619,75 @@ function ProjectDetailContent() {
         </div>
       )}
 
+      {/* Discoverable Project-Scoped Requirements List/Drawer (keeps Kanban columns task-only) */}
+      {showRequirementsPanel && (
+        <div className="rounded-lg border border-[#26262C] bg-[#0E0E11] p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1C1C21] pb-2.5">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-sky-400" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
+                Active Requirements ({projectRequirements.length})
+              </h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowReqModal(true)}
+                className="h-7 px-2.5 text-[11px] gap-1 border-[#26262C]"
+              >
+                <Plus className="h-3 w-3" />
+                Add Requirement
+              </Button>
+              <button
+                type="button"
+                onClick={() => setShowRequirementsPanel(false)}
+                className="p-1 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                aria-label="Close requirements panel"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {projectRequirements.length === 0 ? (
+            <div className="p-4 text-center rounded border border-dashed border-[#26262C] text-xs text-zinc-500">
+              No saved requirements yet for this project. Click &ldquo;Add Requirement&rdquo; to create one.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {projectRequirements.map((req) => (
+                <div
+                  key={req.id || req.identifier}
+                  className="rounded-md border border-[#1C1C21] bg-[#141418] p-3 flex items-start justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant="outline" className="font-mono text-[10px] text-zinc-200 border-[#26262C]">
+                        {req.identifier}
+                      </Badge>
+                      <Badge variant="secondary" className="font-mono text-[9px]">
+                        {req.status}
+                      </Badge>
+                    </div>
+                    <p className="text-xs font-medium text-zinc-100 truncate">{req.title}</p>
+                    {req.description && (
+                      <p className="text-[11px] text-zinc-400 line-clamp-1">{req.description}</p>
+                    )}
+                  </div>
+                  <span className="shrink-0 text-[10px] font-mono text-zinc-400 border border-[#26262C] rounded px-1.5 py-0.5 bg-[#0E0E11]">
+                    {req.linkedTaskCount === 0
+                      ? "0 tasks"
+                      : `${req.linkedTaskCount} task${req.linkedTaskCount === 1 ? "" : "s"}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Kanban Board Columns */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {COLUMNS.map((col) => {
@@ -570,10 +767,16 @@ function ProjectDetailContent() {
                         <span className="text-zinc-600 font-mono text-[10px]">No PR yet</span>
                       )}
 
-                      <span className="flex items-center gap-1 text-zinc-400">
-                        <User className="h-3 w-3 text-zinc-500" />
-                        {task.assigneeName || "Unassigned"}
-                      </span>
+                      <MemberPicker
+                        mode="inline"
+                        membersState={membersState}
+                        value={task.assigneeId || ""}
+                        currentAssigneeName={resolveTaskAssigneeLabel(task, membersState.members)}
+                        isSaving={assigningTaskId === task.id}
+                        ariaLabel={`Assign ${task.taskKey}`}
+                        onChange={(nextUserId) => handleAssignTask(task.id, nextUserId, task.version)}
+                        onRetry={() => rawProjectId && loadAssignableMembers(rawProjectId)}
+                      />
                     </div>
 
                     {/* Quick Move Trigger */}
@@ -706,13 +909,23 @@ function ProjectDetailContent() {
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-300">Assignee</label>
-              <Input
-                placeholder="e.g. Lead Engineer"
+              <MemberPicker
+                mode="create"
+                membersState={membersState}
                 value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
+                onChange={setAssignee}
+                onRetry={() => rawProjectId && loadAssignableMembers(rawProjectId)}
+                ariaLabel="Task Assignee"
               />
             </div>
           </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-md border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-300">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{error}</span>
+            </div>
+          )}
 
           <DialogFooter>
             <Button

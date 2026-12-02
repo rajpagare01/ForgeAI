@@ -1183,6 +1183,7 @@ public class RepositoryApplicationService {
                 .organizationId(repo.getOrganizationId())
                 .repositoryFullName(repo.getFullName())
                 .defaultBranch(repo.getDefaultBranch())
+                .isPrivate(repo.getIsPrivate())
                 .currentGithubHead(repo.getLatestObservedSha())
                 .indexedHead(repo.getLatestIndexedSha())
                 .latestObservedSha(repo.getLatestObservedSha())
@@ -1211,17 +1212,89 @@ public class RepositoryApplicationService {
         requireTenantOrWorkspace(organizationId, workspaceId);
         Repository repo = getRepository(organizationId, workspaceId, repositoryId);
 
+        if (!gitHubAppConfig.isConfigured()) {
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    "Synchronization unverified: GitHub App is not configured.");
+        }
+        if (repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    "Synchronization unverified: repository is not linked to an active GitHub App installation.");
+        }
+
+        // Refresh authoritative repository metadata & visibility from GitHub before checking HEAD.
+        try {
+            GitHubRepositoryMetadata verifiedMeta = gitHubAppClient.getVerifiedRepository(
+                    repo.getInstallationId(), repo.getFullName());
+            if (verifiedMeta == null) {
+                repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
+                repo.setLastError(truncateSyncError(
+                        "Failed to refresh repository visibility from GitHub for " + repo.getFullName() + "."));
+                repo.setUpdatedAt(Instant.now());
+                repositoryRepository.save(repo);
+                return getSyncStatus(organizationId, workspaceId, repositoryId);
+            }
+            repo.setIsPrivate(verifiedMeta.isPrivate());
+            if (verifiedMeta.name() != null && !verifiedMeta.name().isBlank()) {
+                repo.setName(verifiedMeta.name());
+            }
+            if (verifiedMeta.fullName() != null && !verifiedMeta.fullName().isBlank()) {
+                repo.setFullName(verifiedMeta.fullName());
+            }
+            if (verifiedMeta.defaultBranch() != null && !verifiedMeta.defaultBranch().isBlank()) {
+                repo.setDefaultBranch(verifiedMeta.defaultBranch());
+            }
+        } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+            String reason = rateEx.getMessage() != null && !rateEx.getMessage().isBlank()
+                    ? rateEx.getMessage()
+                    : "GitHub API rate limit exceeded";
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    "Metadata refresh deferred (GitHub rate limit): " + reason);
+        } catch (Exception ex) {
+            String reason = ex.getMessage() != null && !ex.getMessage().isBlank()
+                    ? ex.getMessage()
+                    : ex.getClass().getSimpleName();
+            repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
+            repo.setLastError(truncateSyncError(
+                    "Failed to refresh repository visibility from GitHub: " + reason));
+            repo.setUpdatedAt(Instant.now());
+            repositoryRepository.save(repo);
+            return getSyncStatus(organizationId, workspaceId, repositoryId);
+        }
+
         String effectiveBranch = (targetBranch != null && !targetBranch.isBlank())
                 ? targetBranch.trim()
                 : (repo.getDefaultBranch() != null ? repo.getDefaultBranch() : "main");
 
         RemoteHeadLookupResult headLookup = resolveRemoteHead(repo, effectiveBranch);
+        if (headLookup.status() == RemoteHeadLookupStatus.NOT_QUERIED) {
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    headLookup.errorMessage() != null
+                            ? headLookup.errorMessage()
+                            : "Synchronization unverified: remote GitHub state was not queried.");
+        }
         if (headLookup.status() == RemoteHeadLookupStatus.RATE_LIMITED) {
-            repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING);
-            repo.setLastError(truncateSyncError(headLookup.errorMessage()));
-            repo.setUpdatedAt(Instant.now());
-            repositoryRepository.save(repo);
-            return getSyncStatus(organizationId, workspaceId, repositoryId);
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    headLookup.errorMessage());
         }
         if (headLookup.status() == RemoteHeadLookupStatus.FAILED) {
             repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
@@ -1336,12 +1409,17 @@ public class RepositoryApplicationService {
                 repo.setLastSyncedAt(Instant.now());
                 repo.setLastError(null);
             }
-        } else {
-            // Only CONFIRMED_EMPTY or NOT_QUERIED without a cached SHA reaches here;
-            // RATE_LIMITED and FAILED returned above with preserved lastSyncedAt and latestIndexedSha.
+        } else if (headLookup.status() == RemoteHeadLookupStatus.CONFIRMED_EMPTY) {
             repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED);
             repo.setLastSyncedAt(Instant.now());
             repo.setLastError(null);
+        } else {
+            return saveUnverifiedReconcileOutcome(
+                    organizationId,
+                    workspaceId,
+                    repositoryId,
+                    repo,
+                    "Synchronization unverified: remote GitHub state was not confirmed.");
         }
 
         repositoryRepository.save(repo);
@@ -1434,9 +1512,31 @@ public class RepositoryApplicationService {
         }
     }
 
+    private com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO saveUnverifiedReconcileOutcome(
+            UUID organizationId,
+            UUID workspaceId,
+            UUID repositoryId,
+            Repository repo,
+            String reason) {
+        repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING);
+        repo.setLastError(truncateSyncError(reason));
+        repo.setUpdatedAt(Instant.now());
+        repositoryRepository.save(repo);
+        return getSyncStatus(organizationId, workspaceId, repositoryId);
+    }
+
     private RemoteHeadLookupResult resolveRemoteHead(Repository repo, String effectiveBranch) {
-        if (!gitHubAppConfig.isConfigured() || repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
-            return RemoteHeadLookupResult.notQueried();
+        if (!gitHubAppConfig.isConfigured()) {
+            return new RemoteHeadLookupResult(
+                    RemoteHeadLookupStatus.NOT_QUERIED,
+                    null,
+                    "Synchronization unverified: GitHub App is not configured.");
+        }
+        if (repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
+            return new RemoteHeadLookupResult(
+                    RemoteHeadLookupStatus.NOT_QUERIED,
+                    null,
+                    "Synchronization unverified: repository is not linked to an active GitHub App installation.");
         }
         try {
             var branches = gitHubAppClient.listBranches(repo.getInstallationId(), repo.getFullName());
@@ -1444,7 +1544,7 @@ public class RepositoryApplicationService {
                 return RemoteHeadLookupResult.failed("GitHub branch lookup returned no response for " + repo.getFullName());
             }
             for (var b : branches) {
-                if (effectiveBranch.equalsIgnoreCase(b.name()) && b.commitSha() != null && !b.commitSha().isBlank()) {
+                if (effectiveBranch.equals(b.name()) && b.commitSha() != null && !b.commitSha().isBlank()) {
                     return RemoteHeadLookupResult.resolved(b.commitSha());
                 }
             }

@@ -549,6 +549,10 @@ class RepositoryWorkflowAndSyncRegressionTest {
                 .lastError("Previous sync failed")
                 .build());
 
+        GitHubRepositoryMetadata noCacheMeta = new GitHubRepositoryMetadata(
+                888101L, instId, "no-cache", "rajpagare01/no-cache", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/no-cache")).thenReturn(noCacheMeta);
+
         String fetchedSha = "abc123def456abc123def456abc123def456abc1";
         when(gitHubAppClient.listCommits(instId, "rajpagare01/no-cache", "main", 30))
                 .thenReturn(List.of(new GitHubCommitMetadata(
@@ -592,6 +596,10 @@ class RepositoryWorkflowAndSyncRegressionTest {
                 .syncStatus(RepositorySyncStatus.SYNCED)
                 .build());
 
+        GitHubRepositoryMetadata cachedMeta = new GitHubRepositoryMetadata(
+                888102L, instId, "with-cache", "rajpagare01/with-cache", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/with-cache")).thenReturn(cachedMeta);
+
         when(gitHubAppClient.listCommits(instId, "rajpagare01/with-cache", "main", 30))
                 .thenReturn(List.of(new GitHubCommitMetadata(
                         cachedSha, "Prior commit", "Raj", "raj@example.com", priorSyncedAt)));
@@ -618,6 +626,7 @@ class RepositoryWorkflowAndSyncRegressionTest {
 
         // Case C: Rate-limited HEAD lookup preserves link + cached SHA/timestamp and returns PENDING
         reset(gitHubAppClient);
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/with-cache")).thenReturn(cachedMeta);
         when(gitHubAppClient.listBranches(instId, "rajpagare01/with-cache"))
                 .thenThrow(new GitHubRateLimitException("Rate limit exceeded for installation", 120L, 0,
                         Instant.now().getEpochSecond() + 120));
@@ -636,6 +645,7 @@ class RepositoryWorkflowAndSyncRegressionTest {
 
         // Case D: Successful GitHub response confirming an empty repository (200 OK empty lists) is handled cleanly as SYNCED
         reset(gitHubAppClient);
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/no-cache")).thenReturn(noCacheMeta);
         when(gitHubAppClient.listBranches(instId, "rajpagare01/no-cache")).thenReturn(List.of());
         when(gitHubAppClient.listCommits(instId, "rajpagare01/no-cache", "main", 1)).thenReturn(List.of());
 
@@ -772,6 +782,207 @@ class RepositoryWorkflowAndSyncRegressionTest {
         ResponseEntity<List<Repository>> personalListAfterRetry = controller.listRepositories(WS_PERSONAL_A);
         assertThat(personalListAfterRetry.getBody()).extracting(Repository::getId)
                 .containsExactly(resA.id(), resC.id());
+    }
+
+    @Test
+    @DisplayName("Issue 1: Sync refreshes repository visibility (private <-> public) in place and preserves visibility on failure")
+    void reconcileRefreshesVisibilityInPlaceAndPreservesValueOnFailure() {
+        long instId = 717171L;
+        installationStore.save(GitHubInstallation.builder()
+                .installationId(instId)
+                .scope("PERSONAL")
+                .organizationId(null)
+                .workspaceId(WS_PERSONAL_A)
+                .claimedByUserId(USER_A)
+                .accountLogin("rajpagare01")
+                .accountType("User")
+                .status(InstallationStatus.ACTIVE)
+                .build());
+
+        String sha = "cafebabe1234567890abcdef1234567890abcdef";
+        GitHubRepositoryMetadata privateMeta = new GitHubRepositoryMetadata(
+                1282456120L, instId, "ForgeAI", "rajpagare01/ForgeAI", true, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/ForgeAI")).thenReturn(privateMeta);
+        when(gitHubAppClient.listCommits(instId, "rajpagare01/ForgeAI", "main", 30))
+                .thenReturn(List.of(new GitHubCommitMetadata(sha, "Initial", "Raj", "raj@example.com", Instant.now())));
+        when(gitHubAppClient.listPullRequests(instId, "rajpagare01/ForgeAI")).thenReturn(List.of());
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/ForgeAI"))
+                .thenReturn(List.of(new GitHubBranchMetadata("main", sha, true)));
+
+        Repository connected = service.connectRepository(null, WS_PERSONAL_A, "rajpagare01/ForgeAI", USER_A);
+        UUID originalId = connected.getId();
+        assertThat(connected.getIsPrivate()).isTrue();
+
+        // 1. Visibility flipped to PUBLIC on GitHub -> manual Sync refreshes the same row without disconnecting
+        GitHubRepositoryMetadata publicMeta = new GitHubRepositoryMetadata(
+                1282456120L, instId, "ForgeAI", "rajpagare01/ForgeAI", false, "main", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/ForgeAI")).thenReturn(publicMeta);
+
+        RepositorySyncStatusDTO syncPublic = service.reconcileRepository(null, WS_PERSONAL_A, originalId, null);
+        assertThat(syncPublic.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(syncPublic.getIsPrivate()).isFalse();
+
+        Repository afterPublic = repositoryStore.findById(originalId).orElseThrow();
+        assertThat(afterPublic.getId()).isEqualTo(originalId);
+        assertThat(afterPublic.getGithubRepoId()).isEqualTo(1282456120L);
+        assertThat(afterPublic.getIsPrivate()).isFalse();
+
+        // 2. Visibility refresh fails (GitHub error) -> preserves last known visibility (false) and surfaces FAILED
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/ForgeAI"))
+                .thenThrow(new GitHubApiException("GitHub API error HTTP 502 while verifying repository"));
+        RepositorySyncStatusDTO failedRefresh = service.reconcileRepository(null, WS_PERSONAL_A, originalId, null);
+        assertThat(failedRefresh.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+        assertThat(failedRefresh.getIsPrivate()).isFalse();
+        assertThat(failedRefresh.getLastError()).contains("visibility").contains("502");
+
+        Repository afterFail = repositoryStore.findById(originalId).orElseThrow();
+        assertThat(afterFail.getId()).isEqualTo(originalId);
+        assertThat(afterFail.getIsPrivate()).isFalse();
+        assertThat(afterFail.getSyncStatus()).isEqualTo(RepositorySyncStatus.FAILED);
+
+        // 3. Visibility flipped back to PRIVATE on GitHub -> manual Sync updates public -> private
+        GitHubRepositoryMetadata privateAgainMeta = new GitHubRepositoryMetadata(
+                1282456120L, instId, "ForgeAI", "rajpagare01/ForgeAI", true, "main", "rajpagare01");
+        doReturn(privateAgainMeta).when(gitHubAppClient).getVerifiedRepository(instId, "rajpagare01/ForgeAI");
+
+        RepositorySyncStatusDTO syncPrivateAgain = service.reconcileRepository(null, WS_PERSONAL_A, originalId, null);
+        assertThat(syncPrivateAgain.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(syncPrivateAgain.getIsPrivate()).isTrue();
+        assertThat(repositoryStore.findById(originalId).orElseThrow().getIsPrivate()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Issue 2: NOT_QUERIED never returns SYNCED and preserves SHAs/timestamps in both cached and uncached states")
+    void notQueriedReconcileReturnsPendingAndPreservesCachedAndUncachedState() {
+        String cachedSha = "4444555566667777888899990000111122223333";
+        Instant priorSyncedAt = Instant.parse("2026-11-09T14:00:00Z");
+
+        // Case 1: Missing installation ID (with cached SHA)
+        Repository cachedNoInst = repositoryStore.save(Repository.builder()
+                .workspaceId(WS_PERSONAL_A)
+                .scope("PERSONAL")
+                .githubRepoId(991001L)
+                .installationId(null)
+                .name("no-inst-cached")
+                .fullName("rajpagare01/no-inst-cached")
+                .defaultBranch("main")
+                .isPrivate(true)
+                .latestObservedSha(cachedSha)
+                .latestIndexedSha(cachedSha)
+                .lastSyncedAt(priorSyncedAt)
+                .syncStatus(RepositorySyncStatus.SYNCED)
+                .build());
+
+        RepositorySyncStatusDTO noInstCachedRes = service.reconcileRepository(null, WS_PERSONAL_A, cachedNoInst.getId(), null);
+        assertThat(noInstCachedRes.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(noInstCachedRes.getLastError()).containsIgnoringCase("installation");
+        assertThat(noInstCachedRes.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(noInstCachedRes.getLatestObservedSha()).isEqualTo(cachedSha);
+        assertThat(noInstCachedRes.getLatestIndexedSha()).isEqualTo(cachedSha);
+
+        Repository persistedCachedNoInst = repositoryStore.findById(cachedNoInst.getId()).orElseThrow();
+        assertThat(persistedCachedNoInst.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(persistedCachedNoInst.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(persistedCachedNoInst.getLatestObservedSha()).isEqualTo(cachedSha);
+        assertThat(persistedCachedNoInst.getLatestIndexedSha()).isEqualTo(cachedSha);
+        assertThat(persistedCachedNoInst.getIsPrivate()).isTrue();
+
+        // Case 2: Unconfigured GitHub App (both no-cache and cached-SHA)
+        GitHubAppConfig unconfigured = new GitHubAppConfig(null, "", "");
+        RepositoryApplicationService unconfiguredService = new RepositoryApplicationService(
+                repositoryStore,
+                installationStore,
+                pullRequestRepository,
+                commitRepository,
+                outboxService,
+                gitHubAppClient,
+                unconfigured
+        );
+        unconfiguredService.setWorkspaceRepository(workspaceRepository);
+
+        Repository noCacheUnconfigured = repositoryStore.save(Repository.builder()
+                .workspaceId(WS_PERSONAL_A)
+                .scope("PERSONAL")
+                .githubRepoId(991002L)
+                .installationId(555L)
+                .name("unconf-no-cache")
+                .fullName("rajpagare01/unconf-no-cache")
+                .defaultBranch("main")
+                .isPrivate(false)
+                .syncStatus(RepositorySyncStatus.PENDING)
+                .build());
+
+        RepositorySyncStatusDTO unconfNoCacheRes = unconfiguredService.reconcileRepository(
+                null, WS_PERSONAL_A, noCacheUnconfigured.getId(), null);
+        assertThat(unconfNoCacheRes.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(unconfNoCacheRes.getLastError()).containsIgnoringCase("not configured");
+        assertThat(unconfNoCacheRes.getLastSyncedAt()).isNull();
+        assertThat(unconfNoCacheRes.getLatestObservedSha()).isNull();
+        assertThat(unconfNoCacheRes.getLatestIndexedSha()).isNull();
+
+        RepositorySyncStatusDTO unconfCachedRes = unconfiguredService.reconcileRepository(
+                null, WS_PERSONAL_A, cachedNoInst.getId(), null);
+        assertThat(unconfCachedRes.getSyncStatus()).isEqualTo(RepositorySyncStatus.PENDING);
+        assertThat(unconfCachedRes.getLastError()).containsIgnoringCase("not configured");
+        assertThat(unconfCachedRes.getLastSyncedAt()).isEqualTo(priorSyncedAt);
+        assertThat(unconfCachedRes.getLatestObservedSha()).isEqualTo(cachedSha);
+        assertThat(unconfCachedRes.getLatestIndexedSha()).isEqualTo(cachedSha);
+    }
+
+    @Test
+    @DisplayName("Issue 2: resolveRemoteHead matches Git branch names case-sensitively (Feature vs feature)")
+    void reconcileMatchesBranchNameCaseSensitivelyRegardlessOfOrder() {
+        long instId = 818181L;
+        installationStore.save(GitHubInstallation.builder()
+                .installationId(instId)
+                .scope("PERSONAL")
+                .organizationId(null)
+                .workspaceId(WS_PERSONAL_A)
+                .claimedByUserId(USER_A)
+                .accountLogin("rajpagare01")
+                .accountType("User")
+                .status(InstallationStatus.ACTIVE)
+                .build());
+
+        Repository repo = repositoryStore.save(Repository.builder()
+                .workspaceId(WS_PERSONAL_A)
+                .scope("PERSONAL")
+                .githubRepoId(992001L)
+                .installationId(instId)
+                .name("case-branches")
+                .fullName("rajpagare01/case-branches")
+                .defaultBranch("feature")
+                .isPrivate(false)
+                .syncStatus(RepositorySyncStatus.PENDING)
+                .build());
+
+        String upperSha = "aaaa1111bbbb2222cccc3333dddd4444eeee5555";
+        String lowerSha = "1111aaaa2222bbbb3333cccc4444dddd5555eeee";
+        GitHubRepositoryMetadata meta = new GitHubRepositoryMetadata(
+                992001L, instId, "case-branches", "rajpagare01/case-branches", false, "feature", "rajpagare01");
+        when(gitHubAppClient.getVerifiedRepository(instId, "rajpagare01/case-branches")).thenReturn(meta);
+
+        // Order 1: 'Feature' appears BEFORE 'feature'
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/case-branches"))
+                .thenReturn(List.of(
+                        new GitHubBranchMetadata("Feature", upperSha, false),
+                        new GitHubBranchMetadata("feature", lowerSha, false)
+                ));
+
+        RepositorySyncStatusDTO lowerFirst = service.reconcileRepository(null, WS_PERSONAL_A, repo.getId(), "feature");
+        assertThat(lowerFirst.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(lowerFirst.getLatestObservedSha()).isEqualTo(lowerSha);
+
+        // Order 2: 'feature' appears BEFORE 'Feature' while syncing 'Feature'
+        when(gitHubAppClient.listBranches(instId, "rajpagare01/case-branches"))
+                .thenReturn(List.of(
+                        new GitHubBranchMetadata("feature", lowerSha, false),
+                        new GitHubBranchMetadata("Feature", upperSha, false)
+                ));
+
+        RepositorySyncStatusDTO upperTarget = service.reconcileRepository(null, WS_PERSONAL_A, repo.getId(), "Feature");
+        assertThat(upperTarget.getSyncStatus()).isEqualTo(RepositorySyncStatus.SYNCED);
+        assertThat(upperTarget.getLatestObservedSha()).isEqualTo(upperSha);
     }
 
     private static String generateRsaKey() {

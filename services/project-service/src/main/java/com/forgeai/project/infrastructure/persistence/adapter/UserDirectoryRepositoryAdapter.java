@@ -8,8 +8,10 @@ import com.forgeai.project.infrastructure.persistence.repository.SpringDataUserD
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Repository
 @RequiredArgsConstructor
@@ -34,5 +36,12 @@ public class UserDirectoryRepositoryAdapter implements UserDirectoryRepository {
     public Optional<UserDirectory> findByEmail(String email) {
         return springDataRepository.findByEmail(email)
                 .map(EntityDomainMapper::toDomain);
+    }
+
+    @Override
+    public List<UserDirectory> findAllById(Iterable<UUID> ids) {
+        return springDataRepository.findAllById(ids).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
     }
 }

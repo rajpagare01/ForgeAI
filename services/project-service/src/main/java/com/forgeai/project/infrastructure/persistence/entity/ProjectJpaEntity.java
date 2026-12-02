@@ -28,6 +28,9 @@ public class ProjectJpaEntity {
     @Column(name = "organization_id")
     private UUID organizationId;
 
+    @Column(name = "team_id")
+    private UUID teamId;
+
     @Column(name = "name", nullable = false)
     private String name;
 

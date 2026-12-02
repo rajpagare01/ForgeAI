@@ -3,6 +3,7 @@ package com.forgeai.project.presentation.exception;
 import com.forgeai.project.domain.exception.DomainException;
 import com.forgeai.project.domain.exception.DuplicateResourceException;
 import com.forgeai.project.domain.exception.InvalidTaskAssignmentException;
+import com.forgeai.project.domain.exception.MembershipVerificationException;
 import com.forgeai.project.domain.exception.InvalidTaskStatusTransitionException;
 import com.forgeai.project.domain.exception.ResourceNotFoundException;
 import jakarta.persistence.OptimisticLockException;
@@ -39,6 +40,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleDataAccessException(org.springframework.dao.DataAccessException ex) {
         log.error("Database access exception in project-service", ex);
         return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Unable to save changes due to a project data conflict. Please refresh and try again.");
+    }
+
+    @ExceptionHandler(MembershipVerificationException.class)
+    public ResponseEntity<Map<String, Object>> handleMembershipVerificationUnavailable(MembershipVerificationException ex) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                "status", 503,
+                "error", "Service Unavailable",
+                "message", ex.getMessage() != null ? ex.getMessage() : "Unable to verify membership right now"
+        ));
     }
 
     @ExceptionHandler(InvalidTaskAssignmentException.class)

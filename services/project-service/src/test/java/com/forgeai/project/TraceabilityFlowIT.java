@@ -11,21 +11,29 @@ import com.forgeai.project.domain.model.Project;
 import com.forgeai.project.domain.model.Requirement;
 import com.forgeai.project.domain.model.Task;
 import com.forgeai.project.domain.model.TaskPriority;
+import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto;
+import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto;
 import com.forgeai.project.infrastructure.persistence.entity.OutboxEventEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataOutboxEventRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -35,6 +43,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 public class TraceabilityFlowIT {
+
+    @MockBean
+    private IdentityServiceClient identityServiceClient;
+
+    @BeforeEach
+    void stubIdentityAuthorization() {
+        when(identityServiceClient.getOrganizationAssignmentContext(any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    UUID orgId = inv.getArgument(0);
+                    UUID actorId = inv.getArgument(1);
+                    UUID teamId = inv.getArgument(3);
+                    RemoteMemberAssignmentContextDto actor = new RemoteMemberAssignmentContextDto(
+                            actorId, "testactor", "actor@test.local", "Test", "Actor", "Test Actor",
+                            "ACTIVE", true, "ACTIVE", "PROJECT_MANAGER", null, false,
+                            Set.of("PROJECT_READ", "PROJECT_UPDATE", "TASK_ASSIGN"), true, true, true);
+                    return new RemoteOrganizationAssignmentContextDto(orgId, teamId, true, actor, null);
+                });
+    }
 
     @Autowired
     private MockMvc mockMvc;

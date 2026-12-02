@@ -19,6 +19,8 @@ public record TaskResponse(
         TaskStatus status,
         TaskPriority priority,
         UUID assigneeId,
+        String assigneeName,
+        String assigneeRole,
         UUID reporterId,
         Integer linkedPrNumber,
         String branchName,
@@ -27,10 +29,20 @@ public record TaskResponse(
         Instant updatedAt
 ) {
     public static TaskResponse from(Task task) {
-        return from(task, null, null, null);
+        return from(task, null, null, null, null, null);
     }
 
     public static TaskResponse from(Task task, String requirementKey, Integer linkedPrNumber, String branchName) {
+        return from(task, requirementKey, linkedPrNumber, branchName, null, null);
+    }
+
+    public static TaskResponse from(
+            Task task,
+            String requirementKey,
+            Integer linkedPrNumber,
+            String branchName,
+            String assigneeName,
+            String assigneeRole) {
         if (task == null) return null;
         return new TaskResponse(
                 task.getId(),
@@ -44,6 +56,8 @@ public record TaskResponse(
                 task.getStatus(),
                 task.getPriority(),
                 task.getAssigneeId(),
+                assigneeName,
+                assigneeRole,
                 task.getReporterId(),
                 linkedPrNumber,
                 branchName,

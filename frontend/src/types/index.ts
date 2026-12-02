@@ -121,15 +121,19 @@ export interface Task {
   id: string;
   projectId: string;
   taskKey: string; // e.g. TASK-201
+  requirementId?: string | null;
   requirementKey?: string;
   title: string;
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
+  assigneeId?: string | null;
   assigneeName?: string;
+  assigneeRole?: string;
   assigneeAvatar?: string;
   branchName?: string;
   linkedPrNumber?: number;
+  version?: number;
   updatedAt: string;
 }
 
@@ -137,6 +141,7 @@ export interface Project {
   id: string;
   workspaceId?: string;
   organizationId?: string | null;
+  teamId?: string | null;
   key: string;
   name: string;
   description: string;
@@ -146,6 +151,23 @@ export interface Project {
   taskCount: number;
   healthScore?: number | null;
   updatedAt: string;
+}
+
+export interface AssignableMember {
+  userId: string;
+  displayName: string;
+  username?: string | null;
+  email?: string | null;
+  role: string;
+  teamRole?: string | null;
+  eligible: boolean;
+}
+
+export interface AssignableMembersResponse {
+  projectId: string;
+  scope: "ORGANIZATION" | "PERSONAL" | string;
+  canAssign: boolean;
+  members: AssignableMember[];
 }
 
 export interface Repository {
@@ -195,6 +217,7 @@ export interface RepositorySyncStatusDto {
   organizationId?: string | null;
   repositoryFullName?: string;
   defaultBranch?: string;
+  isPrivate?: boolean | null;
   currentGithubHead?: string | null;
   indexedHead?: string | null;
   latestObservedSha?: string | null;

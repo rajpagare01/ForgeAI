@@ -1,6 +1,7 @@
 package com.forgeai.project.presentation.controller;
 
 import com.forgeai.project.application.command.LinkCodeArtifactCommand;
+import com.forgeai.project.application.command.AssignTaskCommand;
 import com.forgeai.project.application.command.UpdateTaskStatusCommand;
 import com.forgeai.project.application.service.TaskApplicationService;
 import com.forgeai.project.domain.model.CodeLink;
@@ -32,7 +33,7 @@ public class TaskController {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
         Task task = taskApplicationService.getTaskById(orgId, taskId, userId);
-        return ResponseEntity.ok(TaskResponse.from(task));
+        return ResponseEntity.ok(taskApplicationService.toTaskResponse(task));
     }
 
     @PatchMapping("/{taskId}/status")
@@ -42,7 +43,18 @@ public class TaskController {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
         Task task = taskApplicationService.updateTaskStatus(orgId, taskId, userId, command);
-        return ResponseEntity.ok(TaskResponse.from(task));
+        return ResponseEntity.ok(taskApplicationService.toTaskResponse(task));
+    }
+
+    @PatchMapping("/{taskId}/assignee")
+    public ResponseEntity<TaskResponse> assignTask(
+            @PathVariable UUID taskId,
+            @RequestBody(required = false) AssignTaskCommand command) {
+        UUID orgId = TenantContext.getOrganizationId();
+        UUID userId = TenantContext.getUserId();
+        AssignTaskCommand effectiveCommand = command != null ? command : new AssignTaskCommand(null, null);
+        Task task = taskApplicationService.assignTask(orgId, taskId, userId, effectiveCommand);
+        return ResponseEntity.ok(taskApplicationService.toTaskResponse(task));
     }
 
     @PostMapping("/{taskId}/links")

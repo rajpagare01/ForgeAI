@@ -60,6 +60,9 @@ public class ProjectApplicationService {
                 log.warn("Personal workspace {} cannot be used with organization context {}", workspace.getId(), organizationId);
                 throw new IllegalArgumentException("Personal workspace cannot be associated with an organization context");
             }
+            if (command.teamId() != null) {
+                throw new IllegalArgumentException("Personal workspace project cannot belong to an organization team");
+            }
             if (callerUserId == null || !callerUserId.equals(workspace.getOwnerUserId())) {
                 log.warn("Access denied: User {} is not the owner of personal workspace {}", callerUserId, workspace.getId());
                 throw new AccessDeniedException("Access denied: You do not own this personal workspace");
@@ -93,6 +96,7 @@ public class ProjectApplicationService {
         Project project = Project.builder()
                 .workspaceId(workspace.getId())
                 .organizationId(effectiveOrgId)
+                .teamId(effectiveOrgId != null ? command.teamId() : null)
                 .name(command.name())
                 .key(projectKey)
                 .description(command.description())
@@ -351,5 +355,13 @@ public class ProjectApplicationService {
             return workspaceRepository.findByTypeAndOrganizationId("ORGANIZATION", organizationId)
                     .orElseThrow(() -> e);
         }
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<WorkspaceJpaEntity> getWorkspaceForProject(Project project) {
+        if (project == null || project.getWorkspaceId() == null) {
+            return Optional.empty();
+        }
+        return workspaceRepository.findById(project.getWorkspaceId());
     }
 }

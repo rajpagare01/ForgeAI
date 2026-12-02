@@ -16,6 +16,7 @@ public class Project {
     private UUID id;
     private UUID workspaceId;
     private UUID organizationId;
+    private UUID teamId;
     private String name;
     private String key;
     private String description;

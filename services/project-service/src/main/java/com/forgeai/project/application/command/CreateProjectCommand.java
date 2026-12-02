@@ -18,9 +18,15 @@ public record CreateProjectCommand(
 
         String description,
 
-        UUID workspaceId
+        UUID workspaceId,
+
+        UUID teamId
 ) {
     public CreateProjectCommand(String name, String key, String description) {
-        this(name, key, description, null);
+        this(name, key, description, null, null);
+    }
+
+    public CreateProjectCommand(String name, String key, String description, UUID workspaceId) {
+        this(name, key, description, workspaceId, null);
     }
 }

@@ -131,7 +131,15 @@ public class ProjectController {
             reporterId = UUID.fromString("00000000-0000-0000-0000-000000000001");
         }
         Task task = taskApplicationService.createTask(orgId, projectId, reporterId, command);
-        return ResponseEntity.status(HttpStatus.CREATED).body(TaskResponse.from(task));
+        return ResponseEntity.status(HttpStatus.CREATED).body(taskApplicationService.toTaskResponse(task));
+    }
+
+    @GetMapping("/{projectId}/assignable-members")
+    public ResponseEntity<com.forgeai.project.presentation.dto.AssignableMembersResponse> listAssignableMembers(
+            @PathVariable UUID projectId) {
+        UUID orgId = TenantContext.getOrganizationId();
+        UUID userId = TenantContext.getUserId();
+        return ResponseEntity.ok(taskApplicationService.listAssignableMembers(orgId, projectId, userId));
     }
 
     @GetMapping("/{projectId}/tasks")
@@ -189,7 +197,7 @@ public class ProjectController {
                         }
                     }
 
-                    return TaskResponse.from(t, reqKey, linkedPrNumber, branchName);
+                    return taskApplicationService.toTaskResponse(t, reqKey, linkedPrNumber, branchName);
                 })
                 .collect(Collectors.toList());
         return ResponseEntity.ok(list);

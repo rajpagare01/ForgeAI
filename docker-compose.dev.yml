@@ -151,6 +151,7 @@ services:
       SOURCE_CONTROL_SERVICE_URL: http://source-control-service:8082
       TESTING_SERVICE_URL: http://testing-service:8083
       AI_SERVICE_URL: http://ai-service:8084
+      IDENTITY_SERVICE_URL: http://identity-service:8081
       ENFORCE_INTERNAL_MARKER: "true"
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672

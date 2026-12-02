@@ -17,6 +17,7 @@ public class RepositorySyncStatusDTO {
     private UUID organizationId;
     private String repositoryFullName;
     private String defaultBranch;
+    private Boolean isPrivate;
     private String currentGithubHead;
     private String indexedHead;
     private String latestObservedSha;

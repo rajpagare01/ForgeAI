@@ -26,16 +26,22 @@ import jakarta.annotation.PostConstruct;
 /**
  * Authoritative GitHub App API client.
  *
- * <p>Responsibilities:
+ * <p>
+ * Responsibilities:
  * <ol>
- *   <li>Generate short-lived GitHub App JWTs (RS256, 60-second TTL) for App-level calls.</li>
- *   <li>Exchange installation_id for an installation access token via the GitHub Apps API.</li>
- *   <li>Cache installation tokens with a 5-minute safety margin before GitHub's 1-hour expiry.</li>
- *   <li>List repositories accessible to a given installation.</li>
- *   <li>Fetch authoritative repository metadata by owner/repo.</li>
+ * <li>Generate short-lived GitHub App JWTs (RS256, 60-second TTL) for App-level
+ * calls.</li>
+ * <li>Exchange installation_id for an installation access token via the GitHub
+ * Apps API.</li>
+ * <li>Cache installation tokens with a 5-minute safety margin before GitHub's
+ * 1-hour expiry.</li>
+ * <li>List repositories accessible to a given installation.</li>
+ * <li>Fetch authoritative repository metadata by owner/repo.</li>
  * </ol>
  *
- * <p>No mock or fallback behaviour. Any call made when the GitHub App is unconfigured
+ * <p>
+ * No mock or fallback behaviour. Any call made when the GitHub App is
+ * unconfigured
  * throws {@link GitHubAppNotConfiguredException} immediately.
  */
 @Slf4j
@@ -61,17 +67,33 @@ public class GitHubAppClient {
 
     @org.springframework.beans.factory.annotation.Autowired
     public GitHubAppClient(GitHubAppConfig config,
-                           ObjectMapper objectMapper,
-                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics,
-                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger) {
+            ObjectMapper objectMapper,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger) {
+        this(config,
+                objectMapper,
+                HttpClient.newBuilder()
+                        .version(HttpClient.Version.HTTP_1_1)
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .build(),
+                metrics,
+                structuredLogger);
+    }
+
+    public GitHubAppClient(GitHubAppConfig config, ObjectMapper objectMapper, HttpClient httpClient) {
+        this(config, objectMapper, httpClient, null, null);
+    }
+
+    GitHubAppClient(GitHubAppConfig config,
+            ObjectMapper objectMapper,
+            HttpClient httpClient,
+            com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics,
+            com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger) {
         this.config = config;
         this.objectMapper = objectMapper;
         this.metrics = metrics;
         this.structuredLogger = structuredLogger;
-        this.httpClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
     }
 
     // -------------------------------------------------------------------------
@@ -79,7 +101,8 @@ public class GitHubAppClient {
     // -------------------------------------------------------------------------
 
     /**
-     * Builds a signed GitHub App JWT valid for 9 minutes (60-second backward drift allowance).
+     * Builds a signed GitHub App JWT valid for 9 minutes (60-second backward drift
+     * allowance).
      * Used for App-level API calls (e.g. create installation token).
      */
     public String buildAppJwt() {
@@ -88,7 +111,7 @@ public class GitHubAppClient {
         Instant now = Instant.now();
         return Jwts.builder()
                 .issuer(String.valueOf(config.getAppId()))
-                .issuedAt(Date.from(now.minusSeconds(60)))  // 60-second clock-skew tolerance
+                .issuedAt(Date.from(now.minusSeconds(60))) // 60-second clock-skew tolerance
                 .expiration(Date.from(now.plusSeconds(540))) // 9-minute validity (GitHub max 10m)
                 .signWith(key)
                 .compact();
@@ -112,7 +135,8 @@ public class GitHubAppClient {
 
         InstallationToken fresh = fetchInstallationToken(installationId);
         tokenCache.put(installationId, fresh);
-        log.info("[GitHub] Fetched fresh installation token for installation_id={}, expires={}", installationId, fresh.expiresAt());
+        log.info("[GitHub] Fetched fresh installation token for installation_id={}, expires={}", installationId,
+                fresh.expiresAt());
         return fresh.token();
     }
 
@@ -187,7 +211,8 @@ public class GitHubAppClient {
 
     /**
      * Fetches authoritative metadata for a specific repo and verifies it is
-     * accessible to the given installation. Throws {@link GitHubAccessDeniedException}
+     * accessible to the given installation. Throws
+     * {@link GitHubAccessDeniedException}
      * if the repository is not in the installation's accessible set.
      */
     public GitHubRepositoryMetadata getVerifiedRepository(Long installationId, String ownerRepo) {
@@ -200,7 +225,7 @@ public class GitHubAppClient {
                 .findFirst()
                 .orElseThrow(() -> new GitHubAccessDeniedException(
                         "Repository '" + ownerRepo + "' is not accessible to installation " + installationId +
-                        ". Verify the GitHub App is installed on the correct account and the repository is selected."));
+                                ". Verify the GitHub App is installed on the correct account and the repository is selected."));
     }
 
     /**
@@ -213,7 +238,8 @@ public class GitHubAppClient {
                 .filter(r -> Objects.equals(r.id(), githubRepoId))
                 .findFirst()
                 .orElseThrow(() -> new GitHubAccessDeniedException(
-                        "Repository with GitHub ID " + githubRepoId + " is not accessible to installation " + installationId));
+                        "Repository with GitHub ID " + githubRepoId + " is not accessible to installation "
+                                + installationId));
     }
 
     // -------------------------------------------------------------------------
@@ -221,19 +247,22 @@ public class GitHubAppClient {
     // -------------------------------------------------------------------------
 
     /**
-     * Validates that a GitHub installation with the given ID actually exists and is active.
+     * Validates that a GitHub installation with the given ID actually exists and is
+     * active.
      * Returns the account login for the installation.
      */
     public String getInstallationAccountLogin(Long installationId) {
         GitHubInstallationDetails details = getInstallationDetails(installationId);
         if (details == null) {
-            throw new GitHubAccessDeniedException("Installation " + installationId + " could not be resolved on GitHub.");
+            throw new GitHubAccessDeniedException(
+                    "Installation " + installationId + " could not be resolved on GitHub.");
         }
         return details.accountLogin();
     }
 
     /**
-     * Authoritatively fetches installation details directly from GitHub using the App JWT.
+     * Authoritatively fetches installation details directly from GitHub using the
+     * App JWT.
      * Returns null if installation is not found (404).
      */
     public GitHubInstallationDetails getInstallationDetails(Long installationId) {
@@ -241,7 +270,8 @@ public class GitHubAppClient {
     }
 
     /**
-     * Authoritatively fetches installation details directly from GitHub using the App JWT.
+     * Authoritatively fetches installation details directly from GitHub using the
+     * App JWT.
      * Returns Optional.empty() if installation is not found (404).
      */
     public Optional<GitHubInstallationDetails> findInstallationDetails(Long installationId) {
@@ -284,7 +314,8 @@ public class GitHubAppClient {
      */
     public Optional<GitHubInstallationDetails> findUserInstallation(String githubLogin) {
         config.requireConfigured();
-        if (githubLogin == null || githubLogin.isBlank()) return Optional.empty();
+        if (githubLogin == null || githubLogin.isBlank())
+            return Optional.empty();
         String appJwt = buildAppJwt();
         String url = GITHUB_API + "/users/" + githubLogin.trim() + "/installation";
 
@@ -323,7 +354,8 @@ public class GitHubAppClient {
      */
     public Optional<GitHubInstallationDetails> findOrgInstallation(String orgLogin) {
         config.requireConfigured();
-        if (orgLogin == null || orgLogin.isBlank()) return Optional.empty();
+        if (orgLogin == null || orgLogin.isBlank())
+            return Optional.empty();
         String appJwt = buildAppJwt();
         String url = GITHUB_API + "/orgs/" + orgLogin.trim() + "/installation";
 
@@ -357,11 +389,13 @@ public class GitHubAppClient {
     }
 
     /**
-     * Lists all installations of this GitHub App directly from GitHub using the App JWT.
+     * Lists all installations of this GitHub App directly from GitHub using the App
+     * JWT.
      * Uses GET /app/installations?per_page=30.
      */
     public List<GitHubInstallationDetails> listAppInstallations() {
-        if (!config.isConfigured()) return List.of();
+        if (!config.isConfigured())
+            return List.of();
         try {
             String appJwt = buildAppJwt();
             String url = GITHUB_API + "/app/installations?per_page=30";
@@ -394,10 +428,12 @@ public class GitHubAppClient {
     }
 
     /**
-     * Fetches the authenticated GitHub App's slug directly from GET /app using the App JWT.
+     * Fetches the authenticated GitHub App's slug directly from GET /app using the
+     * App JWT.
      */
     public Optional<String> fetchAuthenticatedAppSlug() {
-        if (!config.isConfigured()) return Optional.empty();
+        if (!config.isConfigured())
+            return Optional.empty();
         try {
             String appJwt = buildAppJwt();
             String url = GITHUB_API + "/app";
@@ -460,8 +496,7 @@ public class GitHubAppClient {
                 accountLogin,
                 accountType,
                 repositorySelection.toUpperCase(),
-                suspended
-        );
+                suspended);
     }
 
     // -------------------------------------------------------------------------
@@ -472,7 +507,8 @@ public class GitHubAppClient {
         return listCommits(installationId, fullName, null, limit);
     }
 
-    public List<GitHubCommitMetadata> listCommits(Long installationId, String fullName, int perPage, String branchOrSha) {
+    public List<GitHubCommitMetadata> listCommits(Long installationId, String fullName, int perPage,
+            String branchOrSha) {
         return listCommits(installationId, fullName, branchOrSha, perPage);
     }
 
@@ -508,7 +544,8 @@ public class GitHubAppClient {
                 if (dateStr != null && !dateStr.isBlank()) {
                     try {
                         committedAt = Instant.parse(dateStr);
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    }
                 }
                 list.add(new GitHubCommitMetadata(sha, message, authorName, authorEmail, committedAt));
             }
@@ -516,7 +553,9 @@ public class GitHubAppClient {
         return list;
     }
 
-    public record GitHubCommitFile(String filename, String status, int additions, int deletions, int changes, String patch) {}
+    public record GitHubCommitFile(String filename, String status, int additions, int deletions, int changes,
+            String patch) {
+    }
 
     public record GitHubCommitDetail(
             String sha,
@@ -524,8 +563,8 @@ public class GitHubAppClient {
             String authorName,
             String authorEmail,
             Instant committedAt,
-            List<GitHubCommitFile> files
-    ) {}
+            List<GitHubCommitFile> files) {
+    }
 
     public Optional<GitHubCommitDetail> getCommitDetail(Long installationId, String fullName, String sha) {
         config.requireConfigured();
@@ -560,7 +599,8 @@ public class GitHubAppClient {
             if (dateStr != null && !dateStr.isBlank()) {
                 try {
                     committedAt = Instant.parse(dateStr);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
             List<GitHubCommitFile> files = new ArrayList<>();
@@ -573,11 +613,11 @@ public class GitHubAppClient {
                             f.path("additions").asInt(0),
                             f.path("deletions").asInt(0),
                             f.path("changes").asInt(0),
-                            f.hasNonNull("patch") ? f.path("patch").asText() : ""
-                    ));
+                            f.hasNonNull("patch") ? f.path("patch").asText() : ""));
                 }
             }
-            return Optional.of(new GitHubCommitDetail(resolvedSha, message, authorName, authorEmail, committedAt, files));
+            return Optional
+                    .of(new GitHubCommitDetail(resolvedSha, message, authorName, authorEmail, committedAt, files));
         } catch (Exception e) {
             log.warn("[GitHub] Failed to fetch commit detail for {}@{}: {}", fullName, sha, e.getMessage());
             return Optional.empty();
@@ -595,8 +635,8 @@ public class GitHubAppClient {
             String event,
             Instant runStartedAt,
             Instant updatedAt,
-            String htmlUrl
-    ) {}
+            String htmlUrl) {
+    }
 
     public List<GitHubWorkflowRun> listWorkflowRuns(Long installationId, String fullName, int limit) {
         config.requireConfigured();
@@ -627,7 +667,8 @@ public class GitHubAppClient {
             List<GitHubWorkflowRun> runs = new ArrayList<>();
             for (JsonNode node : runsNode) {
                 Long id = node.path("id").asLong(0L);
-                if (id == 0L) continue;
+                if (id == 0L)
+                    continue;
                 String name = node.path("name").asText("CI");
                 Integer runNumber = node.hasNonNull("run_number") ? node.path("run_number").asInt() : 1;
                 String status = node.path("status").asText("completed");
@@ -642,7 +683,8 @@ public class GitHubAppClient {
                 if (startedAtStr != null && !startedAtStr.isBlank()) {
                     try {
                         runStartedAt = Instant.parse(startedAtStr);
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    }
                 }
 
                 Instant updatedAt = null;
@@ -650,13 +692,13 @@ public class GitHubAppClient {
                 if (updatedAtStr != null && !updatedAtStr.isBlank()) {
                     try {
                         updatedAt = Instant.parse(updatedAtStr);
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    }
                 }
 
                 runs.add(new GitHubWorkflowRun(
                         id, name, runNumber, status, conclusion,
-                        headBranch, headSha, triggerEvent, runStartedAt, updatedAt, htmlUrl
-                ));
+                        headBranch, headSha, triggerEvent, runStartedAt, updatedAt, htmlUrl));
             }
             return runs;
         } catch (Exception e) {
@@ -725,7 +767,8 @@ public class GitHubAppClient {
                 Instant updatedAt = parseInstant(p.path("updated_at").asText(null));
                 Instant closedAt = parseInstant(p.path("closed_at").asText(null));
                 Instant mergedAt = parseInstant(p.path("merged_at").asText(null));
-                list.add(new GitHubPullRequestMetadata(prId, number, title, prBody, state, source, target, author, createdAt, updatedAt, closedAt, mergedAt, headSha));
+                list.add(new GitHubPullRequestMetadata(prId, number, title, prBody, state, source, target, author,
+                        createdAt, updatedAt, closedAt, mergedAt, headSha));
             }
         }
         return list;
@@ -769,8 +812,7 @@ public class GitHubAppClient {
                 prId, number, title, prBody, state, source, target,
                 baseSha, headSha, author, additions, deletions,
                 changedFilesCount > 0 ? changedFilesCount : files.size(),
-                createdAt, updatedAt, files
-        );
+                createdAt, updatedAt, files);
     }
 
     public List<GitHubPullRequestFile> getPullRequestFiles(Long installationId, String fullName, int prNumber) {
@@ -800,7 +842,8 @@ public class GitHubAppClient {
                 String patch = f.path("patch").asText(null);
                 String rawUrl = f.path("raw_url").asText(null);
                 String contentsUrl = f.path("contents_url").asText(null);
-                list.add(new GitHubPullRequestFile(filename, status, additions, deletions, changes, patch, rawUrl, contentsUrl, null));
+                list.add(new GitHubPullRequestFile(filename, status, additions, deletions, changes, patch, rawUrl,
+                        contentsUrl, null));
             }
         }
         return list;
@@ -809,11 +852,13 @@ public class GitHubAppClient {
     public Optional<String> getFileContent(Long installationId, String fullName, String path, String ref) {
         config.requireConfigured();
         String token = getInstallationToken(installationId);
-        String encodedPath = java.net.URLEncoder.encode(path, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
+        String encodedPath = java.net.URLEncoder.encode(path, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20").replace("%2F", "/");
         String encodedRef = (ref != null && !ref.isBlank())
                 ? java.net.URLEncoder.encode(ref, java.nio.charset.StandardCharsets.UTF_8)
                 : null;
-        String url = GITHUB_API + "/repos/" + fullName + "/contents/" + encodedPath + (encodedRef != null ? "?ref=" + encodedRef : "");
+        String url = GITHUB_API + "/repos/" + fullName + "/contents/" + encodedPath
+                + (encodedRef != null ? "?ref=" + encodedRef : "");
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
@@ -832,7 +877,8 @@ public class GitHubAppClient {
             } else if (response.statusCode() == 404) {
                 return Optional.empty();
             } else if (response.statusCode() == 401 || response.statusCode() == 403) {
-                throw new GitHubAccessDeniedException("GitHub API access denied (HTTP " + response.statusCode() + ") for fetching file: " + path);
+                throw new GitHubAccessDeniedException(
+                        "GitHub API access denied (HTTP " + response.statusCode() + ") for fetching file: " + path);
             } else {
                 log.warn("Failed to fetch file content for {} (ref: {}): HTTP {}", path, ref, response.statusCode());
                 return Optional.empty();
@@ -845,7 +891,8 @@ public class GitHubAppClient {
     }
 
     private Instant parseInstant(String s) {
-        if (s == null || s.isBlank() || "null".equals(s)) return null;
+        if (s == null || s.isBlank() || "null".equals(s))
+            return null;
         try {
             return Instant.parse(s);
         } catch (Exception e) {
@@ -865,8 +912,7 @@ public class GitHubAppClient {
                 r.path("full_name").asText(),
                 r.path("private").asBoolean(true),
                 r.path("default_branch").asText("main"),
-                r.path("owner").path("login").asText()
-        );
+                r.path("owner").path("login").asText());
     }
 
     private JsonNode execute(HttpRequest request, String operation) {
@@ -892,13 +938,31 @@ public class GitHubAppClient {
                 int status = response.statusCode();
 
                 Integer remaining = response.headers().firstValue("x-ratelimit-remaining")
-                        .map(s -> { try { return Integer.parseInt(s); } catch (Exception e) { return null; } })
+                        .map(s -> {
+                            try {
+                                return Integer.parseInt(s);
+                            } catch (Exception e) {
+                                return null;
+                            }
+                        })
                         .orElse(null);
                 Long reset = response.headers().firstValue("x-ratelimit-reset")
-                        .map(s -> { try { return Long.parseLong(s); } catch (Exception e) { return null; } })
+                        .map(s -> {
+                            try {
+                                return Long.parseLong(s);
+                            } catch (Exception e) {
+                                return null;
+                            }
+                        })
                         .orElse(null);
                 Long retryAfter = response.headers().firstValue("retry-after")
-                        .map(s -> { try { return Long.parseLong(s); } catch (Exception e) { return null; } })
+                        .map(s -> {
+                            try {
+                                return Long.parseLong(s);
+                            } catch (Exception e) {
+                                return null;
+                            }
+                        })
                         .orElse(null);
 
                 if (metrics != null) {
@@ -913,8 +977,10 @@ public class GitHubAppClient {
                     details.put("endpointCategory", category);
                     details.put("method", request.method());
                     details.put("status", status);
-                    if (remaining != null) details.put("rateLimitRemaining", remaining);
-                    if (reset != null) details.put("rateLimitReset", reset);
+                    if (remaining != null)
+                        details.put("rateLimitRemaining", remaining);
+                    if (reset != null)
+                        details.put("rateLimitReset", reset);
                     structuredLogger.logEvent(
                             status >= 400 ? "WARN" : "DEBUG",
                             "github.api.call",
@@ -923,14 +989,15 @@ public class GitHubAppClient {
                             latency,
                             status >= 400 ? "Http" + status : null,
                             "GitHub API " + request.method() + " " + category + " returned " + status,
-                            details
-                    );
+                            details);
                 }
 
-                if (status == 429) {
-                    long waitSeconds = retryAfter != null ? retryAfter : 2L;
+                String bodyText = response.body();
+                if (status == 429 || (status == 403 && isRateLimited403(remaining, retryAfter, bodyText))) {
+                    long waitSeconds = resolveRateLimitWaitSeconds(retryAfter, reset);
                     if (attempt < maxAttempts && "GET".equalsIgnoreCase(request.method())) {
-                        log.warn("GitHub rate limited (429) on GET {}. Backing off for {}s before retry...", operation, waitSeconds);
+                        log.warn("GitHub rate limited (HTTP {}) on GET {}. Backing off for {}s before retry...",
+                                status, operation, waitSeconds);
                         try {
                             Thread.sleep(Math.min(waitSeconds, 5L) * 1000L);
                             continue;
@@ -939,7 +1006,7 @@ public class GitHubAppClient {
                         }
                     }
                     throw new GitHubRateLimitException(
-                            "GitHub API rate limit exceeded (HTTP 429) for: " + operation +
+                            "GitHub API rate limit exceeded (HTTP " + status + ") for: " + operation +
                                     ". Remaining: " + remaining + ", Reset: " + reset + ", Retry-After: " + waitSeconds,
                             waitSeconds, remaining, reset);
                 }
@@ -948,15 +1015,15 @@ public class GitHubAppClient {
                     tokenCache.clear();
                     throw new GitHubAccessDeniedException(
                             "GitHub API access denied (HTTP " + status + ") for: " + operation +
-                                    ". Check GITHUB_APP_ID and GITHUB_PRIVATE_KEY. Response: " + response.body());
+                                    ". Check GITHUB_APP_ID and GITHUB_PRIVATE_KEY. Response: " + bodyText);
                 }
                 if (status == 404) {
                     throw new GitHubAccessDeniedException(
-                            "GitHub resource not found (HTTP 404) for: " + operation + ". Response: " + response.body());
+                            "GitHub resource not found (HTTP 404) for: " + operation + ". Response: " + bodyText);
                 }
                 if (status >= 400) {
                     throw new GitHubApiException(
-                            "GitHub API error HTTP " + status + " for: " + operation + ". Body: " + response.body());
+                            "GitHub API error HTTP " + status + " for: " + operation + ". Body: " + bodyText);
                 }
                 return response;
             } catch (IOException | InterruptedException e) {
@@ -964,18 +1031,55 @@ public class GitHubAppClient {
                 if (metrics != null) {
                     metrics.recordGitHubApiRequest(category, request.method(), 500, System.currentTimeMillis() - start);
                 }
-                throw new GitHubApiException("GitHub API call failed for: " + operation + " (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")", e);
+                throw new GitHubApiException("GitHub API call failed for: " + operation + " ("
+                        + e.getClass().getSimpleName() + ": " + e.getMessage() + ")", e);
             }
         }
     }
 
+    private boolean isRateLimited403(Integer remaining, Long retryAfter, String bodyText) {
+        if (remaining != null && remaining == 0) {
+            return true;
+        }
+        if (retryAfter != null) {
+            return true;
+        }
+        if (bodyText != null && !bodyText.isBlank()) {
+            String lower = bodyText.toLowerCase(Locale.ROOT);
+            return lower.contains("api rate limit exceeded")
+                    || lower.contains("secondary rate limit")
+                    || lower.contains("rate limit exceeded")
+                    || lower.contains("abuse detection");
+        }
+        return false;
+    }
+
+    private long resolveRateLimitWaitSeconds(Long retryAfter, Long reset) {
+        if (retryAfter != null && retryAfter > 0) {
+            return retryAfter;
+        }
+        if (reset != null) {
+            long untilReset = reset - Instant.now().getEpochSecond();
+            if (untilReset > 0) {
+                return untilReset;
+            }
+        }
+        return 2L;
+    }
+
     private String categorizeEndpoint(String path) {
-        if (path == null) return "general";
-        if (path.contains("/access_tokens")) return "installation_token";
-        if (path.contains("/pulls")) return "pull_requests";
-        if (path.contains("/commits")) return "commits";
-        if (path.contains("/actions/runs")) return "workflow_runs";
-        if (path.contains("/repositories") || path.contains("/repos")) return "repositories";
+        if (path == null)
+            return "general";
+        if (path.contains("/access_tokens"))
+            return "installation_token";
+        if (path.contains("/pulls"))
+            return "pull_requests";
+        if (path.contains("/commits"))
+            return "commits";
+        if (path.contains("/actions/runs"))
+            return "workflow_runs";
+        if (path.contains("/repositories") || path.contains("/repos"))
+            return "repositories";
         return "general";
     }
 
@@ -985,7 +1089,8 @@ public class GitHubAppClient {
                 if (part.contains("rel=\"next\"")) {
                     int s = part.indexOf('<');
                     int e = part.indexOf('>');
-                    if (s >= 0 && e > s) return part.substring(s + 1, e).trim();
+                    if (s >= 0 && e > s)
+                        return part.substring(s + 1, e).trim();
                 }
             }
             return null;
@@ -1003,7 +1108,8 @@ public class GitHubAppClient {
             byte[] decoded = Base64.getDecoder().decode(stripped);
 
             KeyFactory kf = KeyFactory.getInstance("RSA");
-            // Try PKCS#8 first; if that fails (e.g. GitHub standard PKCS#1 RSA key), wrap in PKCS#8 structure
+            // Try PKCS#8 first; if that fails (e.g. GitHub standard PKCS#1 RSA key), wrap
+            // in PKCS#8 structure
             try {
                 return kf.generatePrivate(new PKCS8EncodedKeySpec(decoded));
             } catch (Exception pkcs8Ex) {
@@ -1012,7 +1118,8 @@ public class GitHubAppClient {
                     return kf.generatePrivate(new PKCS8EncodedKeySpec(pkcs8Bytes));
                 } catch (Exception pkcs1Ex) {
                     throw new GitHubAppNotConfiguredException(
-                            "GitHub private key could not be parsed as PKCS#8 or PKCS#1 RSA key: " + pkcs1Ex.getMessage());
+                            "GitHub private key could not be parsed as PKCS#8 or PKCS#1 RSA key: "
+                                    + pkcs1Ex.getMessage());
                 }
             }
         } catch (GitHubAppNotConfiguredException e) {
@@ -1024,8 +1131,8 @@ public class GitHubAppClient {
 
     private static byte[] wrapPkcs1ToPkcs8(byte[] pkcs1) throws IOException {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        out.write(new byte[]{0x02, 0x01, 0x00}); // version 0
-        out.write(new byte[]{
+        out.write(new byte[] { 0x02, 0x01, 0x00 }); // version 0
+        out.write(new byte[] {
                 0x30, 0x0d,
                 0x06, 0x09, 0x2a, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xf7, 0x0d, 0x01, 0x01, 0x01,
                 0x05, 0x00
@@ -1072,39 +1179,38 @@ public class GitHubAppClient {
     }
 
     /** Value object for cached installation tokens. */
-    record InstallationToken(String token, Instant expiresAt) {}
+    record InstallationToken(String token, Instant expiresAt) {
+    }
 
     public record GitHubPullRequestResult(
-        boolean createdViaApi,
-        Integer prNumber,
-        String prUrl,
-        String branchName,
-        String baseBranch,
-        String message
-    ) {}
+            boolean createdViaApi,
+            Integer prNumber,
+            String prUrl,
+            String branchName,
+            String baseBranch,
+            String message) {
+    }
 
     public GitHubPullRequestResult createBranchAndPullRequest(
-        Long installationId,
-        String fullName,
-        String baseBranch,
-        String branchName,
-        String title,
-        String body,
-        java.util.Map<String, String> fileContents
-    ) {
+            Long installationId,
+            String fullName,
+            String baseBranch,
+            String branchName,
+            String title,
+            String body,
+            java.util.Map<String, String> fileContents) {
         String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
         String effectiveBase = (baseBranch != null && !baseBranch.isBlank()) ? baseBranch.trim() : "main";
         String effectiveBranch = (branchName != null && !branchName.isBlank())
-            ? branchName.trim()
-            : "forgeai/automated-fix-" + System.currentTimeMillis();
+                ? branchName.trim()
+                : "forgeai/automated-fix-" + System.currentTimeMillis();
         String fallbackCompareUrl = "https://github.com/" + cleanFullName + "/compare/"
-            + effectiveBase + "..." + effectiveBranch + "?expand=1";
+                + effectiveBase + "..." + effectiveBranch + "?expand=1";
 
         if (!config.isConfigured() || installationId == null || installationId <= 0 || cleanFullName.isBlank()) {
             return new GitHubPullRequestResult(
-                false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
-                "GitHub App not configured for direct write; compare URL generated"
-            );
+                    false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
+                    "GitHub App not configured for direct write; compare URL generated");
         }
 
         try {
@@ -1118,7 +1224,8 @@ public class GitHubAppClient {
                         break;
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
 
             if (baseSha == null || baseSha.isBlank()) {
                 try {
@@ -1126,32 +1233,31 @@ public class GitHubAppClient {
                     if (commits != null && !commits.isEmpty()) {
                         baseSha = commits.get(0).sha();
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
             if (baseSha == null || baseSha.isBlank()) {
                 return new GitHubPullRequestResult(
-                    false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
-                    "Could not resolve base branch SHA; compare URL generated"
-                );
+                        false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
+                        "Could not resolve base branch SHA; compare URL generated");
             }
 
             // 1. Create branch ref (POST /repos/{owner}/{repo}/git/refs)
             try {
                 String refPayload = objectMapper.writeValueAsString(Map.of(
-                    "ref", "refs/heads/" + effectiveBranch,
-                    "sha", baseSha
-                ));
+                        "ref", "refs/heads/" + effectiveBranch,
+                        "sha", baseSha));
                 HttpRequest refReq = HttpRequest.newBuilder()
-                    .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/git/refs"))
-                    .header("Authorization", "Bearer " + token)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", USER_AGENT)
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(refPayload, StandardCharsets.UTF_8))
-                    .timeout(Duration.ofSeconds(15))
-                    .build();
+                        .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/git/refs"))
+                        .header("Authorization", "Bearer " + token)
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", USER_AGENT)
+                        .header("X-GitHub-Api-Version", "2022-11-28")
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(refPayload, StandardCharsets.UTF_8))
+                        .timeout(Duration.ofSeconds(15))
+                        .build();
                 httpClient.send(refReq, HttpResponse.BodyHandlers.ofString());
             } catch (Exception refEx) {
                 log.debug("Branch ref creation notice for {}: {}", cleanFullName, refEx.getMessage());
@@ -1162,30 +1268,36 @@ public class GitHubAppClient {
                 for (var entry : fileContents.entrySet()) {
                     String filePath = entry.getKey();
                     String content = entry.getValue();
-                    if (filePath == null || filePath.isBlank() || content == null) continue;
+                    if (filePath == null || filePath.isBlank() || content == null)
+                        continue;
 
-                    String encodedPath = java.net.URLEncoder.encode(filePath, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
-                    String encodedContent = Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8));
+                    String encodedPath = java.net.URLEncoder.encode(filePath, StandardCharsets.UTF_8)
+                            .replace("+", "%20").replace("%2F", "/");
+                    String encodedContent = Base64.getEncoder()
+                            .encodeToString(content.getBytes(StandardCharsets.UTF_8));
 
                     String existingSha = null;
                     try {
                         HttpRequest getFileReq = HttpRequest.newBuilder()
-                            .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/contents/" + encodedPath + "?ref=" + effectiveBranch))
-                            .header("Authorization", "Bearer " + token)
-                            .header("Accept", "application/vnd.github+json")
-                            .header("User-Agent", USER_AGENT)
-                            .header("X-GitHub-Api-Version", "2022-11-28")
-                            .GET()
-                            .timeout(Duration.ofSeconds(15))
-                            .build();
-                        HttpResponse<String> fileResp = httpClient.send(getFileReq, HttpResponse.BodyHandlers.ofString());
+                                .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/contents/" + encodedPath
+                                        + "?ref=" + effectiveBranch))
+                                .header("Authorization", "Bearer " + token)
+                                .header("Accept", "application/vnd.github+json")
+                                .header("User-Agent", USER_AGENT)
+                                .header("X-GitHub-Api-Version", "2022-11-28")
+                                .GET()
+                                .timeout(Duration.ofSeconds(15))
+                                .build();
+                        HttpResponse<String> fileResp = httpClient.send(getFileReq,
+                                HttpResponse.BodyHandlers.ofString());
                         if (fileResp.statusCode() == 200) {
                             JsonNode fileNode = objectMapper.readTree(fileResp.body());
                             if (fileNode.hasNonNull("sha")) {
                                 existingSha = fileNode.get("sha").asText();
                             }
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    }
 
                     Map<String, Object> putBodyMap = new HashMap<>();
                     putBodyMap.put("message", title != null ? title : "chore(forgeai): automated update");
@@ -1196,49 +1308,49 @@ public class GitHubAppClient {
                     }
 
                     HttpRequest putFileReq = HttpRequest.newBuilder()
-                        .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/contents/" + encodedPath))
-                        .header("Authorization", "Bearer " + token)
-                        .header("Accept", "application/vnd.github+json")
-                        .header("User-Agent", USER_AGENT)
-                        .header("X-GitHub-Api-Version", "2022-11-28")
-                        .header("Content-Type", "application/json")
-                        .PUT(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(putBodyMap), StandardCharsets.UTF_8))
-                        .timeout(Duration.ofSeconds(15))
-                        .build();
+                            .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/contents/" + encodedPath))
+                            .header("Authorization", "Bearer " + token)
+                            .header("Accept", "application/vnd.github+json")
+                            .header("User-Agent", USER_AGENT)
+                            .header("X-GitHub-Api-Version", "2022-11-28")
+                            .header("Content-Type", "application/json")
+                            .PUT(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(putBodyMap),
+                                    StandardCharsets.UTF_8))
+                            .timeout(Duration.ofSeconds(15))
+                            .build();
                     httpClient.send(putFileReq, HttpResponse.BodyHandlers.ofString());
                 }
             }
 
             // 3. Create pull request (POST /repos/{owner}/{repo}/pulls)
             Map<String, Object> prBodyMap = Map.of(
-                "title", title != null ? title : "ForgeAI Automated Pull Request",
-                "head", effectiveBranch,
-                "base", effectiveBase,
-                "body", body != null ? body : "Automated Pull Request generated by ForgeAI."
-            );
+                    "title", title != null ? title : "ForgeAI Automated Pull Request",
+                    "head", effectiveBranch,
+                    "base", effectiveBase,
+                    "body", body != null ? body : "Automated Pull Request generated by ForgeAI.");
             HttpRequest prReq = HttpRequest.newBuilder()
-                .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/pulls"))
-                .header("Authorization", "Bearer " + token)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", USER_AGENT)
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(prBodyMap), StandardCharsets.UTF_8))
-                .timeout(Duration.ofSeconds(15))
-                .build();
+                    .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/pulls"))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(prBodyMap),
+                            StandardCharsets.UTF_8))
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
             HttpResponse<String> prResp = httpClient.send(prReq, HttpResponse.BodyHandlers.ofString());
             if (prResp.statusCode() == 200 || prResp.statusCode() == 201) {
                 JsonNode prNode = objectMapper.readTree(prResp.body());
                 if (prNode.hasNonNull("html_url")) {
                     Integer number = prNode.hasNonNull("number") ? prNode.get("number").asInt() : null;
                     return new GitHubPullRequestResult(
-                        true,
-                        number,
-                        prNode.get("html_url").asText(),
-                        effectiveBranch,
-                        effectiveBase,
-                        "Pull Request created via GitHub API"
-                    );
+                            true,
+                            number,
+                            prNode.get("html_url").asText(),
+                            effectiveBranch,
+                            effectiveBase,
+                            "Pull Request created via GitHub API");
                 }
             } else {
                 log.warn("GitHub PR creation responded with HTTP {}: {}", prResp.statusCode(), prResp.body());
@@ -1248,31 +1360,29 @@ public class GitHubAppClient {
         }
 
         return new GitHubPullRequestResult(
-            false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
-            "Fallback compare URL generated"
-        );
+                false, null, fallbackCompareUrl, effectiveBranch, effectiveBase,
+                "Fallback compare URL generated");
     }
 
     public record GitHubWorkflowRunSummary(
-        Long id,
-        String name,
-        Integer runNumber,
-        String status,
-        String conclusion,
-        String headBranch,
-        String headSha,
-        String event,
-        Instant runStartedAt,
-        Instant completedAt,
-        String htmlUrl
-    ) {}
+            Long id,
+            String name,
+            Integer runNumber,
+            String status,
+            String conclusion,
+            String headBranch,
+            String headSha,
+            String event,
+            Instant runStartedAt,
+            Instant completedAt,
+            String htmlUrl) {
+    }
 
     public List<GitHubWorkflowRunSummary> getWorkflowRuns(
-        Long installationId,
-        String fullName,
-        String branch,
-        int limit
-    ) {
+            Long installationId,
+            String fullName,
+            String branch,
+            int limit) {
         String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
         if (!config.isConfigured() || installationId == null || installationId <= 0 || cleanFullName.isBlank()) {
             return List.of();
@@ -1281,27 +1391,28 @@ public class GitHubAppClient {
             String token = getInstallationToken(installationId);
             int effectiveLimit = Math.max(1, Math.min(limit, 30));
             StringBuilder urlBuilder = new StringBuilder(GITHUB_API)
-                .append("/repos/")
-                .append(cleanFullName)
-                .append("/actions/runs?per_page=")
-                .append(effectiveLimit);
+                    .append("/repos/")
+                    .append(cleanFullName)
+                    .append("/actions/runs?per_page=")
+                    .append(effectiveLimit);
             if (branch != null && !branch.isBlank()) {
                 urlBuilder.append("&branch=").append(java.net.URLEncoder.encode(branch.trim(), StandardCharsets.UTF_8));
             }
 
             HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(urlBuilder.toString()))
-                .header("Authorization", "Bearer " + token)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", USER_AGENT)
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .timeout(Duration.ofSeconds(15))
-                .build();
+                    .uri(URI.create(urlBuilder.toString()))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
 
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
-                log.warn("GitHub Actions workflow runs fetch returned HTTP {} for {}", resp.statusCode(), cleanFullName);
+                log.warn("GitHub Actions workflow runs fetch returned HTTP {} for {}", resp.statusCode(),
+                        cleanFullName);
                 return List.of();
             }
 
@@ -1314,7 +1425,8 @@ public class GitHubAppClient {
             List<GitHubWorkflowRunSummary> result = new ArrayList<>();
             for (JsonNode r : runsNode) {
                 Long id = r.hasNonNull("id") ? r.get("id").asLong() : null;
-                if (id == null) continue;
+                if (id == null)
+                    continue;
                 String name = r.hasNonNull("name") ? r.get("name").asText() : "CI Workflow";
                 Integer runNumber = r.hasNonNull("run_number") ? r.get("run_number").asInt() : 1;
                 String status = r.hasNonNull("status") ? r.get("status").asText() : "completed";
@@ -1323,16 +1435,16 @@ public class GitHubAppClient {
                 String headSha = r.hasNonNull("head_sha") ? r.get("head_sha").asText() : "0000000";
                 String event = r.hasNonNull("event") ? r.get("event").asText() : "push";
                 Instant startedAt = r.hasNonNull("run_started_at")
-                    ? Instant.parse(r.get("run_started_at").asText())
-                    : Instant.now();
+                        ? Instant.parse(r.get("run_started_at").asText())
+                        : Instant.now();
                 Instant updatedAt = r.hasNonNull("updated_at")
-                    ? Instant.parse(r.get("updated_at").asText())
-                    : startedAt;
+                        ? Instant.parse(r.get("updated_at").asText())
+                        : startedAt;
                 String htmlUrl = r.hasNonNull("html_url") ? r.get("html_url").asText() : "";
 
                 result.add(new GitHubWorkflowRunSummary(
-                    id, name, runNumber, status, conclusion, headBranch, headSha, event, startedAt, updatedAt, htmlUrl
-                ));
+                        id, name, runNumber, status, conclusion, headBranch, headSha, event, startedAt, updatedAt,
+                        htmlUrl));
             }
             return result;
         } catch (Exception e) {

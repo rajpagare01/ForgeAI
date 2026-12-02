@@ -15,6 +15,7 @@ const {
 const {
   deriveRepoSelectorViewState,
   executeWorkspaceScopedRepoLoad,
+  mapAndSortRepositories,
 } = await import("../lib/repo-selector-state.ts");
 
 const {
@@ -595,4 +596,46 @@ test("Follow-up Bug 3: executeRepositoryBatchImport refreshes after partial comp
   assert.match(uiState.success || "", /Connected and synchronized:\s*rajpagare01\/repo-a/);
   assert.match(uiState.error || "", /Linked, but initial synchronization failed for:\s*rajpagare01\/repo-c \(Git Repository is empty\)/);
   assert.match(uiState.error || "", /Rejected \(not connected\):\s*rajpagare01\/repo-b \(Repository is already connected to another organization or workspace\)/);
+});
+
+// ---------------------------------------------------------------------------
+// Issue 1 & 2: Repository visibility refresh on Sync & honest unverified/row parity
+// ---------------------------------------------------------------------------
+
+test("Issue 1 & 2: repositories page renders Never for unsynced rows, shows Pending Sync with lastError, and refreshes visibility from reconcile", () => {
+  const repositoriesPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/repositories/page.tsx"),
+    "utf8"
+  );
+
+  // lastSyncAt must not fabricate timestamp from r.updatedAt or show "Just now" when never synced
+  assert.doesNotMatch(repositoriesPage, /lastSyncAt:\s*r\.lastSyncedAt\s*\|\|\s*r\.updatedAt/);
+  assert.match(repositoriesPage, /repo\.lastSyncAt \? formatDate\(repo\.lastSyncAt\) : "Never"/);
+
+  // Row renders backend lastError alongside Pending Sync & FAILED badges for banner/row parity
+  assert.match(repositoriesPage, /Pending Sync/);
+  assert.match(repositoriesPage, /repo\.lastError/);
+
+  // Reconcile outcome banner still distinguishes SYNCED, PENDING (unverified/rate-limited), and FAILED
+  const pendingOutcome = classifyRepositoryReconcileOutcome("rajpagare01/ForgeAI", {
+    syncStatus: "PENDING",
+    syncOutcome: "NOT_QUERIED",
+    lastError: "GitHub App is not configured — repository verification skipped.",
+  });
+  assert.equal(pendingOutcome.kind, "PENDING");
+  assert.match(pendingOutcome.warningMessage || "", /GitHub App is not configured/);
+
+  // Updated visibility from reconcile + list refresh updates Public/Private badge accurately
+  const refreshedToPublic = mapAndSortRepositories([
+    {
+      id: "repo-1",
+      name: "ForgeAI",
+      fullName: "rajpagare01/ForgeAI",
+      defaultBranch: "main",
+      isPrivate: false,
+      lastSyncedAt: "2026-12-01T12:00:00Z",
+      syncStatus: "SYNCED",
+    },
+  ]);
+  assert.equal(refreshedToPublic[0].isPrivate, false);
 });

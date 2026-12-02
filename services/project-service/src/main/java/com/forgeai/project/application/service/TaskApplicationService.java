@@ -2,6 +2,7 @@ package com.forgeai.project.application.service;
 
 import com.forgeai.project.application.command.CreateTaskCommand;
 import com.forgeai.project.application.command.LinkCodeArtifactCommand;
+import com.forgeai.project.application.command.AssignTaskCommand;
 import com.forgeai.project.application.command.UpdateTaskStatusCommand;
 import com.forgeai.project.domain.event.CodeLinkedEvent;
 import com.forgeai.project.domain.event.TaskCreatedEvent;
@@ -9,17 +10,29 @@ import com.forgeai.project.domain.event.TaskStatusChangedEvent;
 import com.forgeai.project.domain.exception.*;
 import com.forgeai.project.domain.model.*;
 import com.forgeai.project.domain.repository.*;
+import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto;
+import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto;
+import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentMembersDto;
 import com.forgeai.project.infrastructure.outbox.OutboxService;
 import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataWorkspaceRepository;
+import com.forgeai.project.presentation.dto.AssignableMemberDto;
+import com.forgeai.project.presentation.dto.AssignableMembersResponse;
+import com.forgeai.project.presentation.dto.TaskResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Slf4j
 @Service
@@ -33,6 +46,13 @@ public class TaskApplicationService {
     private final UserDirectoryRepository userDirectoryRepository;
     private final OutboxService outboxService;
     private final SpringDataWorkspaceRepository workspaceRepository;
+
+    @Autowired(required = false)
+    private IdentityServiceClient identityServiceClient;
+
+    public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
+        this.identityServiceClient = identityServiceClient;
+    }
 
     @Transactional
     public Task createTask(UUID organizationId, UUID projectId, UUID reporterId, CreateTaskCommand command) {
@@ -67,10 +87,8 @@ public class TaskApplicationService {
             throw new DuplicateResourceException("Task with key '" + command.taskKey() + "' already exists in project " + projectId);
         }
 
-        // 4. Validate assignee against user_directory
-        if (command.assigneeId() != null) {
-            validateAssignee(command.assigneeId());
-        }
+        // 4. Enforce actor permissions and assignee membership/eligibility against persisted project scope
+        enforceTaskOperationPolicy(project, reporterId, command.assigneeId(), command.assigneeId() != null);
 
         Instant now = Instant.now();
         TaskPriority priority = command.priority() != null ? command.priority() : TaskPriority.MEDIUM;
@@ -290,6 +308,261 @@ public class TaskApplicationService {
                 throw new AccessDeniedException("Access denied to personal project: " + project.getId());
             }
         }
+    }
+
+    @Transactional
+    public Task assignTask(UUID organizationId, UUID taskId, UUID actorUserId, AssignTaskCommand command) {
+        if (actorUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to assign tasks");
+        }
+        Task existing = getTaskById(organizationId, taskId, actorUserId);
+        Project project = resolveProject(organizationId, existing.getProjectId(), actorUserId);
+
+        if (command != null && command.version() != null && existing.getVersion() != null
+                && !command.version().equals(existing.getVersion())) {
+            throw new ObjectOptimisticLockingFailureException(Task.class, taskId);
+        }
+
+        UUID targetAssigneeId = command != null ? command.assigneeId() : null;
+        enforceTaskOperationPolicy(project, actorUserId, targetAssigneeId, true);
+
+        existing.setAssigneeId(targetAssigneeId);
+        existing.setUpdatedAt(Instant.now());
+        return taskRepository.save(existing);
+    }
+
+    @Transactional
+    public AssignableMembersResponse listAssignableMembers(UUID organizationId, UUID projectId, UUID actorUserId) {
+        if (actorUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required");
+        }
+        Project project = resolveProject(organizationId, projectId, actorUserId);
+
+        if (project.getOrganizationId() == null) {
+            WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+            if (!actorUserId.equals(ws.getOwnerUserId())) {
+                throw new AccessDeniedException("Access denied to personal project: " + project.getId());
+            }
+
+            List<AssignableMemberDto> ownerList = List.of();
+            if (identityServiceClient != null) {
+                RemoteMemberAssignmentContextDto profile = identityServiceClient.getUserAssignmentProfile(ws.getOwnerUserId());
+                if (profile != null && "ACTIVE".equalsIgnoreCase(profile.userStatus())) {
+                    syncUserDirectoryFromContext(profile);
+                    ownerList = List.of(new AssignableMemberDto(
+                            profile.userId(),
+                            profile.displayName(),
+                            profile.username(),
+                            profile.email(),
+                            "OWNER",
+                            null
+                    ));
+                }
+            } else {
+                Optional<UserDirectory> localOwner = userDirectoryRepository.findById(ws.getOwnerUserId())
+                        .filter(UserDirectory::isActive);
+                if (localOwner.isPresent()) {
+                    UserDirectory u = localOwner.get();
+                    ownerList = List.of(new AssignableMemberDto(
+                            u.getId(),
+                            formatUserDirectoryDisplayName(u),
+                            null,
+                            u.getEmail(),
+                            "OWNER",
+                            null
+                    ));
+                }
+            }
+            return new AssignableMembersResponse(
+                    project.getId(), project.getWorkspaceId(), null, null, true, true, ownerList);
+        }
+
+        if (identityServiceClient == null) {
+            throw new MembershipVerificationException("Identity verification service is unavailable right now.");
+        }
+        RemoteOrganizationAssignmentMembersDto remote = identityServiceClient.getOrganizationAssignmentMembers(
+                project.getOrganizationId(), actorUserId, project.getTeamId());
+
+        List<AssignableMemberDto> members = remote.members() == null ? List.of()
+                : remote.members().stream()
+                        .peek(this::syncUserDirectoryFromContext)
+                        .map(m -> new AssignableMemberDto(
+                                m.userId(),
+                                m.displayName(),
+                                m.username(),
+                                m.email(),
+                                m.roleName(),
+                                m.teamRoleName()
+                        ))
+                        .toList();
+
+        return new AssignableMembersResponse(
+                project.getId(),
+                project.getWorkspaceId(),
+                project.getOrganizationId(),
+                project.getTeamId(),
+                remote.canAssign(),
+                remote.canCreateTasks(),
+                members
+        );
+    }
+
+    @Transactional
+    public TaskResponse toTaskResponse(Task task) {
+        return toTaskResponse(task, null, null, null);
+    }
+
+    @Transactional
+    public TaskResponse toTaskResponse(Task task, String requirementKey, Integer linkedPrNumber, String branchName) {
+        if (task == null) {
+            return null;
+        }
+        String assigneeName = resolveAssigneeDisplayName(task.getAssigneeId());
+        return TaskResponse.from(task, requirementKey, linkedPrNumber, branchName, assigneeName, null);
+    }
+
+    private void enforceTaskOperationPolicy(
+            Project project,
+            UUID actorUserId,
+            UUID targetAssigneeId,
+            boolean requiresAssignPermission) {
+        if (project.getOrganizationId() == null) {
+            WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+            if (actorUserId == null || !actorUserId.equals(ws.getOwnerUserId())) {
+                throw new AccessDeniedException("Access denied to personal project: " + project.getId());
+            }
+            if (targetAssigneeId != null) {
+                if (!targetAssigneeId.equals(ws.getOwnerUserId())) {
+                    throw new InvalidTaskAssignmentException(
+                            "Personal workspace tasks can only be assigned to the workspace owner or left unassigned");
+                }
+                if (identityServiceClient != null) {
+                    RemoteMemberAssignmentContextDto profile = identityServiceClient.getUserAssignmentProfile(targetAssigneeId);
+                    if (profile == null || !"ACTIVE".equalsIgnoreCase(profile.userStatus())) {
+                        String status = profile != null ? profile.userStatus() : "MISSING";
+                        throw new InvalidTaskAssignmentException(
+                                "Assignee user is not active (" + status + "): " + targetAssigneeId);
+                    }
+                    syncUserDirectoryFromContext(profile);
+                } else {
+                    validateAssignee(targetAssigneeId);
+                }
+            }
+            return;
+        }
+
+        if (actorUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required");
+        }
+        if (identityServiceClient == null) {
+            throw new MembershipVerificationException("Identity verification service is unavailable right now.");
+        }
+
+        RemoteOrganizationAssignmentContextDto ctx = identityServiceClient.getOrganizationAssignmentContext(
+                project.getOrganizationId(),
+                actorUserId,
+                targetAssigneeId,
+                project.getTeamId()
+        );
+
+        if (!ctx.teamScopeValid()) {
+            throw new AccessDeniedException("Project team scope is invalid or does not belong to this organization");
+        }
+        if (ctx.actor() == null || !ctx.actor().activeOrgMember()) {
+            throw new AccessDeniedException("You are not an active member of this project's organization");
+        }
+        if (requiresAssignPermission) {
+            if (!ctx.actor().canAssignTasks()) {
+                throw new AccessDeniedException(
+                        "You do not have permission to assign, reassign, or unassign tasks in this project");
+            }
+        } else if (!ctx.actor().canCreateTasks()) {
+            throw new AccessDeniedException(
+                    "You do not have permission to create tasks in this project");
+        }
+
+        if (targetAssigneeId != null) {
+            RemoteMemberAssignmentContextDto assignee = ctx.assignee();
+            if (assignee == null || "MISSING".equalsIgnoreCase(assignee.userStatus())) {
+                throw new InvalidTaskAssignmentException("Assignee user does not exist in user directory: " + targetAssigneeId);
+            }
+            if (!"ACTIVE".equalsIgnoreCase(assignee.userStatus())) {
+                throw new InvalidTaskAssignmentException(
+                        "Assignee user is not in ACTIVE status: " + targetAssigneeId + " (status: " + assignee.userStatus() + ")");
+            }
+            if (!assignee.activeOrgMember()) {
+                throw new InvalidTaskAssignmentException(
+                        "Assignee is not an active member of this project's organization: " + targetAssigneeId);
+            }
+            if (!assignee.canReceiveTasks()) {
+                throw new InvalidTaskAssignmentException(
+                        "Assignee role (" + (assignee.roleName() != null ? assignee.roleName() : "UNKNOWN")
+                                + ") is not permitted to receive task assignments");
+            }
+            syncUserDirectoryFromContext(assignee);
+        }
+    }
+
+    private void syncUserDirectoryFromContext(RemoteMemberAssignmentContextDto profile) {
+        if (profile == null || profile.userId() == null) {
+            return;
+        }
+        Optional<UserDirectory> existingOpt = userDirectoryRepository.findById(profile.userId());
+        String email = (profile.email() != null && !profile.email().isBlank())
+                ? profile.email()
+                : (existingOpt.map(UserDirectory::getEmail).orElse("unknown@forgeai.local"));
+        String firstName = profile.firstName() != null
+                ? profile.firstName()
+                : (profile.displayName() != null && existingOpt.map(UserDirectory::getFirstName).isEmpty() ? profile.displayName() : existingOpt.map(UserDirectory::getFirstName).orElse(null));
+        String lastName = profile.lastName() != null
+                ? profile.lastName()
+                : existingOpt.map(UserDirectory::getLastName).orElse(null);
+        String status = (profile.userStatus() != null && !"MISSING".equalsIgnoreCase(profile.userStatus()))
+                ? profile.userStatus()
+                : existingOpt.map(UserDirectory::getStatus).orElse("ACTIVE");
+
+        userDirectoryRepository.save(UserDirectory.builder()
+                .id(profile.userId())
+                .email(email)
+                .firstName(firstName)
+                .lastName(lastName)
+                .status(status)
+                .updatedAt(Instant.now())
+                .build());
+    }
+
+    private String resolveAssigneeDisplayName(UUID assigneeId) {
+        if (assigneeId == null) {
+            return null;
+        }
+        Optional<UserDirectory> local = userDirectoryRepository.findById(assigneeId);
+        if (local.isPresent()) {
+            return formatUserDirectoryDisplayName(local.get());
+        }
+        if (identityServiceClient != null) {
+            try {
+                RemoteMemberAssignmentContextDto profile = identityServiceClient.getUserAssignmentProfile(assigneeId);
+                if (profile != null && !"MISSING".equalsIgnoreCase(profile.userStatus())) {
+                    syncUserDirectoryFromContext(profile);
+                    return profile.displayName();
+                }
+            } catch (RuntimeException ignored) {
+                log.debug("Could not hydrate display name for assignee {} from identity-service", assigneeId);
+            }
+        }
+        return null;
+    }
+
+    private String formatUserDirectoryDisplayName(UserDirectory u) {
+        String fullName = Stream.of(u.getFirstName(), u.getLastName())
+                .filter(s -> s != null && !s.isBlank())
+                .collect(Collectors.joining(" "));
+        if (!fullName.isBlank()) {
+            return fullName;
+        }
+        return (u.getEmail() != null && !u.getEmail().isBlank()) ? u.getEmail() : u.getId().toString();
     }
 
     private void validateAssignee(UUID assigneeId) {

@@ -171,11 +171,15 @@ class PushEventAndSyncTest {
                         .header("X-Organization-Id", otherOrgId.toString()))
                 .andExpect(status().isNotFound());
 
-        // 5. Query POST /api/v1/repositories/{id}/reconcile
+        // 5. Query POST /api/v1/repositories/{id}/reconcile when GitHub App is unconfigured -> PENDING (unverified) & preserves SHAs
         mockMvc.perform(post("/api/v1/repositories/" + repo.getId() + "/reconcile")
                         .header("X-Organization-Id", orgId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.repositoryId").value(repo.getId().toString()))
-                .andExpect(jsonPath("$.syncStatus").value("SYNCED"));
+                .andExpect(jsonPath("$.syncStatus").value("PENDING"))
+                .andExpect(jsonPath("$.currentGithubHead").value(afterSha))
+                .andExpect(jsonPath("$.indexedHead").value(afterSha))
+                .andExpect(jsonPath("$.lastSyncedAt").isNotEmpty())
+                .andExpect(jsonPath("$.lastError").value(org.hamcrest.Matchers.containsString("not configured")));
     }
 }

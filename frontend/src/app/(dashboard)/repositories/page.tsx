@@ -155,7 +155,7 @@ export default function RepositoriesPage() {
           isPrivate: r.isPrivate ?? false,
           webhookInstalled: r.webhookInstalled ?? true,
           openPullRequestsCount: r.openPullRequestsCount ?? 0,
-          lastSyncAt: r.lastSyncedAt || r.updatedAt || "",
+          lastSyncAt: r.lastSyncedAt || "",
           lastSyncedAt: r.lastSyncedAt || null,
           syncStatus: r.syncStatus,
           syncOutcome: r.syncOutcome,
@@ -510,14 +510,21 @@ export default function RepositoriesPage() {
     }
     if (status === "PENDING") {
       return (
-        <Badge
-          variant="outline"
-          className="font-mono text-[10px] text-amber-400 border-amber-900 bg-amber-950/20 gap-1 py-0.5"
-          title={repo.lastError || "Initial repository synchronization is pending"}
-        >
-          <Clock className="h-3 w-3" />
-          Pending Sync
-        </Badge>
+        <div className="space-y-0.5">
+          <Badge
+            variant="outline"
+            className="font-mono text-[10px] text-amber-400 border-amber-900 bg-amber-950/20 gap-1 py-0.5"
+            title={repo.lastError || "Synchronization is pending or unverified"}
+          >
+            <Clock className="h-3 w-3" />
+            Pending Sync
+          </Badge>
+          {repo.lastError && (
+            <p className="text-[10px] text-amber-300/80 max-w-[240px] line-clamp-2 leading-tight" title={repo.lastError}>
+              {repo.lastError}
+            </p>
+          )}
+        </div>
       );
     }
     if (status === "SYNCING") {
@@ -545,14 +552,21 @@ export default function RepositoriesPage() {
       );
     }
     return (
-      <Badge
-        variant="outline"
-        className="font-mono text-[10px] text-rose-400 border-rose-900 bg-rose-950/20 gap-1 py-0.5 cursor-help"
-        title={repo.lastError || "Repository synchronization failed"}
-      >
-        <AlertTriangle className="h-3 w-3" />
-        {status}
-      </Badge>
+      <div className="space-y-0.5">
+        <Badge
+          variant="outline"
+          className="font-mono text-[10px] text-rose-400 border-rose-900 bg-rose-950/20 gap-1 py-0.5 cursor-help"
+          title={repo.lastError || "Repository synchronization failed"}
+        >
+          <AlertTriangle className="h-3 w-3" />
+          {status}
+        </Badge>
+        {repo.lastError && (
+          <p className="text-[10px] text-rose-300/80 max-w-[240px] line-clamp-2 leading-tight" title={repo.lastError}>
+            {repo.lastError}
+          </p>
+        )}
+      </div>
     );
   };
 
@@ -912,7 +926,7 @@ export default function RepositoriesPage() {
                     {renderSyncStatusBadge(repo)}
                   </TableCell>
                   <TableCell className="text-xs text-zinc-400 font-mono">
-                    {repo.lastSyncAt ? formatDate(repo.lastSyncAt) : "Just now"}
+                    {repo.lastSyncAt ? formatDate(repo.lastSyncAt) : "Never"}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">

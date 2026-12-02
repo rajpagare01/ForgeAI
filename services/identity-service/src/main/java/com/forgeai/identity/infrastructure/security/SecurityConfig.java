@@ -38,6 +38,10 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/.well-known/jwks.json", "/api/v1/auth/**", "/error", "/actuator/health").permitAll()
+                .requestMatchers("/internal/**", "/api/v1/internal/**").access((authentication, context) ->
+                    new org.springframework.security.authorization.AuthorizationDecision(
+                        "attested".equalsIgnoreCase(context.getRequest().getHeader("X-ForgeAI-Internal"))
+                    ))
                 .anyRequest().authenticated()
             )
             .oauth2ResourceServer(oauth2 -> oauth2

@@ -41,6 +41,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 public class UnifiedTraceabilityIT {
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.forgeai.project.infrastructure.client.IdentityServiceClient identityServiceClient;
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubIdentityAuthorizationForTasks() {
+        org.mockito.Mockito.when(identityServiceClient.getOrganizationAssignmentContext(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> {
+                    UUID orgId = inv.getArgument(0);
+                    UUID actorId = inv.getArgument(1);
+                    UUID teamId = inv.getArgument(3);
+                    var actor = new com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto(
+                            actorId, "testactor", "actor@test.local", "Test", "Actor", "Test Actor",
+                            "ACTIVE", true, "ACTIVE", "PROJECT_MANAGER", null, false,
+                            java.util.Set.of("PROJECT_READ", "PROJECT_UPDATE", "TASK_ASSIGN"), true, true, true);
+                    return new com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto(
+                            orgId, teamId, true, actor, null);
+                });
+    }
+
     @Autowired
     private MockMvc mockMvc;
 

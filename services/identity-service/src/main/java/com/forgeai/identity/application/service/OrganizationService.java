@@ -1,9 +1,14 @@
 package com.forgeai.identity.application.service;
 
+import com.forgeai.identity.api.dto.MemberAssignmentContextDto;
+import com.forgeai.identity.api.dto.OrganizationAssignmentContextResponse;
+import com.forgeai.identity.api.dto.OrganizationAssignmentMembersResponse;
 import com.forgeai.identity.api.dto.OrganizationMemberResponse;
 import com.forgeai.identity.application.port.out.OrganizationMembershipRepository;
 import com.forgeai.identity.application.port.out.OrganizationRepository;
 import com.forgeai.identity.application.port.out.RoleRepository;
+import com.forgeai.identity.application.port.out.TeamMembershipRepository;
+import com.forgeai.identity.application.port.out.TeamRepository;
 import com.forgeai.identity.application.port.out.UserRepository;
 import com.forgeai.identity.domain.exception.*;
 import com.forgeai.identity.domain.model.*;
@@ -19,10 +24,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class OrganizationService {
@@ -39,6 +50,10 @@ public class OrganizationService {
     private WorkspaceService workspaceService;
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
+    @Autowired(required = false)
+    private TeamRepository teamRepository;
+    @Autowired(required = false)
+    private TeamMembershipRepository teamMembershipRepository;
 
     public void setWorkspaceService(WorkspaceService workspaceService) {
         this.workspaceService = workspaceService;
@@ -46,6 +61,14 @@ public class OrganizationService {
 
     public void setRedisTemplate(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
+    }
+
+    public void setTeamRepository(TeamRepository teamRepository) {
+        this.teamRepository = teamRepository;
+    }
+
+    public void setTeamMembershipRepository(TeamMembershipRepository teamMembershipRepository) {
+        this.teamMembershipRepository = teamMembershipRepository;
     }
 
     public OrganizationService(OrganizationRepository organizationRepository,
@@ -477,6 +500,310 @@ public class OrganizationService {
     private Role getSystemRole(String roleName) {
         return roleRepository.findSystemRoleByName(roleName)
                 .orElseThrow(() -> new RoleNotFoundException("System role " + roleName + " not found"));
+    }
+
+    /**
+     * Evaluates live organization and optional team assignment permissions for an acting user
+     * and optional candidate assignee. Enforces the baseline policy:
+     * - OWNER, ADMIN, PROJECT_MANAGER, or custom org roles with TASK_ASSIGN may assign tasks.
+     * - TEAM_LEAD authority applies only when teamId matches a valid team in this organization
+     *   and the actor holds an active TEAM_LEAD / TASK_ASSIGN membership in that team.
+     * - VIEWER is strictly read-only and may neither assign nor receive tasks.
+     * - Permissions or memberships from other organizations grant no authority.
+     */
+    @Transactional(readOnly = true)
+    public OrganizationAssignmentContextResponse getOrganizationAssignmentContext(
+            UUID organizationId,
+            UUID actorUserId,
+            UUID assigneeUserId,
+            UUID teamId) {
+        findActiveOrganization(organizationId);
+        boolean validTeamScope = isValidTeamScope(organizationId, teamId);
+
+        Map<UUID, Role> roleCache = new HashMap<>();
+        Map<UUID, TeamMembership> teamMembershipsByUser = loadActiveTeamMemberships(teamId, validTeamScope);
+
+        MemberAssignmentContextDto actor = actorUserId != null
+                ? evaluateMemberAssignmentContext(organizationId, teamId, validTeamScope, actorUserId, roleCache, teamMembershipsByUser)
+                : null;
+        MemberAssignmentContextDto assignee = assigneeUserId != null
+                ? evaluateMemberAssignmentContext(organizationId, teamId, validTeamScope, assigneeUserId, roleCache, teamMembershipsByUser)
+                : null;
+
+        return new OrganizationAssignmentContextResponse(organizationId, teamId, validTeamScope, actor, assignee);
+    }
+
+    /**
+     * Lists active organization members eligible to receive tasks within the specified project scope,
+     * along with the acting user's task creation/assignment authority.
+     */
+    @Transactional(readOnly = true)
+    public OrganizationAssignmentMembersResponse getOrganizationAssignmentMembers(
+            UUID organizationId,
+            UUID actorUserId,
+            UUID teamId) {
+        findActiveOrganization(organizationId);
+        if (actorUserId == null) {
+            throw new OrganizationAccessDeniedException("Authenticated user is required");
+        }
+        boolean validTeamScope = isValidTeamScope(organizationId, teamId);
+
+        Map<UUID, Role> roleCache = new HashMap<>();
+        Map<UUID, TeamMembership> teamMembershipsByUser = loadActiveTeamMemberships(teamId, validTeamScope);
+
+        MemberAssignmentContextDto actor = evaluateMemberAssignmentContext(
+                organizationId, teamId, validTeamScope, actorUserId, roleCache, teamMembershipsByUser);
+        if (!actor.activeOrgMember()) {
+            throw new OrganizationAccessDeniedException("User is not an active member of this organization");
+        }
+        if (!validTeamScope) {
+            throw new OrganizationAccessDeniedException("Project team does not belong to this organization");
+        }
+
+        List<OrganizationMembership> activeMemberships = membershipRepository.findByOrganizationId(organizationId).stream()
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE && m.getUserId() != null)
+                .toList();
+
+        List<UUID> userIds = activeMemberships.stream()
+                .map(OrganizationMembership::getUserId)
+                .distinct()
+                .toList();
+        Map<UUID, User> usersById = userIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(userIds).stream()
+                        .collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
+
+        List<MemberAssignmentContextDto> eligibleMembers = activeMemberships.stream()
+                .map(membership -> evaluateMembershipContext(
+                        organizationId,
+                        teamId,
+                        validTeamScope,
+                        membership.getUserId(),
+                        usersById.get(membership.getUserId()),
+                        membership,
+                        roleCache,
+                        teamMembershipsByUser))
+                .filter(MemberAssignmentContextDto::canReceiveTasks)
+                .sorted(Comparator
+                        .comparing((MemberAssignmentContextDto m) -> m.displayName() != null ? m.displayName().toLowerCase() : "")
+                        .thenComparing(m -> m.email() != null ? m.email().toLowerCase() : "")
+                        .thenComparing(m -> m.userId().toString()))
+                .toList();
+
+        return new OrganizationAssignmentMembersResponse(
+                organizationId,
+                teamId,
+                validTeamScope,
+                actor.canAssignTasks(),
+                actor.canCreateTasks(),
+                eligibleMembers
+        );
+    }
+
+    /**
+     * Looks up basic user identity and active status for personal workspace assignment checks.
+     */
+    @Transactional(readOnly = true)
+    public MemberAssignmentContextDto getUserAssignmentProfile(UUID userId) {
+        if (userId == null) {
+            return new MemberAssignmentContextDto(
+                    null, null, null, null, null, null, "MISSING",
+                    false, null, null, null, false, Set.of(), false, false, false
+            );
+        }
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            return new MemberAssignmentContextDto(
+                    userId, null, null, null, null, userId.toString(), "MISSING",
+                    false, null, null, null, false, Set.of(), false, false, false
+            );
+        }
+        boolean activeUser = user.getStatus() == UserStatus.ACTIVE;
+        String username = user.getUsername() != null ? user.getUsername().value() : null;
+        String email = user.getEmail() != null ? user.getEmail().value() : null;
+        return new MemberAssignmentContextDto(
+                user.getId(),
+                username,
+                email,
+                user.getFirstName(),
+                user.getLastName(),
+                resolveDisplayName(user),
+                user.getStatus() != null ? user.getStatus().name() : "UNKNOWN",
+                false,
+                null,
+                "OWNER",
+                null,
+                false,
+                Set.of(),
+                activeUser,
+                activeUser,
+                activeUser
+        );
+    }
+
+    private boolean isValidTeamScope(UUID organizationId, UUID teamId) {
+        if (teamId == null) {
+            return true;
+        }
+        if (teamRepository == null) {
+            return false;
+        }
+        return teamRepository.findById(teamId)
+                .map(team -> organizationId.equals(team.getOrganizationId()))
+                .orElse(false);
+    }
+
+    private Map<UUID, TeamMembership> loadActiveTeamMemberships(UUID teamId, boolean validTeamScope) {
+        if (teamId == null || !validTeamScope || teamMembershipRepository == null) {
+            return Map.of();
+        }
+        return teamMembershipRepository.findByTeamId(teamId).stream()
+                .filter(tm -> tm.getStatus() == MembershipStatus.ACTIVE && tm.getUserId() != null)
+                .collect(Collectors.toMap(TeamMembership::getUserId, tm -> tm, (a, b) -> a));
+    }
+
+    private MemberAssignmentContextDto evaluateMemberAssignmentContext(
+            UUID organizationId,
+            UUID teamId,
+            boolean validTeamScope,
+            UUID userId,
+            Map<UUID, Role> roleCache,
+            Map<UUID, TeamMembership> teamMembershipsByUser) {
+        User user = userRepository.findById(userId).orElse(null);
+        OrganizationMembership membership = membershipRepository.findByUserIdAndOrganizationId(userId, organizationId)
+                .orElse(null);
+        return evaluateMembershipContext(
+                organizationId, teamId, validTeamScope, userId, user, membership, roleCache, teamMembershipsByUser);
+    }
+
+    private MemberAssignmentContextDto evaluateMembershipContext(
+            UUID organizationId,
+            UUID teamId,
+            boolean validTeamScope,
+            UUID userId,
+            User user,
+            OrganizationMembership membership,
+            Map<UUID, Role> roleCache,
+            Map<UUID, TeamMembership> teamMembershipsByUser) {
+        if (user == null) {
+            return new MemberAssignmentContextDto(
+                    userId, null, null, null, null, userId != null ? userId.toString() : null,
+                    "MISSING", false,
+                    membership != null && membership.getStatus() != null ? membership.getStatus().name() : null,
+                    null, null, false, Set.of(), false, false, false
+            );
+        }
+
+        boolean userActive = user.getStatus() == UserStatus.ACTIVE;
+        boolean orgMemberActive = membership != null
+                && organizationId.equals(membership.getOrganizationId())
+                && membership.getStatus() == MembershipStatus.ACTIVE;
+        boolean activeOrgMember = userActive && orgMemberActive;
+
+        Role orgRole = (membership != null && membership.getRoleId() != null)
+                ? resolveRoleCached(membership.getRoleId(), roleCache)
+                : null;
+        boolean validOrgRole = orgRole != null
+                && (orgRole.getOrganizationId() == null || organizationId.equals(orgRole.getOrganizationId()))
+                && orgRole.getScope() != RoleScope.TEAM;
+        String orgRoleName = validOrgRole ? orgRole.getName() : null;
+
+        Set<String> effectivePermissions = new LinkedHashSet<>();
+        if (activeOrgMember && validOrgRole && orgRole.getPermissions() != null) {
+            orgRole.getPermissions().stream()
+                    .map(Permission::getCode)
+                    .filter(Objects::nonNull)
+                    .forEach(effectivePermissions::add);
+        }
+
+        boolean teamMember = false;
+        String teamRoleName = null;
+        if (teamId != null && validTeamScope && activeOrgMember) {
+            TeamMembership teamMembership = teamMembershipsByUser.get(userId);
+            if (teamMembership == null && teamMembershipRepository != null) {
+                teamMembership = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
+                        .filter(tm -> tm.getStatus() == MembershipStatus.ACTIVE)
+                        .orElse(null);
+            }
+            if (teamMembership != null && teamMembership.getStatus() == MembershipStatus.ACTIVE) {
+                teamMember = true;
+                Role teamRole = teamMembership.getRoleId() != null
+                        ? resolveRoleCached(teamMembership.getRoleId(), roleCache)
+                        : null;
+                boolean validTeamRole = teamRole != null
+                        && (teamRole.getOrganizationId() == null || organizationId.equals(teamRole.getOrganizationId()))
+                        && teamRole.getScope() == RoleScope.TEAM;
+                if (validTeamRole) {
+                    teamRoleName = teamRole.getName();
+                    if (teamRole.getPermissions() != null) {
+                        teamRole.getPermissions().stream()
+                                .map(Permission::getCode)
+                                .filter(Objects::nonNull)
+                                .forEach(effectivePermissions::add);
+                    }
+                }
+            }
+        }
+
+        boolean isViewer = "VIEWER".equalsIgnoreCase(orgRoleName) || "VIEWER".equalsIgnoreCase(teamRoleName);
+        boolean canAssignTasks = activeOrgMember
+                && validTeamScope
+                && !isViewer
+                && effectivePermissions.contains(PermissionCode.TASK_ASSIGN.name());
+        boolean canCreateTasks = activeOrgMember
+                && validTeamScope
+                && !isViewer
+                && (effectivePermissions.contains(PermissionCode.PROJECT_UPDATE.name())
+                    || effectivePermissions.contains(PermissionCode.TASK_ASSIGN.name()));
+        boolean canReceiveTasks = activeOrgMember
+                && validTeamScope
+                && !isViewer
+                && (effectivePermissions.contains(PermissionCode.PROJECT_UPDATE.name())
+                    || effectivePermissions.contains(PermissionCode.TASK_ASSIGN.name()));
+
+        return new MemberAssignmentContextDto(
+                user.getId(),
+                user.getUsername() != null ? user.getUsername().value() : null,
+                user.getEmail() != null ? user.getEmail().value() : null,
+                user.getFirstName(),
+                user.getLastName(),
+                resolveDisplayName(user),
+                user.getStatus() != null ? user.getStatus().name() : "UNKNOWN",
+                activeOrgMember,
+                membership != null && membership.getStatus() != null ? membership.getStatus().name() : null,
+                orgRoleName,
+                teamRoleName,
+                teamMember,
+                Set.copyOf(effectivePermissions),
+                canAssignTasks,
+                canCreateTasks,
+                canReceiveTasks
+        );
+    }
+
+    private Role resolveRoleCached(UUID roleId, Map<UUID, Role> roleCache) {
+        if (roleCache.containsKey(roleId)) {
+            return roleCache.get(roleId);
+        }
+        Role loaded = roleRepository.findById(roleId).orElse(null);
+        roleCache.put(roleId, loaded);
+        return loaded;
+    }
+
+    private String resolveDisplayName(User user) {
+        String fullName = Stream.of(user.getFirstName(), user.getLastName())
+                .filter(s -> s != null && !s.isBlank())
+                .collect(Collectors.joining(" "));
+        if (!fullName.isBlank()) {
+            return fullName;
+        }
+        if (user.getUsername() != null && user.getUsername().value() != null && !user.getUsername().value().isBlank()) {
+            return user.getUsername().value();
+        }
+        if (user.getEmail() != null && user.getEmail().value() != null && !user.getEmail().value().isBlank()) {
+            return user.getEmail().value();
+        }
+        return user.getId() != null ? user.getId().toString() : "Unknown User";
     }
 
     private long getActiveOwnerCount(UUID organizationId, UUID ownerRoleId) {

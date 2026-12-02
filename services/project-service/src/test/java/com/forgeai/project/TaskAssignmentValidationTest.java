@@ -28,6 +28,47 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 public class TaskAssignmentValidationTest {
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.forgeai.project.infrastructure.client.IdentityServiceClient identityServiceClient;
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubIdentityFromUserDirectory(@Autowired com.forgeai.project.domain.repository.UserDirectoryRepository userDirRepo) {
+        org.mockito.Mockito.when(identityServiceClient.getOrganizationAssignmentContext(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> {
+                    UUID orgId = inv.getArgument(0);
+                    UUID actorId = inv.getArgument(1);
+                    UUID assigneeId = inv.getArgument(2);
+                    UUID teamId = inv.getArgument(3);
+                    var actor = new com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto(
+                            actorId, "pmuser", "pm@forge.ai", "Pat", "Manager", "Pat Manager",
+                            "ACTIVE", true, "ACTIVE", "PROJECT_MANAGER", null, false,
+                            java.util.Set.of("PROJECT_READ", "PROJECT_UPDATE", "TASK_ASSIGN"), true, true, true);
+                    com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto assignee = null;
+                    if (assigneeId != null) {
+                        var dirOpt = userDirRepo.findById(assigneeId);
+                        if (dirOpt.isEmpty()) {
+                            assignee = new com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto(
+                                    assigneeId, null, null, null, null, assigneeId.toString(),
+                                    "MISSING", false, null, null, null, false, java.util.Set.of(), false, false, false);
+                        } else {
+                            var dir = dirOpt.get();
+                            boolean active = dir.isActive();
+                            assignee = new com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto(
+                                    assigneeId, null, dir.getEmail(), dir.getFirstName(), dir.getLastName(),
+                                    ((dir.getFirstName() != null ? dir.getFirstName() : "") + " " + (dir.getLastName() != null ? dir.getLastName() : "")).trim(),
+                                    dir.getStatus(), active, active ? "ACTIVE" : "INACTIVE",
+                                    "DEVELOPER", null, false, java.util.Set.of("PROJECT_READ", "PROJECT_UPDATE"), false, active, active);
+                        }
+                    }
+                    return new com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto(
+                            orgId, teamId, true, actor, assignee);
+                });
+    }
+
     @Autowired
     private MockMvc mockMvc;
 

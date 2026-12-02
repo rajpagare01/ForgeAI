@@ -74,6 +74,8 @@ services:
     url: ${TESTING_SERVICE_URL:http://localhost:8083}
   ai:
     url: ${AI_SERVICE_URL:http://localhost:8084}
+  identity:
+    url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
 
 forgeai:
   rabbitmq:
