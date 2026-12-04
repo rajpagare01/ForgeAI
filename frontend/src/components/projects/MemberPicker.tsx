@@ -74,6 +74,9 @@ export function MemberPicker({
       );
     }
 
+    const hasMissingPersistedAssignee =
+      Boolean(value) && !membersState.members.some((m) => m.userId === value);
+
     return (
       <div className="flex items-center gap-1">
         {isSaving && <Loader2 className="h-3 w-3 animate-spin text-zinc-400 shrink-0" />}
@@ -85,6 +88,11 @@ export function MemberPicker({
           className="max-w-[165px] rounded border border-[#26262C] bg-[#0E0E11] px-1.5 py-0.5 text-[10px] text-zinc-200 focus:outline-none focus:border-zinc-400 disabled:opacity-60"
         >
           <option value="">Unassigned</option>
+          {hasMissingPersistedAssignee && (
+            <option value={value} disabled>
+              {currentAssigneeName || "Assigned teammate (inactive/outside scope)"}
+            </option>
+          )}
           {membersState.members.map((m) => (
             <option key={m.userId} value={m.userId}>
               {formatMemberOptionLabel(m)}
@@ -143,7 +151,7 @@ export function MemberPicker({
               No eligible teammates available in this project scope. Task will remain Unassigned.
             </p>
           )}
-          {!isEmpty && !canAssign && (
+          {!canAssign && (
             <p className="text-[11px] text-amber-400/90">
               Only an Owner, Admin, Project Manager, or authorized Team Lead can assign tasks.
             </p>

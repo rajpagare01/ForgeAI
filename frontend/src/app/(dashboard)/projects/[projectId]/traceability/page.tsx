@@ -641,8 +641,13 @@ function TraceabilityMatrixContent() {
                     <div className="text-[11px] text-zinc-500 font-mono">
                       Repository ID: {repo.repositoryId || repo.id}
                     </div>
-                    {syncInfo.lastError && syncInfo.tone === "rose" && (
-                      <div className="text-[11px] text-rose-400/90 font-mono truncate" title={syncInfo.lastError}>
+                    {syncInfo.lastError && (syncInfo.tone === "rose" || syncInfo.tone === "amber") && (
+                      <div
+                        className={`text-[11px] font-mono truncate ${
+                          syncInfo.tone === "rose" ? "text-rose-400/90" : "text-amber-300/90"
+                        }`}
+                        title={syncInfo.lastError}
+                      >
                         {syncInfo.lastError}
                       </div>
                     )}

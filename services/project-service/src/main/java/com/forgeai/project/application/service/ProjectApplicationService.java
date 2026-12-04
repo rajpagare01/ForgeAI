@@ -8,11 +8,14 @@ import com.forgeai.project.domain.exception.ResourceNotFoundException;
 import com.forgeai.project.domain.model.Project;
 import com.forgeai.project.domain.model.ProjectStatus;
 import com.forgeai.project.domain.repository.ProjectRepository;
+import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto;
 import com.forgeai.project.infrastructure.outbox.OutboxService;
 import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataWorkspaceRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +34,13 @@ public class ProjectApplicationService {
     private final ProjectRepository projectRepository;
     private final SpringDataWorkspaceRepository workspaceRepository;
     private final OutboxService outboxService;
+
+    @Autowired(required = false)
+    private IdentityServiceClient identityServiceClient;
+
+    public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
+        this.identityServiceClient = identityServiceClient;
+    }
 
     /**
      * Backward-compatible overload for organization-scoped project creation.
@@ -77,6 +87,14 @@ public class ProjectApplicationService {
             if (!organizationId.equals(effectiveOrgId)) {
                 log.warn("Access denied: Organization context mismatch {} vs workspace org {}", organizationId, effectiveOrgId);
                 throw new IllegalArgumentException("Organization mismatch for workspace " + workspace.getId());
+            }
+            if (command.teamId() != null && identityServiceClient != null) {
+                UUID verifyActor = callerUserId != null ? callerUserId : UUID.randomUUID();
+                RemoteOrganizationAssignmentContextDto teamCtx = identityServiceClient.getOrganizationAssignmentContext(
+                        effectiveOrgId, verifyActor, null, command.teamId());
+                if (teamCtx != null && !teamCtx.teamScopeValid()) {
+                    throw new IllegalArgumentException("Project team does not belong to this organization");
+                }
             }
         }
 

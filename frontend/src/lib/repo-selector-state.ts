@@ -21,13 +21,15 @@ export function mapAndSortRepositories(data: any[]): Repository[] {
     name: r.name,
     fullName: r.fullName,
     defaultBranch: r.defaultBranch || "main",
-    isPrivate: r.isPrivate ?? true,
+    isPrivate: r.isPrivate ?? false,
     webhookInstalled: r.webhookInstalled ?? true,
     openPullRequestsCount: r.openPullRequestsCount ?? 0,
-    lastSyncAt: r.lastSyncAt || r.lastSyncedAt || r.updatedAt || "",
+    lastSyncAt: r.lastSyncAt || r.lastSyncedAt || "",
     lastSyncedAt: r.lastSyncedAt || null,
     syncStatus: r.syncStatus,
     syncOutcome: r.syncOutcome,
+    latestObservedSha: r.latestObservedSha || null,
+    latestIndexedSha: r.latestIndexedSha || null,
     lastError: r.lastError || null,
   }));
   mapped.sort((a, b) => a.fullName.localeCompare(b.fullName));

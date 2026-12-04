@@ -8,7 +8,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "project_repository_links", uniqueConstraints = {
-    @UniqueConstraint(name = "uq_project_repo_link", columnNames = {"organization_id", "project_id", "repository_id"})
+    @UniqueConstraint(name = "uq_project_repo_link", columnNames = {"organization_id", "project_id", "repository_id"}),
+    @UniqueConstraint(name = "uq_project_repo_link_project_repo", columnNames = {"project_id", "repository_id"})
 })
 @Getter
 @Setter

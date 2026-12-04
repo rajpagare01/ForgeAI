@@ -250,14 +250,23 @@ class TaskAssignmentSecurityAndPolicyIT {
         Project projectNoTeam = createOrgProject(orgId, teamLeadAId, "NOTM", null);
 
         RemoteMemberAssignmentContextDto leadInA = member(teamLeadAId, "lee", "lee@org.test", "Lee", "Lead", "Lee Lead",
-                true, "DEVELOPER", "TEAM_LEAD", true, true, true, true);
+                true, "DEVELOPER", "TEAM_LEAD", true, true, true, true, false);
         RemoteMemberAssignmentContextDto leadOutsideTeam = member(teamLeadAId, "lee", "lee@org.test", "Lee", "Lead", "Lee Lead",
-                true, "DEVELOPER", null, false, false, true, true);
+                true, "DEVELOPER", null, false, false, true, true, false);
         RemoteMemberAssignmentContextDto devAssignee = member(devId, "dana", "dana@org.test", "Dana", "Dev", "Dana Dev",
-                true, "DEVELOPER", null, false, false, true, true);
+                true, "DEVELOPER", "TEAM_MEMBER", true, false, true, true, false);
+        UUID outsideTeamDevId = UUID.randomUUID();
+        RemoteMemberAssignmentContextDto outsideTeamDev = member(outsideTeamDevId, "owen2", "owen2@org.test", "Owen", "OtherTeam", "Owen OtherTeam",
+                true, "DEVELOPER", null, false, false, true, true, false);
+        RemoteMemberAssignmentContextDto pmActor = member(pmId, "pat", "pat@org.test", "Pat", "Manager", "Pat Manager",
+                true, "PROJECT_MANAGER", null, false, true, true, true, true);
 
         when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, devId, teamAId))
                 .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamAId, true, leadInA, devAssignee));
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, outsideTeamDevId, teamAId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamAId, true, leadInA, outsideTeamDev));
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, pmId, outsideTeamDevId, teamAId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamAId, true, pmActor, outsideTeamDev));
         when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, devId, teamBId))
                 .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamBId, true, leadOutsideTeam, devAssignee));
         when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, devId, null))
@@ -265,16 +274,49 @@ class TaskAssignmentSecurityAndPolicyIT {
         when(identityServiceClient.getOrganizationAssignmentMembers(orgId, teamLeadAId, teamAId))
                 .thenReturn(new RemoteOrganizationAssignmentMembersDto(orgId, teamAId, true, true, true, List.of(devAssignee)));
 
-        // Team A project: TEAM_LEAD can assign
+        // Team A project: TEAM_LEAD can assign to Team A member
         CreateTaskCommand cmd = new CreateTaskCommand(null, "TEAM-1", "Team scoped task", null, TaskPriority.MEDIUM, devId);
-        mockMvc.perform(post("/api/v1/projects/" + projectTeamA.getId() + "/tasks")
+        String createdTeamTaskJson = mockMvc.perform(post("/api/v1/projects/" + projectTeamA.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
                         .header("X-ForgeAI-Internal", "attested")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(cmd)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.assigneeName").value("Dana Dev"));
+                .andExpect(jsonPath("$.assigneeName").value("Dana Dev"))
+                .andReturn().getResponse().getContentAsString();
+        UUID teamTaskId = UUID.fromString(objectMapper.readTree(createdTeamTaskJson).get("id").asText());
+
+        // TEAM_LEAD cannot assign to org DEVELOPER outside Team A (422) -> preserves Dana Dev
+        mockMvc.perform(patch("/api/v1/tasks/" + teamTaskId + "/assignee")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", teamLeadAId.toString())
+                        .header("X-ForgeAI-Internal", "attested")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new AssignTaskCommand(outsideTeamDevId))))
+                .andExpect(status().isUnprocessableEntity());
+        assertThat(taskRepository.findById(teamTaskId).orElseThrow().getAssigneeId()).isEqualTo(devId);
+
+        // PROJECT_MANAGER (orgAssignAuthority = true) can still assign within project scope
+        mockMvc.perform(patch("/api/v1/tasks/" + teamTaskId + "/assignee")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", pmId.toString())
+                        .header("X-ForgeAI-Internal", "attested")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new AssignTaskCommand(outsideTeamDevId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assigneeId").value(outsideTeamDevId.toString()));
+
+        // Creating a project with an invalid/foreign teamId fails validation
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, pmId, null, teamBId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamBId, false, pmActor, null));
+        mockMvc.perform(post("/api/v1/projects")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", pmId.toString())
+                        .header("X-ForgeAI-Internal", "attested")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateProjectCommand("Invalid Team", "INVTM", "Desc", null, teamBId))))
+                .andExpect(status().isBadRequest());
 
         // Assignable members endpoint returns eligible members and permission flags
         mockMvc.perform(get("/api/v1/projects/" + projectTeamA.getId() + "/assignable-members")
@@ -400,6 +442,14 @@ class TaskAssignmentSecurityAndPolicyIT {
             UUID userId, String username, String email, String firstName, String lastName, String displayName,
             boolean activeOrgMember, String roleName, String teamRoleName, boolean teamMember,
             boolean canAssign, boolean canCreate, boolean canReceive) {
+        return member(userId, username, email, firstName, lastName, displayName, activeOrgMember,
+                roleName, teamRoleName, teamMember, canAssign, canCreate, canReceive, null);
+    }
+
+    private RemoteMemberAssignmentContextDto member(
+            UUID userId, String username, String email, String firstName, String lastName, String displayName,
+            boolean activeOrgMember, String roleName, String teamRoleName, boolean teamMember,
+            boolean canAssign, boolean canCreate, boolean canReceive, Boolean orgAssignAuthority) {
         return new RemoteMemberAssignmentContextDto(
                 userId, username, email, firstName, lastName, displayName,
                 "ACTIVE", activeOrgMember, activeOrgMember ? "ACTIVE" : null,
@@ -407,7 +457,7 @@ class TaskAssignmentSecurityAndPolicyIT {
                 canAssign ? Set.of("PROJECT_READ", "PROJECT_UPDATE", "TASK_ASSIGN")
                         : canCreate ? Set.of("PROJECT_READ", "PROJECT_UPDATE")
                         : Set.of("PROJECT_READ"),
-                canAssign, canCreate, canReceive
+                canAssign, canCreate, canReceive, orgAssignAuthority
         );
     }
 }

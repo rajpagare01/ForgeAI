@@ -6,10 +6,13 @@ import com.forgeai.sourcecontrol.domain.exception.ResourceNotFoundException;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubAccessDeniedException;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubApiException;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubAppNotConfiguredException;
+import com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -105,6 +108,30 @@ public class GlobalExceptionHandler {
         problem.setType(URI.create("https://forgeai.com/errors/github-access-denied"));
         problem.setProperty("message", "Access to the requested GitHub repository was denied.");
         return enrichProblem(problem, "GITHUB_ACCESS_DENIED");
+    }
+
+    @ExceptionHandler(GitHubRateLimitException.class)
+    public ResponseEntity<ProblemDetail> handleGitHubRateLimited(GitHubRateLimitException ex) {
+        log.warn("GitHub API rate limit hit: {}", ex.getMessage());
+        long retryAfter = (ex.getRetryAfterSeconds() != null && ex.getRetryAfterSeconds() > 0)
+                ? ex.getRetryAfterSeconds()
+                : 60L;
+        String safeDetail = "GitHub API rate limit exceeded. Please retry after " + retryAfter + " seconds.";
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, safeDetail);
+        problem.setTitle("GitHub Rate Limit Exceeded");
+        problem.setType(URI.create("https://forgeai.com/errors/github-rate-limit"));
+        problem.setProperty("message", safeDetail);
+        problem.setProperty("retryAfterSeconds", retryAfter);
+        if (ex.getRemainingQuota() != null) {
+            problem.setProperty("remainingQuota", ex.getRemainingQuota());
+        }
+        if (ex.getResetTimestamp() != null) {
+            problem.setProperty("resetTimestamp", ex.getResetTimestamp());
+        }
+        enrichProblem(problem, "GITHUB_RATE_LIMITED");
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter))
+                .body(problem);
     }
 
     @ExceptionHandler(GitHubApiException.class)

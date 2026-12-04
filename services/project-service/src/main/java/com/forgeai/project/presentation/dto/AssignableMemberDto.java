@@ -8,6 +8,17 @@ public record AssignableMemberDto(
         String username,
         String email,
         String role,
-        String teamRole
+        String teamRole,
+        boolean eligible
 ) {
+    public AssignableMemberDto(
+            UUID userId,
+            String displayName,
+            String username,
+            String email,
+            String role,
+            String teamRole
+    ) {
+        this(userId, displayName, username, email, role, teamRole, true);
+    }
 }

@@ -573,6 +573,7 @@ public class OrganizationService {
                 : userRepository.findAllById(userIds).stream()
                         .collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
 
+        final boolean teamRestrictedActor = actor.canAssignTasks() && !Boolean.TRUE.equals(actor.orgAssignAuthority());
         List<MemberAssignmentContextDto> eligibleMembers = activeMemberships.stream()
                 .map(membership -> evaluateMembershipContext(
                         organizationId,
@@ -584,6 +585,7 @@ public class OrganizationService {
                         roleCache,
                         teamMembershipsByUser))
                 .filter(MemberAssignmentContextDto::canReceiveTasks)
+                .filter(m -> !teamRestrictedActor || m.teamMember())
                 .sorted(Comparator
                         .comparing((MemberAssignmentContextDto m) -> m.displayName() != null ? m.displayName().toLowerCase() : "")
                         .thenComparing(m -> m.email() != null ? m.email().toLowerCase() : "")
@@ -708,13 +710,14 @@ public class OrganizationService {
                 && orgRole.getScope() != RoleScope.TEAM;
         String orgRoleName = validOrgRole ? orgRole.getName() : null;
 
-        Set<String> effectivePermissions = new LinkedHashSet<>();
+        Set<String> orgPermissions = new LinkedHashSet<>();
         if (activeOrgMember && validOrgRole && orgRole.getPermissions() != null) {
             orgRole.getPermissions().stream()
                     .map(Permission::getCode)
                     .filter(Objects::nonNull)
-                    .forEach(effectivePermissions::add);
+                    .forEach(orgPermissions::add);
         }
+        Set<String> effectivePermissions = new LinkedHashSet<>(orgPermissions);
 
         boolean teamMember = false;
         String teamRoleName = null;
@@ -746,6 +749,10 @@ public class OrganizationService {
         }
 
         boolean isViewer = "VIEWER".equalsIgnoreCase(orgRoleName) || "VIEWER".equalsIgnoreCase(teamRoleName);
+        boolean orgAssignAuthority = activeOrgMember
+                && validTeamScope
+                && !isViewer
+                && orgPermissions.contains(PermissionCode.TASK_ASSIGN.name());
         boolean canAssignTasks = activeOrgMember
                 && validTeamScope
                 && !isViewer
@@ -777,7 +784,8 @@ public class OrganizationService {
                 Set.copyOf(effectivePermissions),
                 canAssignTasks,
                 canCreateTasks,
-                canReceiveTasks
+                canReceiveTasks,
+                orgAssignAuthority
         );
     }
 

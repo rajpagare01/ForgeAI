@@ -17,10 +17,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongConsumer;
 import jakarta.annotation.PostConstruct;
 
 /**
@@ -51,12 +55,18 @@ public class GitHubAppClient {
     private static final String GITHUB_API = "https://api.github.com";
     private static final String USER_AGENT = "ForgeAI-SourceControl/1.0";
     private static final Duration TOKEN_REFRESH_MARGIN = Duration.ofMinutes(5);
+    private static final long MAX_INLINE_RETRY_WAIT_SECONDS = 5L;
 
     private final GitHubAppConfig config;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics;
     private final com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger;
+    private final Clock clock;
+    private final LongConsumer sleepMillisFn;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.forgeai.sourcecontrol.infrastructure.ratelimit.GitHubRateLimitTracker rateLimitTracker;
 
     /** Cache: installationId → {token, expiresAt} */
     private final ConcurrentHashMap<Long, InstallationToken> tokenCache = new ConcurrentHashMap<>();
@@ -89,11 +99,29 @@ public class GitHubAppClient {
             HttpClient httpClient,
             com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics,
             com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger) {
+        this(config, objectMapper, httpClient, metrics, structuredLogger, Clock.systemUTC(), millis -> {
+            try {
+                Thread.sleep(millis);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
+    GitHubAppClient(GitHubAppConfig config,
+            ObjectMapper objectMapper,
+            HttpClient httpClient,
+            com.forgeai.sourcecontrol.infrastructure.metrics.SourceControlMetrics metrics,
+            com.forgeai.sourcecontrol.infrastructure.logging.StructuredLogger structuredLogger,
+            Clock clock,
+            LongConsumer sleepMillisFn) {
         this.config = config;
         this.objectMapper = objectMapper;
         this.metrics = metrics;
         this.structuredLogger = structuredLogger;
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
+        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.sleepMillisFn = sleepMillisFn != null ? sleepMillisFn : (millis -> {});
     }
 
     // -------------------------------------------------------------------------
@@ -618,6 +646,8 @@ public class GitHubAppClient {
             }
             return Optional
                     .of(new GitHubCommitDetail(resolvedSha, message, authorName, authorEmail, committedAt, files));
+        } catch (GitHubRateLimitException rateEx) {
+            throw rateEx;
         } catch (Exception e) {
             log.warn("[GitHub] Failed to fetch commit detail for {}@{}: {}", fullName, sha, e.getMessage());
             return Optional.empty();
@@ -701,6 +731,8 @@ public class GitHubAppClient {
                         headBranch, headSha, triggerEvent, runStartedAt, updatedAt, htmlUrl));
             }
             return runs;
+        } catch (GitHubRateLimitException rateEx) {
+            throw rateEx;
         } catch (Exception e) {
             log.warn("[GitHub] Failed to list workflow runs for {}: {}", fullName, e.getMessage());
             return Collections.emptyList();
@@ -710,27 +742,36 @@ public class GitHubAppClient {
     public List<GitHubBranchMetadata> listBranches(Long installationId, String fullName) {
         config.requireConfigured();
         String token = getInstallationToken(installationId);
+        List<GitHubBranchMetadata> list = new ArrayList<>();
         String url = GITHUB_API + "/repos/" + fullName + "/branches?per_page=100";
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Authorization", "Bearer " + token)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", USER_AGENT)
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .timeout(Duration.ofSeconds(15))
-                .build();
+        while (url != null) {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
 
-        JsonNode body = execute(request, "list branches for " + fullName);
-        List<GitHubBranchMetadata> list = new ArrayList<>();
-        if (body.isArray()) {
-            for (JsonNode b : body) {
-                String name = b.path("name").asText();
-                String commitSha = b.path("commit").path("sha").asText();
-                boolean isProtected = b.path("protected").asBoolean(false);
-                list.add(new GitHubBranchMetadata(name, commitSha, isProtected));
+            HttpResponse<String> response = executeRaw(request, "list branches for " + fullName);
+            JsonNode body;
+            try {
+                body = objectMapper.readTree(response.body());
+            } catch (Exception e) {
+                throw new GitHubApiException("Failed to parse GitHub response for: list branches for " + fullName, e);
             }
+            if (body.isArray()) {
+                for (JsonNode b : body) {
+                    String name = b.path("name").asText();
+                    String commitSha = b.path("commit").path("sha").asText();
+                    boolean isProtected = b.path("protected").asBoolean(false);
+                    list.add(new GitHubBranchMetadata(name, commitSha, isProtected));
+                }
+            }
+            url = nextPageUrl(response);
         }
         return list;
     }
@@ -871,20 +912,18 @@ public class GitHubAppClient {
                 .build();
 
         try {
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = executeRaw(request, "fetch file content for " + path, true, installationId);
             if (response.statusCode() == 200) {
                 return Optional.ofNullable(response.body());
             } else if (response.statusCode() == 404) {
                 return Optional.empty();
-            } else if (response.statusCode() == 401 || response.statusCode() == 403) {
-                throw new GitHubAccessDeniedException(
-                        "GitHub API access denied (HTTP " + response.statusCode() + ") for fetching file: " + path);
             } else {
                 log.warn("Failed to fetch file content for {} (ref: {}): HTTP {}", path, ref, response.statusCode());
                 return Optional.empty();
             }
-        } catch (IOException | InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (GitHubRateLimitException | GitHubAccessDeniedException ex) {
+            throw ex;
+        } catch (GitHubApiException e) {
             log.warn("Exception fetching file content for {} (ref: {}): {}", path, ref, e.getMessage());
             return Optional.empty();
         }
@@ -925,22 +964,35 @@ public class GitHubAppClient {
     }
 
     private HttpResponse<String> executeRaw(HttpRequest request, String operation) {
+        return executeRaw(request, operation, false, null);
+    }
+
+    private HttpResponse<String> executeRaw(HttpRequest request, String operation, boolean allowNotFound, Long installationId) {
         String category = categorizeEndpoint(request.uri().getPath());
-        long start = System.currentTimeMillis();
+        long start = clock.millis();
         int attempt = 0;
-        int maxAttempts = 2; // Controlled backoff for safe GET
+        int maxAttempts = 2; // Controlled backoff for short safe GET rate-limit waits
 
         while (true) {
             attempt++;
             try {
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                long latency = System.currentTimeMillis() - start;
+                long latency = Math.max(0L, clock.millis() - start);
                 int status = response.statusCode();
 
+                Integer limit = response.headers().firstValue("x-ratelimit-limit")
+                        .map(s -> {
+                            try {
+                                return Integer.parseInt(s.trim());
+                            } catch (Exception e) {
+                                return null;
+                            }
+                        })
+                        .orElse(null);
                 Integer remaining = response.headers().firstValue("x-ratelimit-remaining")
                         .map(s -> {
                             try {
-                                return Integer.parseInt(s);
+                                return Integer.parseInt(s.trim());
                             } catch (Exception e) {
                                 return null;
                             }
@@ -949,20 +1001,14 @@ public class GitHubAppClient {
                 Long reset = response.headers().firstValue("x-ratelimit-reset")
                         .map(s -> {
                             try {
-                                return Long.parseLong(s);
+                                return Long.parseLong(s.trim());
                             } catch (Exception e) {
                                 return null;
                             }
                         })
                         .orElse(null);
                 Long retryAfter = response.headers().firstValue("retry-after")
-                        .map(s -> {
-                            try {
-                                return Long.parseLong(s);
-                            } catch (Exception e) {
-                                return null;
-                            }
-                        })
+                        .map(this::parseRetryAfterSeconds)
                         .orElse(null);
 
                 if (metrics != null) {
@@ -970,6 +1016,9 @@ public class GitHubAppClient {
                     if (remaining != null && reset != null) {
                         metrics.updateRateLimit(remaining, reset);
                     }
+                }
+                if (rateLimitTracker != null && installationId != null && remaining != null && reset != null) {
+                    rateLimitTracker.updateRateLimit(installationId, limit != null ? limit : 5000, remaining, reset);
                 }
 
                 if (structuredLogger != null) {
@@ -995,15 +1044,14 @@ public class GitHubAppClient {
                 String bodyText = response.body();
                 if (status == 429 || (status == 403 && isRateLimited403(remaining, retryAfter, bodyText))) {
                     long waitSeconds = resolveRateLimitWaitSeconds(retryAfter, reset);
-                    if (attempt < maxAttempts && "GET".equalsIgnoreCase(request.method())) {
-                        log.warn("GitHub rate limited (HTTP {}) on GET {}. Backing off for {}s before retry...",
+                    if (attempt < maxAttempts
+                            && "GET".equalsIgnoreCase(request.method())
+                            && waitSeconds > 0
+                            && waitSeconds <= MAX_INLINE_RETRY_WAIT_SECONDS) {
+                        log.warn("GitHub rate limited (HTTP {}) on GET {}. Honoring {}s retry interval before retry...",
                                 status, operation, waitSeconds);
-                        try {
-                            Thread.sleep(Math.min(waitSeconds, 5L) * 1000L);
-                            continue;
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                        }
+                        sleepMillisFn.accept(waitSeconds * 1000L);
+                        continue;
                     }
                     throw new GitHubRateLimitException(
                             "GitHub API rate limit exceeded (HTTP " + status + ") for: " + operation +
@@ -1012,12 +1060,19 @@ public class GitHubAppClient {
                 }
 
                 if (status == 401 || status == 403) {
-                    tokenCache.clear();
+                    if (installationId != null) {
+                        tokenCache.remove(installationId);
+                    } else {
+                        tokenCache.clear();
+                    }
                     throw new GitHubAccessDeniedException(
                             "GitHub API access denied (HTTP " + status + ") for: " + operation +
                                     ". Check GITHUB_APP_ID and GITHUB_PRIVATE_KEY. Response: " + bodyText);
                 }
                 if (status == 404) {
+                    if (allowNotFound) {
+                        return response;
+                    }
                     throw new GitHubAccessDeniedException(
                             "GitHub resource not found (HTTP 404) for: " + operation + ". Response: " + bodyText);
                 }
@@ -1029,7 +1084,7 @@ public class GitHubAppClient {
             } catch (IOException | InterruptedException e) {
                 Thread.currentThread().interrupt();
                 if (metrics != null) {
-                    metrics.recordGitHubApiRequest(category, request.method(), 500, System.currentTimeMillis() - start);
+                    metrics.recordGitHubApiRequest(category, request.method(), 500, Math.max(0L, clock.millis() - start));
                 }
                 throw new GitHubApiException("GitHub API call failed for: " + operation + " ("
                         + e.getClass().getSimpleName() + ": " + e.getMessage() + ")", e);
@@ -1054,12 +1109,30 @@ public class GitHubAppClient {
         return false;
     }
 
+    private Long parseRetryAfterSeconds(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        try {
+            return Math.max(0L, Long.parseLong(trimmed));
+        } catch (NumberFormatException ignored) {
+            try {
+                Instant retryAt = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                long delta = retryAt.getEpochSecond() - clock.instant().getEpochSecond();
+                return Math.max(0L, delta);
+            } catch (Exception ignoredDate) {
+                return null;
+            }
+        }
+    }
+
     private long resolveRateLimitWaitSeconds(Long retryAfter, Long reset) {
         if (retryAfter != null && retryAfter > 0) {
             return retryAfter;
         }
         if (reset != null) {
-            long untilReset = reset - Instant.now().getEpochSecond();
+            long untilReset = reset - clock.instant().getEpochSecond();
             if (untilReset > 0) {
                 return untilReset;
             }
@@ -1219,7 +1292,7 @@ public class GitHubAppClient {
             try {
                 List<GitHubBranchMetadata> branches = listBranches(installationId, cleanFullName);
                 for (GitHubBranchMetadata b : branches) {
-                    if (effectiveBase.equalsIgnoreCase(b.name())) {
+                    if (effectiveBase.equals(b.name())) {
                         baseSha = b.commitSha();
                         break;
                     }

@@ -94,7 +94,7 @@ export function resolveProjectRepoSyncPresentation(
       return {
         state,
         label: "Linked · Pending",
-        tone: "sky",
+        tone: "amber",
         lastError,
         lastSyncedAt,
       };
@@ -226,13 +226,27 @@ export function classifyRepositoryReconcileOutcome(
 ): ReconcileOutcome {
   const name = statusDto?.repositoryFullName || fullName;
   const rawStatus = (statusDto?.syncStatus || "").trim().toUpperCase();
+  const rawOutcome = (statusDto?.syncOutcome || "").trim().toUpperCase();
   const reason = statusDto?.lastError?.trim() || "";
+  const retryHint =
+    typeof statusDto?.retryAfterSeconds === "number" && statusDto.retryAfterSeconds > 0
+      ? ` Retry after ${statusDto.retryAfterSeconds}s.`
+      : "";
 
-  if (rawStatus === "SYNCED") {
+  if (rawStatus === "SYNCED" && rawOutcome !== "NOT_QUERIED" && rawOutcome !== "RATE_LIMITED") {
     return {
       kind: "COMPLETED",
       successMessage: `Repository '${name}' synchronized successfully.`,
       warningMessage: null,
+      errorMessage: null,
+    };
+  }
+
+  if (rawOutcome === "NOT_QUERIED") {
+    return {
+      kind: "PENDING",
+      successMessage: null,
+      warningMessage: `Synchronization for '${name}' could not be verified (${reason || "GitHub App not configured or installation missing"}).`,
       errorMessage: null,
     };
   }
@@ -250,7 +264,7 @@ export function classifyRepositoryReconcileOutcome(
     return {
       kind: "PENDING",
       successMessage: null,
-      warningMessage: `Synchronization for '${name}' is ${rawStatus.toLowerCase()}${reason ? `: ${reason}` : "."}`,
+      warningMessage: `Synchronization for '${name}' is ${rawStatus.toLowerCase()}${reason ? `: ${reason}` : "."}${retryHint}`,
       errorMessage: null,
     };
   }
@@ -299,9 +313,21 @@ export async function executeRepositoryManualSync(params: {
       `/api/v1/repositories/${repoId}/reconcile?workspaceId=${workspaceId}`
     );
     const outcome = classifyRepositoryReconcileOutcome(fullName, statusDto);
-    await refreshFn();
+    let refreshWarning: string | null = null;
+    try {
+      await refreshFn();
+    } catch (refreshErr) {
+      refreshWarning = formatErrorFn(
+        refreshErr,
+        `Reconciled '${fullName}', but failed to refresh repository list.`
+      );
+    }
     setSuccess(outcome.successMessage);
-    setWarning(outcome.warningMessage);
+    setWarning(
+      refreshWarning
+        ? [outcome.warningMessage, refreshWarning].filter(Boolean).join(" ")
+        : outcome.warningMessage
+    );
     setError(outcome.errorMessage);
     return outcome;
   } catch (err) {

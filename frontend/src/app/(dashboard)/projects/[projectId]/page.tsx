@@ -9,11 +9,16 @@ import { apiClient, formatUserError } from "@/lib/api-client";
 import { MemberPicker } from "@/components/projects/MemberPicker";
 import {
   type AssignableMembersLoadState,
+  type BoardSectionLoadState,
   createInitialMembersState,
+  createInitialSectionState,
   executeWorkspaceScopedMembersLoad,
+  executeWorkspaceScopedSectionLoad,
   filterProjectRequirements,
+  resolveBoardRequirementSelectionAfterRefresh,
   resolveTaskAssigneeLabel,
 } from "@/lib/project-board-helpers";
+import { generateClientIdempotencyKey } from "@/lib/sprint-planner-helpers";
 import {
   FolderGit2,
   Layers,
@@ -57,12 +62,41 @@ function ProjectDetailContent() {
   const { activeWorkspace } = useTenant();
 
   const [project, setProject] = useState<Project | null>(null);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [requirements, setRequirements] = useState<any[]>([]);
+  const [tasksState, setTasksState] = useState<BoardSectionLoadState<Task>>(() =>
+    createInitialSectionState<Task>(activeWorkspace?.id ?? null, rawProjectId ?? null)
+  );
+  const [requirementsState, setRequirementsState] = useState<BoardSectionLoadState<any>>(() =>
+    createInitialSectionState<any>(activeWorkspace?.id ?? null, rawProjectId ?? null)
+  );
   const [repositories, setRepositories] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+
+  const tasks = tasksState.items;
+  const requirements = requirementsState.items;
+  const setTasks = useCallback((updater: Task[] | ((prev: Task[]) => Task[])) => {
+    setTasksState((prev) => {
+      const nextItems = typeof updater === "function" ? updater(prev.items) : updater;
+      return {
+        ...prev,
+        status: nextItems.length === 0 ? "empty" : "ready",
+        items: nextItems,
+        errorMessage: null,
+      };
+    });
+  }, []);
+  const setRequirements = useCallback((updater: any[] | ((prev: any[]) => any[])) => {
+    setRequirementsState((prev) => {
+      const nextItems = typeof updater === "function" ? updater(prev.items) : updater;
+      return {
+        ...prev,
+        status: nextItems.length === 0 ? "empty" : "ready",
+        items: nextItems,
+        errorMessage: null,
+      };
+    });
+  }, []);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -84,7 +118,17 @@ function ProjectDetailContent() {
   );
   const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
   const activeProjectIdRef = useRef<string | null>(rawProjectId ?? null);
+  const boardRequestSeqRef = useRef<number>(0);
+  const tasksRequestSeqRef = useRef<number>(0);
+  const requirementsRequestSeqRef = useRef<number>(0);
   const membersRequestSeqRef = useRef<number>(0);
+  const hasExplicitReqSelectionRef = useRef<boolean>(false);
+  const isSubmittingTaskRef = useRef<boolean>(false);
+  const isSubmittingReqRef = useRef<boolean>(false);
+  const isSubmittingRepoRef = useRef<boolean>(false);
+  const taskIdemKeyRef = useRef<string | null>(null);
+  const reqIdemKeyRef = useRef<string | null>(null);
+  const linkRepoIdemKeyRef = useRef<string | null>(null);
 
   // Create Requirement modal state
   const [showReqModal, setShowReqModal] = useState(false);
@@ -147,18 +191,118 @@ function ProjectDetailContent() {
     const nextWsId = activeWorkspace?.id ?? null;
     if (activeWorkspaceIdRef.current !== nextWsId) {
       activeWorkspaceIdRef.current = nextWsId;
+      boardRequestSeqRef.current += 1;
+      tasksRequestSeqRef.current += 1;
+      requirementsRequestSeqRef.current += 1;
       membersRequestSeqRef.current += 1;
+      hasExplicitReqSelectionRef.current = false;
+      taskIdemKeyRef.current = null;
+      reqIdemKeyRef.current = null;
+      linkRepoIdemKeyRef.current = null;
+      setSelectedReqId("");
       setAssignee("");
       setMembersState(createInitialMembersState(nextWsId, rawProjectId ?? null));
-      if (rawProjectId) {
-        loadAssignableMembers(rawProjectId);
-      }
+      setTasksState(createInitialSectionState<Task>(nextWsId, rawProjectId ?? null));
+      setRequirementsState(createInitialSectionState<any>(nextWsId, rawProjectId ?? null));
+      setAvailableRepos([]);
+      setSelectedRepoToLink("");
     }
-  }, [activeWorkspace?.id, rawProjectId, loadAssignableMembers]);
+  }, [activeWorkspace?.id, rawProjectId]);
 
   useEffect(() => {
     activeProjectIdRef.current = rawProjectId ?? null;
   }, [rawProjectId]);
+
+  const loadProjectTasks = useCallback(
+    async (projectIdToLoad: string) => {
+      const wsId = activeWorkspace?.id || "default";
+      const seq = ++tasksRequestSeqRef.current;
+      setTasksState((prev) => ({
+        ...prev,
+        status: "loading",
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        items: prev.projectId === projectIdToLoad && prev.workspaceId === wsId ? prev.items : [],
+        errorMessage: null,
+        requestSeq: seq,
+      }));
+      const outcome = await executeWorkspaceScopedSectionLoad<Task>({
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        requestSeq: seq,
+        fetcher: (id) => apiClient.get<any[]>(`/api/v1/projects/${id}/tasks`),
+        isCurrentRequest: (reqWsId, reqProjId, reqSeq) =>
+          tasksRequestSeqRef.current === reqSeq &&
+          (activeWorkspaceIdRef.current || "default") === reqWsId &&
+          activeProjectIdRef.current === reqProjId,
+        mapItems: (raw) =>
+          raw.map((t) => ({
+            id: t.id,
+            projectId: t.projectId || projectIdToLoad,
+            requirementId: t.requirementId,
+            taskKey: t.taskKey,
+            requirementKey: t.requirementKey,
+            title: t.title,
+            description: t.description || "",
+            status: t.status || "TODO",
+            priority: t.priority || "MEDIUM",
+            assigneeId: t.assigneeId ?? null,
+            assigneeName: resolveTaskAssigneeLabel(t),
+            branchName: t.branchName,
+            linkedPrNumber: t.linkedPrNumber,
+            version: t.version,
+            updatedAt: t.updatedAt || t.createdAt || "",
+          })),
+        onErrorFormat: (err) => formatUserError(err, "Could not load project tasks."),
+        fallbackError: "Could not load project tasks.",
+      });
+      if (!outcome.ignored) {
+        setTasksState(outcome.state);
+      }
+    },
+    [activeWorkspace?.id]
+  );
+
+  const loadProjectRequirements = useCallback(
+    async (projectIdToLoad: string) => {
+      const wsId = activeWorkspace?.id || "default";
+      const seq = ++requirementsRequestSeqRef.current;
+      setRequirementsState((prev) => ({
+        ...prev,
+        status: "loading",
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        items: prev.projectId === projectIdToLoad && prev.workspaceId === wsId ? prev.items : [],
+        errorMessage: null,
+        requestSeq: seq,
+      }));
+      const outcome = await executeWorkspaceScopedSectionLoad<any>({
+        workspaceId: wsId,
+        projectId: projectIdToLoad,
+        requestSeq: seq,
+        fetcher: (id) => apiClient.get<any[]>(`/api/v1/projects/${id}/requirements`),
+        isCurrentRequest: (reqWsId, reqProjId, reqSeq) =>
+          requirementsRequestSeqRef.current === reqSeq &&
+          (activeWorkspaceIdRef.current || "default") === reqWsId &&
+          activeProjectIdRef.current === reqProjId,
+        onErrorFormat: (err) => formatUserError(err, "Could not load project requirements."),
+        fallbackError: "Could not load project requirements.",
+      });
+      if (!outcome.ignored) {
+        setRequirementsState(outcome.state);
+        if (outcome.state.status === "ready" || outcome.state.status === "empty") {
+          setSelectedReqId((prevReqId) =>
+            resolveBoardRequirementSelectionAfterRefresh(
+              prevReqId,
+              outcome.state.items,
+              hasExplicitReqSelectionRef.current
+            )
+          );
+        }
+      }
+    },
+    [activeWorkspace?.id]
+  );
 
   const fetchProjectData = useCallback(async () => {
     if (!rawProjectId) {
@@ -167,16 +311,24 @@ function ProjectDetailContent() {
       return;
     }
 
+    const wsId = activeWorkspace?.id || "default";
+    const seq = ++boardRequestSeqRef.current;
     setIsLoading(true);
     setError(null);
 
     try {
-      const [projRes, tasksRes, reposRes, reqsRes] = await Promise.allSettled([
+      const [projRes, reposRes] = await Promise.allSettled([
         apiClient.get<any>(`/api/v1/projects/${rawProjectId}`),
-        apiClient.get<any[]>(`/api/v1/projects/${rawProjectId}/tasks`),
         apiClient.get<any[]>(`/api/v1/projects/${rawProjectId}/repositories`),
-        apiClient.get<any[]>(`/api/v1/projects/${rawProjectId}/requirements`),
       ]);
+
+      if (
+        boardRequestSeqRef.current !== seq ||
+        (activeWorkspaceIdRef.current || "default") !== wsId ||
+        activeProjectIdRef.current !== rawProjectId
+      ) {
+        return;
+      }
 
       if (projRes.status === "fulfilled" && projRes.value) {
         const p = projRes.value;
@@ -199,49 +351,36 @@ function ProjectDetailContent() {
         throw new Error("Could not find project with ID: " + rawProjectId);
       }
 
-      if (tasksRes.status === "fulfilled" && Array.isArray(tasksRes.value)) {
-        setTasks(
-          tasksRes.value.map((t) => ({
-            id: t.id,
-            projectId: t.projectId || rawProjectId,
-            requirementId: t.requirementId,
-            taskKey: t.taskKey,
-            requirementKey: t.requirementKey,
-            title: t.title,
-            description: t.description || "",
-            status: t.status || "TODO",
-            priority: t.priority || "MEDIUM",
-            assigneeId: t.assigneeId ?? null,
-            assigneeName: resolveTaskAssigneeLabel(t),
-            branchName: t.branchName,
-            linkedPrNumber: t.linkedPrNumber,
-            version: t.version,
-            updatedAt: t.updatedAt || t.createdAt || "",
-          }))
-        );
-      } else {
-        setTasks([]);
-      }
-
       if (reposRes.status === "fulfilled" && Array.isArray(reposRes.value)) {
         setRepositories(reposRes.value);
       } else {
         setRepositories([]);
       }
 
-      if (reqsRes.status === "fulfilled" && Array.isArray(reqsRes.value)) {
-        setRequirements(reqsRes.value);
-      } else {
-        setRequirements([]);
-      }
-      loadAssignableMembers(rawProjectId);
+      await Promise.allSettled([
+        loadProjectTasks(rawProjectId),
+        loadProjectRequirements(rawProjectId),
+        loadAssignableMembers(rawProjectId),
+      ]);
     } catch (err: any) {
-      console.warn("Failed to load project details:", err);
-      setError(formatUserError(err, "Failed to load project details from Gateway."));
+      if (
+        boardRequestSeqRef.current === seq &&
+        (activeWorkspaceIdRef.current || "default") === wsId &&
+        activeProjectIdRef.current === rawProjectId
+      ) {
+        console.warn("Failed to load project details:", err);
+        setError(formatUserError(err, "Failed to load project details from Gateway."));
+      }
     } finally {
-      setIsLoading(false);
+      if (
+        boardRequestSeqRef.current === seq &&
+        (activeWorkspaceIdRef.current || "default") === wsId &&
+        activeProjectIdRef.current === rawProjectId
+      ) {
+        setIsLoading(false);
+      }
     }
-  }, [rawProjectId]);
+  }, [rawProjectId, activeWorkspace?.id, loadProjectTasks, loadProjectRequirements, loadAssignableMembers]);
 
   useEffect(() => {
     fetchProjectData();
@@ -249,10 +388,14 @@ function ProjectDetailContent() {
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!taskTitle.trim() || !rawProjectId) return;
+    if (!taskTitle.trim() || !rawProjectId || isSubmittingTaskRef.current) return;
 
+    isSubmittingTaskRef.current = true;
     setIsSubmitting(true);
     setError(null);
+    if (!taskIdemKeyRef.current) {
+      taskIdemKeyRef.current = generateClientIdempotencyKey("task");
+    }
 
     try {
       const generatedKey = taskKey.trim() || `${project?.key || "TASK"}-${Date.now().toString().slice(-4)}`;
@@ -271,7 +414,12 @@ function ProjectDetailContent() {
         payload.assigneeId = assignee;
       }
 
-      const created = await apiClient.post<any>(`/api/v1/projects/${rawProjectId}/tasks`, payload);
+      const created = await apiClient.post<any>(
+        `/api/v1/projects/${rawProjectId}/tasks`,
+        payload,
+        { headers: { "Idempotency-Key": taskIdemKeyRef.current } }
+      );
+      taskIdemKeyRef.current = null;
 
       const newTask: Task = {
         id: created.id,
@@ -295,21 +443,27 @@ function ProjectDetailContent() {
       setTaskKey("");
       setSelectedReqId("");
       setAssignee("");
-      fetchProjectData();
+      hasExplicitReqSelectionRef.current = false;
+      await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to create task on backend:", err);
       setError(formatUserError(err, "Failed to create task on server."));
     } finally {
+      isSubmittingTaskRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleCreateRequirement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reqTitle.trim() || !rawProjectId) return;
+    if (!reqTitle.trim() || !rawProjectId || isSubmittingReqRef.current) return;
 
+    isSubmittingReqRef.current = true;
     setIsSubmittingReq(true);
     setError(null);
+    if (!reqIdemKeyRef.current) {
+      reqIdemKeyRef.current = generateClientIdempotencyKey("req");
+    }
 
     try {
       const generatedId = reqIdentifier.trim() || `REQ-${project?.key || "SYS"}-${Date.now().toString().slice(-4)}`;
@@ -319,30 +473,31 @@ function ProjectDetailContent() {
         description: reqDescription.trim() || "Engineering requirement specification.",
       };
 
-      const reqPromise = apiClient.post<any>(`/api/v1/projects/${rawProjectId}/requirements`, payload);
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Requirement creation timed out after 15 seconds. Please try again.")), 15000)
+      const created: any = await apiClient.post<any>(
+        `/api/v1/projects/${rawProjectId}/requirements`,
+        payload,
+        { headers: { "Idempotency-Key": reqIdemKeyRef.current } }
       );
-
-      const created: any = await Promise.race([reqPromise, timeoutPromise]);
+      reqIdemKeyRef.current = null;
       setRequirements((prev) => [...prev, created]);
       setShowReqModal(false);
       setReqIdentifier("");
       setReqTitle("");
       setReqDescription("");
-      // Update count on project
       setProject((prev) => prev ? { ...prev, requirementCount: (prev.requirementCount || 0) + 1 } : prev);
       showNotification(`✓ Engineering requirement ${created?.identifier || generatedId} created successfully!`);
-      fetchProjectData();
+      await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to create requirement on backend:", err);
       setError(formatUserError(err, "Failed to create requirement."));
     } finally {
+      isSubmittingReqRef.current = false;
       setIsSubmittingReq(false);
     }
   };
 
   const handleOpenRepoModal = async () => {
+    linkRepoIdemKeyRef.current = null;
     setShowRepoModal(true);
     setIsLoadingAvailableRepos(true);
     try {
@@ -372,10 +527,14 @@ function ProjectDetailContent() {
 
   const handleLinkRepo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRepoToLink || !rawProjectId) return;
+    if (!selectedRepoToLink || !rawProjectId || isSubmittingRepoRef.current) return;
 
+    isSubmittingRepoRef.current = true;
     setIsSubmittingRepo(true);
     setError(null);
+    if (!linkRepoIdemKeyRef.current) {
+      linkRepoIdemKeyRef.current = generateClientIdempotencyKey("repolink");
+    }
 
     try {
       const selected = availableRepos.find((r) => r.id === selectedRepoToLink);
@@ -389,22 +548,26 @@ function ProjectDetailContent() {
         setShowRepoModal(false);
         setSelectedRepoToLink("");
         showNotification(`✓ Repository "${repoName}" is already linked to this project!`);
-        setIsSubmittingRepo(false);
         return;
       }
 
-      const linkPromise = apiClient.linkProjectRepository<any>(rawProjectId, selectedRepoToLink, repoName);
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Linking repository timed out after 15 seconds. Please check connection.")), 15000)
+      const link: any = await apiClient.linkProjectRepository<any>(
+        rawProjectId,
+        selectedRepoToLink,
+        repoName,
+        { headers: { "Idempotency-Key": linkRepoIdemKeyRef.current } }
       );
-
-      const link: any = await Promise.race([linkPromise, timeoutPromise]);
-      setRepositories([link]);
-      setProject((prev) => prev ? { ...prev, repositoryName: repoName } : prev);
+      linkRepoIdemKeyRef.current = null;
+      setRepositories((prev) =>
+        prev.some((r) => (r.repositoryId || r.id) === (link.repositoryId || link.id))
+          ? prev
+          : [...prev, link]
+      );
+      setProject((prev) => prev ? { ...prev, repositoryName: link?.repositoryName || repoName } : prev);
       setShowRepoModal(false);
       setSelectedRepoToLink("");
-      showNotification(`✓ Repository "${repoName}" linked to project successfully!`);
-      fetchProjectData();
+      showNotification(`✓ Repository "${link?.repositoryName || repoName}" linked to project successfully!`);
+      await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to link repository:", err);
       const msg = err?.message || "";
@@ -414,11 +577,14 @@ function ProjectDetailContent() {
         setProject((prev) => prev ? { ...prev, repositoryName: repoName } : prev);
         setShowRepoModal(false);
         setSelectedRepoToLink("");
+        linkRepoIdemKeyRef.current = null;
         showNotification(`✓ Repository "${repoName}" is already linked to this project!`);
+        await fetchProjectData();
       } else {
         setError(formatUserError(err, "Failed to link repository."));
       }
     } finally {
+      isSubmittingRepoRef.current = false;
       setIsSubmittingRepo(false);
     }
   };
@@ -500,6 +666,11 @@ function ProjectDetailContent() {
     );
   }
 
+  const canUserCreateTasks =
+    (membersState.status !== "ready" && membersState.status !== "empty") ||
+    membersState.canCreateTasks;
+  const isTasksError = tasksState.status === "error";
+  const isRequirementsError = requirementsState.status === "error";
   const linkedRepo = repositories[0]?.repositoryName || project?.repositoryName;
   const projectRequirements = filterProjectRequirements(requirements, rawProjectId ?? null, tasks);
 
@@ -519,7 +690,13 @@ function ProjectDetailContent() {
               title="Toggle project requirements drawer"
             >
               <FileText className="h-3 w-3 text-sky-400" />
-              <span>{projectRequirements.length} Active Requirements</span>
+              <span>
+                {requirementsState.status === "loading"
+                  ? "Loading Requirements..."
+                  : isRequirementsError
+                  ? "Requirements Error"
+                  : `${projectRequirements.length} Active Requirements`}
+              </span>
             </button>
             <span className="text-xs text-zinc-500">Repositories:</span>
             {repositories && repositories.length > 0 ? (
@@ -563,8 +740,13 @@ function ProjectDetailContent() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setShowTaskModal(true)}
-            className="gap-1.5 h-8 px-3 text-xs"
+            disabled={!canUserCreateTasks}
+            title={!canUserCreateTasks ? "Read-only role cannot create tasks" : undefined}
+            onClick={() => {
+              taskIdemKeyRef.current = null;
+              setShowTaskModal(true);
+            }}
+            className="gap-1.5 h-8 px-3 text-xs disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Task
@@ -572,7 +754,10 @@ function ProjectDetailContent() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setShowReqModal(true)}
+            onClick={() => {
+              reqIdemKeyRef.current = null;
+              setShowReqModal(true);
+            }}
             className="gap-1.5 h-8 px-3 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -651,7 +836,20 @@ function ProjectDetailContent() {
             </div>
           </div>
 
-          {projectRequirements.length === 0 ? (
+          {isRequirementsError ? (
+            <div className="p-4 rounded border border-rose-500/30 bg-rose-950/20 flex items-center justify-between gap-2 text-xs text-rose-300">
+              <span>{requirementsState.errorMessage || "Could not load requirements."}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => rawProjectId && void loadProjectRequirements(rawProjectId)}
+                className="h-7 px-2.5 text-[11px] border-rose-500/40"
+              >
+                Retry Requirements
+              </Button>
+            </div>
+          ) : projectRequirements.length === 0 ? (
             <div className="p-4 text-center rounded border border-dashed border-[#26262C] text-xs text-zinc-500">
               No saved requirements yet for this project. Click &ldquo;Add Requirement&rdquo; to create one.
             </div>
@@ -689,6 +887,20 @@ function ProjectDetailContent() {
       )}
 
       {/* Kanban Board Columns */}
+      {isTasksError ? (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-950/20 p-5 flex items-center justify-between gap-3 text-xs text-rose-200">
+          <span>{tasksState.errorMessage || "Could not load project tasks."}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => rawProjectId && void loadProjectTasks(rawProjectId)}
+            className="h-8 text-xs border-rose-500/40"
+          >
+            Retry Tasks
+          </Button>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {COLUMNS.map((col) => {
           const colTasks = tasks.filter((t) => t.status === col.id);
@@ -835,6 +1047,7 @@ function ProjectDetailContent() {
           );
         })}
       </div>
+      )}
 
       {/* Create Task Modal */}
       <Dialog open={showTaskModal} onOpenChange={setShowTaskModal}>
@@ -857,28 +1070,39 @@ function ProjectDetailContent() {
               <Input
                 placeholder="e.g. TASK-101"
                 value={taskKey}
-                onChange={(e) => setTaskKey(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  taskIdemKeyRef.current = null;
+                  setTaskKey(e.target.value.toUpperCase());
+                }}
               />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-300">Bound Requirement</label>
-              {requirements.length > 0 ? (
-                <select
-                  value={selectedReqId}
-                  onChange={(e) => setSelectedReqId(e.target.value)}
-                  className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+              <select
+                aria-label="Bound Requirement"
+                value={selectedReqId}
+                onChange={(e) => {
+                  hasExplicitReqSelectionRef.current = true;
+                  taskIdemKeyRef.current = null;
+                  setSelectedReqId(e.target.value);
+                }}
+                className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+              >
+                <option value="">None (Standalone)</option>
+                {requirements.map((req) => (
+                  <option key={req.id} value={req.id}>
+                    {req.identifier || req.reqKey || "REQ"}: {req.title}
+                  </option>
+                ))}
+              </select>
+              {isRequirementsError && (
+                <button
+                  type="button"
+                  onClick={() => rawProjectId && void loadProjectRequirements(rawProjectId)}
+                  className="text-[11px] text-rose-400 underline cursor-pointer"
                 >
-                  <option value="">None (Unbound Task)</option>
-                  {requirements.map((req) => (
-                    <option key={req.id} value={req.id}>
-                      {req.identifier || req.reqKey || "REQ"}: {req.title}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="flex h-9 w-full items-center rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-500 italic">
-                  No requirements created yet (leaving unbound)
-                </div>
+                  Retry loading requirements
+                </button>
               )}
             </div>
           </div>
@@ -888,7 +1112,10 @@ function ProjectDetailContent() {
             <Input
               placeholder="e.g. Implement OAuth2 token revocation filter"
               value={taskTitle}
-              onChange={(e) => setTaskTitle(e.target.value)}
+              onChange={(e) => {
+                taskIdemKeyRef.current = null;
+                setTaskTitle(e.target.value);
+              }}
               required
             />
           </div>
@@ -898,7 +1125,10 @@ function ProjectDetailContent() {
               <label className="text-xs font-medium text-zinc-300">Priority</label>
               <select
                 value={priority}
-                onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                onChange={(e) => {
+                  taskIdemKeyRef.current = null;
+                  setPriority(e.target.value as TaskPriority);
+                }}
                 className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-400"
               >
                 <option value="LOW">LOW</option>
@@ -913,7 +1143,10 @@ function ProjectDetailContent() {
                 mode="create"
                 membersState={membersState}
                 value={assignee}
-                onChange={setAssignee}
+                onChange={(val) => {
+                  taskIdemKeyRef.current = null;
+                  setAssignee(val);
+                }}
                 onRetry={() => rawProjectId && loadAssignableMembers(rawProjectId)}
                 ariaLabel="Task Assignee"
               />
@@ -970,7 +1203,10 @@ function ProjectDetailContent() {
             <Input
               placeholder="e.g. REQ-AUTH-01"
               value={reqIdentifier}
-              onChange={(e) => setReqIdentifier(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                reqIdemKeyRef.current = null;
+                setReqIdentifier(e.target.value.toUpperCase());
+              }}
             />
           </div>
 
@@ -979,7 +1215,10 @@ function ProjectDetailContent() {
             <Input
               placeholder="e.g. Support Multi-Tenant OAuth2 Token Revocation"
               value={reqTitle}
-              onChange={(e) => setReqTitle(e.target.value)}
+              onChange={(e) => {
+                reqIdemKeyRef.current = null;
+                setReqTitle(e.target.value);
+              }}
               required
             />
           </div>
@@ -989,7 +1228,10 @@ function ProjectDetailContent() {
             <textarea
               placeholder="Detailed description of the requirement and acceptance criteria..."
               value={reqDescription}
-              onChange={(e) => setReqDescription(e.target.value)}
+              onChange={(e) => {
+                reqIdemKeyRef.current = null;
+                setReqDescription(e.target.value);
+              }}
               rows={3}
               className="w-full rounded-md border border-[#26262C] bg-[#09090B] p-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-400"
               required
@@ -1051,7 +1293,10 @@ function ProjectDetailContent() {
             ) : availableRepos.length > 0 ? (
               <select
                 value={selectedRepoToLink}
-                onChange={(e) => setSelectedRepoToLink(e.target.value)}
+                onChange={(e) => {
+                  linkRepoIdemKeyRef.current = null;
+                  setSelectedRepoToLink(e.target.value);
+                }}
                 className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-400"
                 required
               >

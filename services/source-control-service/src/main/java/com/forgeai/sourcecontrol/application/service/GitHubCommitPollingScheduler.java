@@ -68,7 +68,7 @@ public class GitHubCommitPollingScheduler {
                 if (branches != null && !branches.isEmpty()) {
                     // Only track the default branch (falling back to the first branch) to prevent multi-branch oscillation.
                     GitHubBranchMetadata trackedBranch = branches.stream()
-                            .filter(b -> repo.getDefaultBranch() != null && repo.getDefaultBranch().equalsIgnoreCase(b.name()))
+                            .filter(b -> repo.getDefaultBranch() != null && repo.getDefaultBranch().equals(b.name()))
                             .findFirst()
                             .orElse(branches.get(0));
 

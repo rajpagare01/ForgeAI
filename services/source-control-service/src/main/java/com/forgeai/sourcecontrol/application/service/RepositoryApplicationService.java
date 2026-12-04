@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import com.forgeai.sourcecontrol.domain.model.Commit;
@@ -1162,7 +1164,14 @@ public class RepositoryApplicationService {
             UUID organizationId, UUID workspaceId, UUID repositoryId) {
         requireTenantOrWorkspace(organizationId, workspaceId);
         Repository repo = getRepository(organizationId, workspaceId, repositoryId);
+        return buildSyncStatusDto(repo, null, null, null);
+    }
 
+    private com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO buildSyncStatusDto(
+            Repository repo,
+            String explicitOutcome,
+            Long retryAfterSeconds,
+            Instant rateLimitResetAt) {
         com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus status = repo.getSyncStatus();
         if (status == null) {
             status = com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED;
@@ -1178,6 +1187,15 @@ public class RepositoryApplicationService {
             }
         }
 
+        String syncOutcome = explicitOutcome;
+        if (syncOutcome == null || syncOutcome.isBlank()) {
+            syncOutcome = switch (status) {
+                case SYNCED -> "COMPLETED";
+                case FAILED, INACCESSIBLE, DISCONNECTED -> "FAILED";
+                case PENDING, SYNCING, STALE -> "PENDING";
+            };
+        }
+
         return com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO.builder()
                 .repositoryId(repo.getId())
                 .organizationId(repo.getOrganizationId())
@@ -1189,8 +1207,11 @@ public class RepositoryApplicationService {
                 .latestObservedSha(repo.getLatestObservedSha())
                 .latestIndexedSha(repo.getLatestIndexedSha())
                 .syncStatus(status)
+                .syncOutcome(syncOutcome)
                 .lastSyncedAt(repo.getLastSyncedAt())
                 .lastError(repo.getLastError())
+                .retryAfterSeconds(retryAfterSeconds)
+                .rateLimitResetAt(rateLimitResetAt)
                 .build();
     }
 
@@ -1214,32 +1235,43 @@ public class RepositoryApplicationService {
 
         if (!gitHubAppConfig.isConfigured()) {
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "NOT_QUERIED",
+                    null,
+                    null,
                     "Synchronization unverified: GitHub App is not configured.");
         }
         if (repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "NOT_QUERIED",
+                    null,
+                    null,
                     "Synchronization unverified: repository is not linked to an active GitHub App installation.");
         }
 
         // Refresh authoritative repository metadata & visibility from GitHub before checking HEAD.
         try {
-            GitHubRepositoryMetadata verifiedMeta = gitHubAppClient.getVerifiedRepository(
-                    repo.getInstallationId(), repo.getFullName());
+            GitHubRepositoryMetadata verifiedMeta = fetchAuthoritativeMetadataForReconcile(repo);
             if (verifiedMeta == null) {
                 repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
                 repo.setLastError(truncateSyncError(
                         "Failed to refresh repository visibility from GitHub for " + repo.getFullName() + "."));
                 repo.setUpdatedAt(Instant.now());
                 repositoryRepository.save(repo);
-                return getSyncStatus(organizationId, workspaceId, repositoryId);
+                return buildSyncStatusDto(repo, "FAILED", null, null);
+            }
+            if (repo.getGithubRepoId() != null && repo.getGithubRepoId() > 0
+                    && verifiedMeta.id() != null && verifiedMeta.id() > 0
+                    && !Objects.equals(repo.getGithubRepoId(), verifiedMeta.id())) {
+                repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
+                repo.setLastError(truncateSyncError(
+                        "GitHub repository ID mismatch for " + repo.getFullName()
+                                + " (expected ID " + repo.getGithubRepoId()
+                                + ", verified " + verifiedMeta.id() + "). Visibility and sync state preserved."));
+                repo.setUpdatedAt(Instant.now());
+                repositoryRepository.save(repo);
+                return buildSyncStatusDto(repo, "FAILED", null, null);
             }
             repo.setIsPrivate(verifiedMeta.isPrivate());
             if (verifiedMeta.name() != null && !verifiedMeta.name().isBlank()) {
@@ -1256,10 +1288,10 @@ public class RepositoryApplicationService {
                     ? rateEx.getMessage()
                     : "GitHub API rate limit exceeded";
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "RATE_LIMITED",
+                    rateEx.getRetryAfterSeconds(),
+                    toResetInstant(rateEx.getResetTimestamp()),
                     "Metadata refresh deferred (GitHub rate limit): " + reason);
         } catch (Exception ex) {
             String reason = ex.getMessage() != null && !ex.getMessage().isBlank()
@@ -1270,7 +1302,7 @@ public class RepositoryApplicationService {
                     "Failed to refresh repository visibility from GitHub: " + reason));
             repo.setUpdatedAt(Instant.now());
             repositoryRepository.save(repo);
-            return getSyncStatus(organizationId, workspaceId, repositoryId);
+            return buildSyncStatusDto(repo, "FAILED", null, null);
         }
 
         String effectiveBranch = (targetBranch != null && !targetBranch.isBlank())
@@ -1280,20 +1312,20 @@ public class RepositoryApplicationService {
         RemoteHeadLookupResult headLookup = resolveRemoteHead(repo, effectiveBranch);
         if (headLookup.status() == RemoteHeadLookupStatus.NOT_QUERIED) {
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "NOT_QUERIED",
+                    null,
+                    null,
                     headLookup.errorMessage() != null
                             ? headLookup.errorMessage()
                             : "Synchronization unverified: remote GitHub state was not queried.");
         }
         if (headLookup.status() == RemoteHeadLookupStatus.RATE_LIMITED) {
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "RATE_LIMITED",
+                    headLookup.retryAfterSeconds(),
+                    headLookup.rateLimitResetAt(),
                     headLookup.errorMessage());
         }
         if (headLookup.status() == RemoteHeadLookupStatus.FAILED) {
@@ -1301,7 +1333,7 @@ public class RepositoryApplicationService {
             repo.setLastError(truncateSyncError(headLookup.errorMessage()));
             repo.setUpdatedAt(Instant.now());
             repositoryRepository.save(repo);
-            return getSyncStatus(organizationId, workspaceId, repositoryId);
+            return buildSyncStatusDto(repo, "FAILED", null, null);
         }
 
         String currentHead = switch (headLookup.status()) {
@@ -1322,6 +1354,7 @@ public class RepositoryApplicationService {
                 repositoryRepository.save(repo);
 
                 boolean syncSuccess = true;
+                String syncFailureDetail = null;
                 if (aiServiceClient != null) {
                     UUID tenantId = repo.getOrganizationId() != null ? repo.getOrganizationId() : repo.getWorkspaceId();
                     Optional<GitHubAppClient.GitHubCommitDetail> commitDetailOpt = Optional.empty();
@@ -1330,68 +1363,94 @@ public class RepositoryApplicationService {
                         try {
                             commitDetailOpt = gitHubAppClient.getCommitDetail(repo.getInstallationId(),
                                     repo.getFullName(), finalHead);
+                        } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+                            String reason = rateEx.getMessage() != null && !rateEx.getMessage().isBlank()
+                                    ? rateEx.getMessage()
+                                    : "GitHub API rate limit exceeded";
+                            return saveUnverifiedReconcileOutcome(
+                                    repo,
+                                    "RATE_LIMITED",
+                                    rateEx.getRetryAfterSeconds(),
+                                    toResetInstant(rateEx.getResetTimestamp()),
+                                    "Commit indexing deferred (GitHub rate limit): " + reason);
                         } catch (Exception ex) {
                             log.warn("[GitHub] Could not fetch commit detail for {}@{}: {}", repo.getFullName(),
                                     finalHead, ex.getMessage());
                         }
                     }
 
-                    if (commitDetailOpt.isPresent()) {
-                        var commitDetail = commitDetailOpt.get();
-                        // Upsert Commit record into commitRepository
-                        Commit c = commitRepository.findByRepositoryIdAndSha(repo.getId(), finalHead)
-                                .orElseGet(() -> Commit.builder()
-                                        .id(UUID.randomUUID())
-                                        .organizationId(repo.getOrganizationId())
-                                        .workspaceId(repo.getWorkspaceId())
-                                        .repositoryId(repo.getId())
-                                        .sha(finalHead)
-                                        .createdAt(Instant.now())
-                                        .build());
-                        c.setMessage(commitDetail.message());
-                        c.setAuthorName(commitDetail.authorName());
-                        c.setAuthorEmail(commitDetail.authorEmail());
-                        c.setCommittedAt(commitDetail.committedAt());
-                        commitRepository.save(c);
+                    try {
+                        if (commitDetailOpt.isPresent()) {
+                            var commitDetail = commitDetailOpt.get();
+                            // Upsert Commit record into commitRepository
+                            Commit c = commitRepository.findByRepositoryIdAndSha(repo.getId(), finalHead)
+                                    .orElseGet(() -> Commit.builder()
+                                            .id(UUID.randomUUID())
+                                            .organizationId(repo.getOrganizationId())
+                                            .workspaceId(repo.getWorkspaceId())
+                                            .repositoryId(repo.getId())
+                                            .sha(finalHead)
+                                            .createdAt(Instant.now())
+                                            .build());
+                            c.setMessage(commitDetail.message());
+                            c.setAuthorName(commitDetail.authorName());
+                            c.setAuthorEmail(commitDetail.authorEmail());
+                            c.setCommittedAt(commitDetail.committedAt());
+                            commitRepository.save(c);
 
-                        List<AiServiceClient.ChangedFilePayload> changedFiles = new ArrayList<>();
-                        int count = 0;
-                        for (var file : commitDetail.files()) {
-                            if (count >= 15)
-                                break;
-                            String status = file.status() != null ? file.status() : "modified";
-                            String content = "";
-                            if (!"removed".equalsIgnoreCase(status)) {
-                                try {
-                                    content = gitHubAppClient
-                                            .getFileContent(repo.getInstallationId(), repo.getFullName(), file.filename(),
-                                                    finalHead)
-                                            .orElse(file.patch() != null ? file.patch() : "");
-                                } catch (Exception ex) {
-                                    log.debug("[Reconcile] Could not fetch raw content for file {}, using patch fallback: {}", file.filename(), ex.getMessage());
-                                    content = file.patch() != null ? file.patch() : "";
+                            List<AiServiceClient.ChangedFilePayload> changedFiles = new ArrayList<>();
+                            int count = 0;
+                            for (var file : commitDetail.files()) {
+                                if (count >= 15)
+                                    break;
+                                String status = file.status() != null ? file.status() : "modified";
+                                String content = "";
+                                if (!"removed".equalsIgnoreCase(status)) {
+                                    try {
+                                        content = gitHubAppClient
+                                                .getFileContent(repo.getInstallationId(), repo.getFullName(), file.filename(),
+                                                        finalHead)
+                                                .orElse(file.patch() != null ? file.patch() : "");
+                                    } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+                                        String reason = rateEx.getMessage() != null && !rateEx.getMessage().isBlank()
+                                                ? rateEx.getMessage()
+                                                : "GitHub API rate limit exceeded";
+                                        return saveUnverifiedReconcileOutcome(
+                                                repo,
+                                                "RATE_LIMITED",
+                                                rateEx.getRetryAfterSeconds(),
+                                                toResetInstant(rateEx.getResetTimestamp()),
+                                                "File content fetch deferred (GitHub rate limit): " + reason);
+                                    } catch (Exception ex) {
+                                        log.debug("[Reconcile] Could not fetch raw content for file {}, using patch fallback: {}", file.filename(), ex.getMessage());
+                                        content = file.patch() != null ? file.patch() : "";
+                                    }
                                 }
+                                changedFiles.add(new AiServiceClient.ChangedFilePayload(file.filename(), status, content));
+                                count++;
                             }
-                            changedFiles.add(new AiServiceClient.ChangedFilePayload(file.filename(), status, content));
-                            count++;
-                        }
 
-                        syncSuccess = aiServiceClient.syncPush(
-                                tenantId,
-                                repo.getId(),
-                                finalHead,
-                                "refs/heads/" + effectiveBranch,
-                                changedFiles,
-                                commitDetail.authorName(),
-                                commitDetail.authorEmail(),
-                                commitDetail.message());
-                    } else {
-                        syncSuccess = aiServiceClient.syncPush(
-                                tenantId,
-                                repo.getId(),
-                                finalHead,
-                                "refs/heads/" + effectiveBranch,
-                                java.util.List.of());
+                            syncSuccess = aiServiceClient.syncPush(
+                                    tenantId,
+                                    repo.getId(),
+                                    finalHead,
+                                    "refs/heads/" + effectiveBranch,
+                                    changedFiles,
+                                    commitDetail.authorName(),
+                                    commitDetail.authorEmail(),
+                                    commitDetail.message());
+                        } else {
+                            syncSuccess = aiServiceClient.syncPush(
+                                    tenantId,
+                                    repo.getId(),
+                                    finalHead,
+                                    "refs/heads/" + effectiveBranch,
+                                    java.util.List.of());
+                        }
+                    } catch (Exception aiEx) {
+                        log.warn("[Reconcile] AI sync failed for {}@{}: {}", repo.getFullName(), finalHead, aiEx.getMessage());
+                        syncSuccess = false;
+                        syncFailureDetail = aiEx.getMessage();
                     }
                 }
 
@@ -1402,7 +1461,10 @@ public class RepositoryApplicationService {
                     repo.setLastError(null);
                 } else {
                     repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED);
-                    repo.setLastError("Reconciliation failed for commit " + currentHead);
+                    repo.setLastError(truncateSyncError(
+                            syncFailureDetail != null && !syncFailureDetail.isBlank()
+                                    ? "Reconciliation failed for commit " + currentHead + ": " + syncFailureDetail
+                                    : "Reconciliation failed for commit " + currentHead));
                 }
             } else {
                 repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.SYNCED);
@@ -1415,10 +1477,10 @@ public class RepositoryApplicationService {
             repo.setLastError(null);
         } else {
             return saveUnverifiedReconcileOutcome(
-                    organizationId,
-                    workspaceId,
-                    repositoryId,
                     repo,
+                    "NOT_QUERIED",
+                    null,
+                    null,
                     "Synchronization unverified: remote GitHub state was not confirmed.");
         }
 
@@ -1479,6 +1541,33 @@ public class RepositoryApplicationService {
     // Helpers
     // -------------------------------------------------------------------------
 
+    private GitHubRepositoryMetadata fetchAuthoritativeMetadataForReconcile(Repository repo) {
+        try {
+            return gitHubAppClient.getVerifiedRepository(repo.getInstallationId(), repo.getFullName());
+        } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubAccessDeniedException deniedEx) {
+            if (repo.getGithubRepoId() != null && repo.getGithubRepoId() > 0) {
+                try {
+                    GitHubRepositoryMetadata byId = gitHubAppClient.getVerifiedRepositoryById(
+                            repo.getInstallationId(), repo.getGithubRepoId());
+                    if (byId != null) {
+                        return byId;
+                    }
+                } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+                    throw rateEx;
+                } catch (Exception ignoredById) {
+                    // Preserve original access denial reason if lookup by ID also fails
+                }
+            }
+            throw deniedEx;
+        }
+    }
+
+    private static Instant toResetInstant(Long resetEpochSeconds) {
+        return resetEpochSeconds != null && resetEpochSeconds > 0
+                ? Instant.ofEpochSecond(resetEpochSeconds)
+                : null;
+    }
+
     private enum RemoteHeadLookupStatus {
         RESOLVED,
         CONFIRMED_EMPTY,
@@ -1490,52 +1579,51 @@ public class RepositoryApplicationService {
     private record RemoteHeadLookupResult(
             RemoteHeadLookupStatus status,
             String headSha,
-            String errorMessage) {
+            String errorMessage,
+            Long retryAfterSeconds,
+            Instant rateLimitResetAt) {
         static RemoteHeadLookupResult resolved(String headSha) {
-            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.RESOLVED, headSha, null);
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.RESOLVED, headSha, null, null, null);
         }
 
         static RemoteHeadLookupResult confirmedEmpty() {
-            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.CONFIRMED_EMPTY, null, null);
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.CONFIRMED_EMPTY, null, null, null, null);
         }
 
-        static RemoteHeadLookupResult rateLimited(String message) {
-            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.RATE_LIMITED, null, message);
+        static RemoteHeadLookupResult rateLimited(String message, Long retryAfterSeconds, Instant resetAt) {
+            return new RemoteHeadLookupResult(
+                    RemoteHeadLookupStatus.RATE_LIMITED, null, message, retryAfterSeconds, resetAt);
         }
 
         static RemoteHeadLookupResult failed(String message) {
-            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.FAILED, null, message);
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.FAILED, null, message, null, null);
         }
 
-        static RemoteHeadLookupResult notQueried() {
-            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.NOT_QUERIED, null, null);
+        static RemoteHeadLookupResult notQueried(String reason) {
+            return new RemoteHeadLookupResult(RemoteHeadLookupStatus.NOT_QUERIED, null, reason, null, null);
         }
     }
 
     private com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO saveUnverifiedReconcileOutcome(
-            UUID organizationId,
-            UUID workspaceId,
-            UUID repositoryId,
             Repository repo,
+            String explicitOutcome,
+            Long retryAfterSeconds,
+            Instant rateLimitResetAt,
             String reason) {
         repo.setSyncStatus(com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING);
         repo.setLastError(truncateSyncError(reason));
         repo.setUpdatedAt(Instant.now());
         repositoryRepository.save(repo);
-        return getSyncStatus(organizationId, workspaceId, repositoryId);
+        return buildSyncStatusDto(repo, explicitOutcome, retryAfterSeconds, rateLimitResetAt);
     }
 
     private RemoteHeadLookupResult resolveRemoteHead(Repository repo, String effectiveBranch) {
         if (!gitHubAppConfig.isConfigured()) {
-            return new RemoteHeadLookupResult(
-                    RemoteHeadLookupStatus.NOT_QUERIED,
-                    null,
+            return RemoteHeadLookupResult.notQueried(
                     "Synchronization unverified: GitHub App is not configured.");
         }
         if (repo.getInstallationId() == null || repo.getInstallationId() <= 0) {
-            return new RemoteHeadLookupResult(
-                    RemoteHeadLookupStatus.NOT_QUERIED,
-                    null,
+            return RemoteHeadLookupResult.notQueried(
                     "Synchronization unverified: repository is not linked to an active GitHub App installation.");
         }
         try {
@@ -1548,12 +1636,24 @@ public class RepositoryApplicationService {
                     return RemoteHeadLookupResult.resolved(b.commitSha());
                 }
             }
-            var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(), effectiveBranch, 1);
-            if (commits == null) {
-                return RemoteHeadLookupResult.failed("GitHub commit lookup returned no response for " + repo.getFullName());
-            }
-            if (!commits.isEmpty() && commits.get(0).sha() != null && !commits.get(0).sha().isBlank()) {
-                return RemoteHeadLookupResult.resolved(commits.get(0).sha());
+            try {
+                var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(), effectiveBranch, 1);
+                if (commits == null) {
+                    return RemoteHeadLookupResult.failed("GitHub commit lookup returned no response for " + repo.getFullName());
+                }
+                if (!commits.isEmpty() && commits.get(0).sha() != null && !commits.get(0).sha().isBlank()) {
+                    return RemoteHeadLookupResult.resolved(commits.get(0).sha());
+                }
+            } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
+                throw rateEx;
+            } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubAccessDeniedException deniedEx) {
+                throw deniedEx;
+            } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubApiException apiEx) {
+                String msg = apiEx.getMessage() != null ? apiEx.getMessage().toLowerCase(Locale.ROOT) : "";
+                if (branches.isEmpty() && msg.contains("git repository is empty")) {
+                    return RemoteHeadLookupResult.confirmedEmpty();
+                }
+                throw apiEx;
             }
             if (branches.isEmpty()) {
                 return RemoteHeadLookupResult.confirmedEmpty();
@@ -1567,7 +1667,9 @@ public class RepositoryApplicationService {
                     ? rateEx.getMessage()
                     : "GitHub API rate limit exceeded";
             return RemoteHeadLookupResult.rateLimited(
-                    "Remote HEAD lookup deferred (GitHub rate limit): " + reason);
+                    "Remote HEAD lookup deferred (GitHub rate limit): " + reason,
+                    rateEx.getRetryAfterSeconds(),
+                    toResetInstant(rateEx.getResetTimestamp()));
         } catch (Exception e) {
             log.warn("[GitHub] Failed to query remote HEAD during reconciliation for repo {} (branch {}): {}",
                     repo.getFullName(), effectiveBranch, e.getMessage());

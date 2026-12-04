@@ -221,11 +221,38 @@ class TaskAssignmentAuthorizationServiceTest {
         assertThat(noTeam.teamScopeValid()).isTrue();
         assertThat(noTeam.actor().canAssignTasks()).isFalse();
 
-        // Project in teamA: TEAM_LEAD grants assignment permission
+        // Project in teamA: TEAM_LEAD grants assignment permission strictly within teamA
         OrganizationAssignmentContextResponse inTeamA = organizationService.getOrganizationAssignmentContext(orgId, leadUserId, devId, teamAId);
         assertThat(inTeamA.teamScopeValid()).isTrue();
         assertThat(inTeamA.actor().canAssignTasks()).isTrue();
+        assertThat(inTeamA.actor().orgAssignAuthority()).isFalse();
         assertThat(inTeamA.actor().teamRoleName()).isEqualTo("TEAM_LEAD");
+
+        Role teamMemberRole = buildRole(UUID.randomUUID(), null, "TEAM_MEMBER", RoleScope.TEAM, true,
+                "PROJECT_READ", "PROJECT_UPDATE");
+        lenient().when(roleRepository.findById(teamMemberRole.getId())).thenReturn(Optional.of(teamMemberRole));
+        UUID teamADevId = UUID.randomUUID();
+        User teamADev = buildUser(teamADevId, "devA", "deva@forge.ai", "Aria", "TeamA", UserStatus.ACTIVE);
+        OrganizationMembership teamADevOrgMem = buildOrgMembership(teamADevId, orgId, devRole.getId(), MembershipStatus.ACTIVE);
+        stubUserAndMembership(teamADev, orgId, teamADevOrgMem);
+
+        TeamMembership devOnTeamA = new TeamMembership();
+        devOnTeamA.setId(UUID.randomUUID());
+        devOnTeamA.setTeamId(teamAId);
+        devOnTeamA.setUserId(teamADevId);
+        devOnTeamA.setRoleId(teamMemberRole.getId());
+        devOnTeamA.setStatus(MembershipStatus.ACTIVE);
+
+        when(teamMembershipRepository.findByTeamId(teamAId)).thenReturn(List.of(leadOnTeamA, devOnTeamA));
+        when(membershipRepository.findByOrganizationId(orgId)).thenReturn(List.of(leadOrgMem, teamADevOrgMem, devOrgMem));
+        when(userRepository.findAllById(anyList())).thenReturn(List.of(lead, teamADev, dev));
+
+        OrganizationAssignmentMembersResponse teamScopedMembers = organizationService.getOrganizationAssignmentMembers(orgId, leadUserId, teamAId);
+        assertThat(teamScopedMembers.canAssign()).isTrue();
+        assertThat(teamScopedMembers.members())
+                .extracting(m -> m.userId())
+                .containsExactlyInAnyOrder(leadUserId, teamADevId)
+                .doesNotContain(devId);
 
         // Project in teamB: TEAM_LEAD of teamA grants no permission
         OrganizationAssignmentContextResponse inTeamB = organizationService.getOrganizationAssignmentContext(orgId, leadUserId, devId, teamBId);

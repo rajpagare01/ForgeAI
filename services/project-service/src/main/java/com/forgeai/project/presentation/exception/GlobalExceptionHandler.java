@@ -36,6 +36,12 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.CONFLICT, sanitizeClientMessage(ex.getMessage(), "An item with this identifier already exists in this project."));
     }
 
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleDataIntegrityViolation(org.springframework.dao.DataIntegrityViolationException ex) {
+        log.warn("Data integrity / duplicate constraint conflict in project-service: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.CONFLICT, "A record with this identifier or link already exists in this project. Please refresh before retrying.");
+    }
+
     @ExceptionHandler(org.springframework.dao.DataAccessException.class)
     public ResponseEntity<Map<String, Object>> handleDataAccessException(org.springframework.dao.DataAccessException ex) {
         log.error("Database access exception in project-service", ex);
@@ -75,7 +81,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(com.forgeai.project.domain.exception.AccessDeniedException.class)
     public ResponseEntity<Map<String, Object>> handleAccessDenied(com.forgeai.project.domain.exception.AccessDeniedException ex) {
         log.warn("Access denied: {}", ex.getMessage());
-        return buildErrorResponse(HttpStatus.FORBIDDEN, "You do not have permission to access or modify this project resource.");
+        return buildErrorResponse(
+                HttpStatus.FORBIDDEN,
+                sanitizeClientMessage(ex.getMessage(), "You do not have permission to access or modify this project resource."));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

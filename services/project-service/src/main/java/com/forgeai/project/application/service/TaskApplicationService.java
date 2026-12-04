@@ -82,9 +82,10 @@ public class TaskApplicationService {
             }
         }
 
-        // 3. Unique task key within project
-        if (taskRepository.existsByProjectIdAndTaskKey(projectId, command.taskKey())) {
-            throw new DuplicateResourceException("Task with key '" + command.taskKey() + "' already exists in project " + projectId);
+        // 3. Unique task key within project (case-insensitive normalization matches persisted uppercase key)
+        String normalizedTaskKey = command.taskKey().trim().toUpperCase();
+        if (taskRepository.existsByProjectIdAndTaskKey(projectId, normalizedTaskKey)) {
+            throw new DuplicateResourceException("Task with key '" + normalizedTaskKey + "' already exists in project " + projectId);
         }
 
         // 4. Enforce actor permissions and assignee membership/eligibility against persisted project scope
@@ -500,6 +501,10 @@ public class TaskApplicationService {
                 throw new InvalidTaskAssignmentException(
                         "Assignee role (" + (assignee.roleName() != null ? assignee.roleName() : "UNKNOWN")
                                 + ") is not permitted to receive task assignments");
+            }
+            if (Boolean.FALSE.equals(ctx.actor().orgAssignAuthority()) && !assignee.teamMember()) {
+                throw new InvalidTaskAssignmentException(
+                        "Team Lead can only assign tasks to active members of the project's team");
             }
             syncUserDirectoryFromContext(assignee);
         }

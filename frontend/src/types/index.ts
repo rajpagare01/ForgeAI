@@ -134,6 +134,7 @@ export interface Task {
   branchName?: string;
   linkedPrNumber?: number;
   version?: number;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -160,13 +161,17 @@ export interface AssignableMember {
   email?: string | null;
   role: string;
   teamRole?: string | null;
-  eligible: boolean;
+  eligible?: boolean;
 }
 
 export interface AssignableMembersResponse {
   projectId: string;
-  scope: "ORGANIZATION" | "PERSONAL" | string;
+  workspaceId?: string | null;
+  organizationId?: string | null;
+  teamId?: string | null;
+  scope?: "ORGANIZATION" | "PERSONAL" | string;
   canAssign: boolean;
+  canCreateTasks?: boolean;
   members: AssignableMember[];
 }
 
@@ -223,8 +228,11 @@ export interface RepositorySyncStatusDto {
   latestObservedSha?: string | null;
   latestIndexedSha?: string | null;
   syncStatus?: Repository["syncStatus"] | null;
+  syncOutcome?: string | null;
   lastSyncedAt?: string | null;
   lastError?: string | null;
+  retryAfterSeconds?: number | null;
+  rateLimitResetAt?: string | null;
 }
 
 

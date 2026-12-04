@@ -23,6 +23,9 @@ public class RepositorySyncStatusDTO {
     private String latestObservedSha;
     private String latestIndexedSha;
     private RepositorySyncStatus syncStatus;
+    private String syncOutcome;
     private Instant lastSyncedAt;
     private String lastError;
+    private Long retryAfterSeconds;
+    private Instant rateLimitResetAt;
 }

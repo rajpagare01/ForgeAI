@@ -3,9 +3,11 @@ package com.forgeai.project.presentation.controller;
 import com.forgeai.project.application.command.CreateProjectCommand;
 import com.forgeai.project.application.command.CreateRequirementCommand;
 import com.forgeai.project.application.command.CreateTaskCommand;
+import com.forgeai.project.application.service.IdempotencyService;
 import com.forgeai.project.application.service.ProjectApplicationService;
 import com.forgeai.project.application.service.RequirementApplicationService;
 import com.forgeai.project.application.service.TaskApplicationService;
+import com.forgeai.project.domain.exception.AccessDeniedException;
 import com.forgeai.project.domain.model.CodeLink;
 import com.forgeai.project.domain.model.CodeLinkType;
 import com.forgeai.project.domain.model.Project;
@@ -44,6 +46,12 @@ public class ProjectController {
     private RequirementRepository requirementRepository;
     private TaskRepository taskRepository;
     private com.forgeai.project.domain.repository.CodeLinkRepository codeLinkRepository;
+    private IdempotencyService idempotencyService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIdempotencyService(IdempotencyService idempotencyService) {
+        this.idempotencyService = idempotencyService;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public ProjectController(ProjectApplicationService projectApplicationService,
@@ -69,15 +77,29 @@ public class ProjectController {
     }
 
     @PostMapping
-    public ResponseEntity<ProjectResponse> createProject(@Valid @RequestBody CreateProjectCommand command) {
+    public ResponseEntity<ProjectResponse> createProject(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody CreateProjectCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
         if (orgId == null && userId == null) {
             throw new IllegalArgumentException("Either X-Org-Id or authenticated user context must be provided");
         }
         UUID effectiveWsId = command.workspaceId() != null ? command.workspaceId() : TenantContext.getWorkspaceId();
-        Project project = projectApplicationService.createProject(effectiveWsId, orgId, userId, command);
-        return ResponseEntity.status(HttpStatus.CREATED).body(enrichProjectResponse(project, orgId));
+        String scopeKey = buildScopeKey(orgId, effectiveWsId, userId, null);
+        ProjectResponse response = idempotencyService != null
+                ? idempotencyService.executeIdempotent(
+                        scopeKey,
+                        "CREATE_PROJECT",
+                        idempotencyKey,
+                        command,
+                        ProjectResponse.class,
+                        HttpStatus.CREATED.value(),
+                        () -> enrichProjectResponse(
+                                projectApplicationService.createProject(effectiveWsId, orgId, userId, command),
+                                orgId))
+                : enrichProjectResponse(projectApplicationService.createProject(effectiveWsId, orgId, userId, command), orgId);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @GetMapping("/{projectId}")
@@ -103,11 +125,24 @@ public class ProjectController {
     @PostMapping("/{projectId}/requirements")
     public ResponseEntity<RequirementResponse> createRequirement(
             @PathVariable UUID projectId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CreateRequirementCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
-        Requirement requirement = requirementApplicationService.createRequirement(orgId, projectId, userId, command);
-        return ResponseEntity.status(HttpStatus.CREATED).body(RequirementResponse.from(requirement));
+        String scopeKey = buildScopeKey(orgId, TenantContext.getWorkspaceId(), userId, projectId);
+        RequirementResponse response = idempotencyService != null
+                ? idempotencyService.executeIdempotent(
+                        scopeKey,
+                        "CREATE_REQUIREMENT",
+                        idempotencyKey,
+                        command,
+                        RequirementResponse.class,
+                        HttpStatus.CREATED.value(),
+                        () -> RequirementResponse.from(
+                                requirementApplicationService.createRequirement(orgId, projectId, userId, command)))
+                : RequirementResponse.from(
+                        requirementApplicationService.createRequirement(orgId, projectId, userId, command));
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @GetMapping("/{projectId}/requirements")
@@ -124,14 +159,33 @@ public class ProjectController {
     @PostMapping("/{projectId}/tasks")
     public ResponseEntity<TaskResponse> createTask(
             @PathVariable UUID projectId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CreateTaskCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID reporterId = TenantContext.getUserId();
         if (reporterId == null) {
-            reporterId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to create tasks");
         }
-        Task task = taskApplicationService.createTask(orgId, projectId, reporterId, command);
-        return ResponseEntity.status(HttpStatus.CREATED).body(taskApplicationService.toTaskResponse(task));
+        String scopeKey = buildScopeKey(orgId, TenantContext.getWorkspaceId(), reporterId, projectId);
+        TaskResponse response = idempotencyService != null
+                ? idempotencyService.executeIdempotent(
+                        scopeKey,
+                        "CREATE_TASK",
+                        idempotencyKey,
+                        command,
+                        TaskResponse.class,
+                        HttpStatus.CREATED.value(),
+                        () -> taskApplicationService.toTaskResponse(
+                                taskApplicationService.createTask(orgId, projectId, reporterId, command)))
+                : taskApplicationService.toTaskResponse(
+                        taskApplicationService.createTask(orgId, projectId, reporterId, command));
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    private String buildScopeKey(UUID orgId, UUID workspaceId, UUID userId, UUID projectId) {
+        String tenantPart = orgId != null ? "org:" + orgId
+                : (workspaceId != null ? "ws:" + workspaceId : "user:" + userId);
+        return projectId != null ? tenantPart + "|proj:" + projectId : tenantPart;
     }
 
     @GetMapping("/{projectId}/assignable-members")

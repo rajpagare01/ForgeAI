@@ -159,6 +159,8 @@ export default function RepositoriesPage() {
           lastSyncedAt: r.lastSyncedAt || null,
           syncStatus: r.syncStatus,
           syncOutcome: r.syncOutcome,
+          latestObservedSha: r.latestObservedSha || null,
+          latestIndexedSha: r.latestIndexedSha || null,
           lastError: r.lastError || null,
         }));
         setRepositories(mapped);
@@ -181,7 +183,9 @@ export default function RepositoriesPage() {
       }
     } catch (err: any) {
       console.warn("Failed to load GitHub connection or repositories:", err);
-      if (!preserveAlerts) {
+      if (preserveAlerts) {
+        throw err;
+      } else {
         const status = err?.status;
         if (status === 401 || status === 403) {
           setConnectionState("INSTALLATION_NOT_AUTHORIZED");
@@ -612,7 +616,7 @@ export default function RepositoriesPage() {
               className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
-              Sync Now
+              Refresh List
             </Button>
 
             <Button

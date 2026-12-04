@@ -13,7 +13,7 @@ function generateHex(length: number): string {
   const bytes = new Uint8Array(Math.ceil(length / 2));
   const cryptoObj =
     typeof globalThis !== "undefined" &&
-    typeof globalThis.crypto?.getRandomValues === "function"
+      typeof globalThis.crypto?.getRandomValues === "function"
       ? globalThis.crypto
       : null;
   if (cryptoObj) {
@@ -496,8 +496,13 @@ class ApiClient {
     return this.get<T>(`/api/v1/projects/${projectId}/repositories`);
   }
 
-  public linkProjectRepository<T = unknown>(projectId: string, repositoryId: string, repositoryName?: string): Promise<T> {
-    return this.post<T>(`/api/v1/projects/${projectId}/repositories`, { repositoryId, repositoryName });
+  public linkProjectRepository<T = unknown>(
+    projectId: string,
+    repositoryId: string,
+    repositoryName?: string,
+    options: RequestOptions = {}
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/projects/${projectId}/repositories`, { repositoryId, repositoryName }, options);
   }
 
   public unlinkProjectRepository<T = unknown>(projectId: string, repositoryId: string): Promise<T> {

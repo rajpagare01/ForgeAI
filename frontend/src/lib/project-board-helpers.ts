@@ -5,7 +5,97 @@ import type {
   Task,
 } from "@/types";
 
+import { generateClientIdempotencyKey } from "@/lib/sprint-planner-helpers";
+
 export type MembersLoadStatus = "idle" | "loading" | "ready" | "empty" | "error";
+export type SectionLoadStatus = "idle" | "loading" | "ready" | "empty" | "error";
+
+export interface BoardSectionLoadState<T> {
+  status: SectionLoadStatus;
+  workspaceId: string | null;
+  projectId: string | null;
+  items: T[];
+  errorMessage: string | null;
+  requestSeq: number;
+}
+
+export function createInitialSectionState<T>(
+  workspaceId: string | null = null,
+  projectId: string | null = null
+): BoardSectionLoadState<T> {
+  return {
+    status: "idle",
+    workspaceId,
+    projectId,
+    items: [],
+    errorMessage: null,
+    requestSeq: 0,
+  };
+}
+
+export async function executeWorkspaceScopedSectionLoad<T>(params: {
+  workspaceId: string;
+  projectId: string;
+  requestSeq: number;
+  fetcher: (projectId: string) => Promise<T[]>;
+  isCurrentRequest: (workspaceId: string, projectId: string, requestSeq: number) => boolean;
+  mapItems?: (raw: T[]) => T[];
+  onErrorFormat?: (err: unknown) => string;
+  fallbackError?: string;
+}): Promise<
+  | { ignored: true }
+  | { ignored: false; state: BoardSectionLoadState<T> }
+> {
+  const {
+    workspaceId,
+    projectId,
+    requestSeq,
+    fetcher,
+    isCurrentRequest,
+    mapItems,
+    onErrorFormat,
+    fallbackError,
+  } = params;
+  try {
+    const raw = await fetcher(projectId);
+    if (!isCurrentRequest(workspaceId, projectId, requestSeq)) {
+      return { ignored: true };
+    }
+    const rawList = Array.isArray(raw) ? raw : [];
+    const items = mapItems ? mapItems(rawList) : rawList;
+    return {
+      ignored: false,
+      state: {
+        status: items.length === 0 ? "empty" : "ready",
+        workspaceId,
+        projectId,
+        items,
+        errorMessage: null,
+        requestSeq,
+      },
+    };
+  } catch (err) {
+    if (!isCurrentRequest(workspaceId, projectId, requestSeq)) {
+      return { ignored: true };
+    }
+    const msg = onErrorFormat
+      ? onErrorFormat(err)
+      : err instanceof Error && err.message
+      ? err.message
+      : fallbackError || "Request failed";
+    return {
+      ignored: false,
+      state: {
+        status: "error",
+        workspaceId,
+        projectId,
+        items: [],
+        errorMessage: msg || fallbackError || "Request failed",
+        requestSeq,
+      },
+    };
+  }
+}
 
 export interface AssignableMembersLoadState {
   status: MembersLoadStatus;
@@ -35,6 +125,7 @@ export interface PendingRepositoryLinkState {
   repositoryId: string;
   repositoryName: string;
   errorMessage: string;
+  idempotencyKey?: string;
 }
 
 export function createInitialMembersState(
@@ -186,16 +277,36 @@ export interface CreateProjectOutcome {
 export async function executeProjectCreateWithOptionalLink(params: {
   createPayload: { name: string; key: string; description?: string; workspaceId?: string };
   selectedRepo?: { id: string; fullName?: string; name?: string } | null;
-  createProject: (payload: { name: string; key: string; description?: string; workspaceId?: string }) => Promise<any>;
-  linkRepository: (projectId: string, repositoryId: string, repositoryName: string) => Promise<any>;
+  createIdempotencyKey?: string;
+  linkIdempotencyKey?: string;
+  createProject: (
+    payload: { name: string; key: string; description?: string; workspaceId?: string },
+    idempotencyKey?: string
+  ) => Promise<any>;
+  linkRepository: (
+    projectId: string,
+    repositoryId: string,
+    repositoryName: string,
+    idempotencyKey?: string
+  ) => Promise<any>;
   formatError?: (err: unknown, fallback: string) => string;
 }): Promise<CreateProjectOutcome> {
-  const { createPayload, selectedRepo, createProject, linkRepository, formatError } = params;
+  const {
+    createPayload,
+    selectedRepo,
+    createIdempotencyKey,
+    linkIdempotencyKey,
+    createProject,
+    linkRepository,
+    formatError,
+  } = params;
   const errFmt = formatError || ((e: unknown, fb: string) => (e instanceof Error && e.message ? e.message : fb));
+  const resolvedCreateKey = createIdempotencyKey || generateClientIdempotencyKey("proj");
+  const resolvedLinkKey = linkIdempotencyKey || generateClientIdempotencyKey("repolink");
 
   let createdRaw: any;
   try {
-    createdRaw = await createProject(createPayload);
+    createdRaw = await createProject(createPayload, resolvedCreateKey);
   } catch (err) {
     return {
       stage: "create_failed",
@@ -234,7 +345,7 @@ export async function executeProjectCreateWithOptionalLink(params: {
 
   const repoDisplay = selectedRepo.fullName || selectedRepo.name || selectedRepo.id;
   try {
-    const linkRes = await linkRepository(baseProject.id, selectedRepo.id, repoDisplay);
+    const linkRes = await linkRepository(baseProject.id, selectedRepo.id, repoDisplay, resolvedLinkKey);
     const confirmedName = linkRes?.repositoryName || repoDisplay;
     return {
       stage: "completed",
@@ -244,15 +355,6 @@ export async function executeProjectCreateWithOptionalLink(params: {
       notificationMessage: `Project ${baseProject.key} created and linked to ${confirmedName}.`,
     };
   } catch (err: any) {
-    if (err?.status === 409) {
-      return {
-        stage: "completed",
-        project: { ...baseProject, repositoryName: repoDisplay },
-        pendingLink: null,
-        errorMessage: null,
-        notificationMessage: `Project ${baseProject.key} created and linked to ${repoDisplay}.`,
-      };
-    }
     const linkErr = errFmt(err, `Failed to link repository ${repoDisplay}.`);
     return {
       stage: "link_failed",
@@ -263,6 +365,7 @@ export async function executeProjectCreateWithOptionalLink(params: {
         projectKey: baseProject.key,
         repositoryId: selectedRepo.id,
         repositoryName: repoDisplay,
+        idempotencyKey: resolvedLinkKey,
         errorMessage: `Project ${baseProject.key} was created, but linking repository ${repoDisplay} failed: ${linkErr}`,
       },
       errorMessage: `Project ${baseProject.key} was created, but linking repository ${repoDisplay} failed: ${linkErr}`,
@@ -273,7 +376,12 @@ export async function executeProjectCreateWithOptionalLink(params: {
 
 export async function executeProjectLinkRetry(params: {
   pendingLink: PendingRepositoryLinkState;
-  linkRepository: (projectId: string, repositoryId: string, repositoryName: string) => Promise<any>;
+  linkRepository: (
+    projectId: string,
+    repositoryId: string,
+    repositoryName: string,
+    idempotencyKey?: string
+  ) => Promise<any>;
   formatError?: (err: unknown, fallback: string) => string;
 }): Promise<{
   ok: boolean;
@@ -283,11 +391,13 @@ export async function executeProjectLinkRetry(params: {
 }> {
   const { pendingLink, linkRepository, formatError } = params;
   const errFmt = formatError || ((e: unknown, fb: string) => (e instanceof Error && e.message ? e.message : fb));
+  const retryKey = pendingLink.idempotencyKey || generateClientIdempotencyKey("repolink");
   try {
     const res = await linkRepository(
       pendingLink.projectId,
       pendingLink.repositoryId,
-      pendingLink.repositoryName
+      pendingLink.repositoryName,
+      retryKey
     );
     return {
       ok: true,
@@ -295,16 +405,10 @@ export async function executeProjectLinkRetry(params: {
       pendingLink: null,
     };
   } catch (err: any) {
-    if (err?.status === 409) {
-      return {
-        ok: true,
-        repositoryName: pendingLink.repositoryName,
-        pendingLink: null,
-      };
-    }
     const msg = errFmt(err, `Failed to link repository ${pendingLink.repositoryName}.`);
     const nextPending: PendingRepositoryLinkState = {
       ...pendingLink,
+      idempotencyKey: retryKey,
       errorMessage: `Repository ${pendingLink.repositoryName} still failed to link to ${pendingLink.projectKey}: ${msg}`,
     };
     return {
@@ -313,4 +417,26 @@ export async function executeProjectLinkRetry(params: {
       errorMessage: nextPending.errorMessage,
     };
   }
+}
+
+/**
+ * Resolves the active task-creation requirement selection across board refreshes
+ * without ever overwriting an explicit "No linked requirement (Standalone)" ("") selection.
+ */
+export function resolveBoardRequirementSelectionAfterRefresh(
+  prevSelection: string,
+  loadedRequirements: Array<{ id?: string }>,
+  hasExplicitSelection: boolean
+): string {
+  const reqs = Array.isArray(loadedRequirements) ? loadedRequirements : [];
+  if (hasExplicitSelection && prevSelection === "") {
+    return "";
+  }
+  if (prevSelection && reqs.some((r) => r?.id === prevSelection)) {
+    return prevSelection;
+  }
+  if (!hasExplicitSelection && reqs.length > 0 && reqs[0]?.id) {
+    return String(reqs[0].id);
+  }
+  return "";
 }

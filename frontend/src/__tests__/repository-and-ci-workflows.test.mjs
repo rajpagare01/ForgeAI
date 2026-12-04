@@ -615,15 +615,38 @@ test("Issue 1 & 2: repositories page renders Never for unsynced rows, shows Pend
   // Row renders backend lastError alongside Pending Sync & FAILED badges for banner/row parity
   assert.match(repositoriesPage, /Pending Sync/);
   assert.match(repositoriesPage, /repo\.lastError/);
+  assert.match(repositoriesPage, /latestObservedSha/);
 
-  // Reconcile outcome banner still distinguishes SYNCED, PENDING (unverified/rate-limited), and FAILED
+  // Reconcile outcome banner still distinguishes SYNCED, PENDING (NOT_QUERIED / rate-limited), and FAILED
   const pendingOutcome = classifyRepositoryReconcileOutcome("rajpagare01/ForgeAI", {
     syncStatus: "PENDING",
     syncOutcome: "NOT_QUERIED",
     lastError: "GitHub App is not configured — repository verification skipped.",
   });
   assert.equal(pendingOutcome.kind, "PENDING");
-  assert.match(pendingOutcome.warningMessage || "", /GitHub App is not configured/);
+  assert.match(pendingOutcome.warningMessage || "", /could not be verified/i);
+
+  const rateLimitedOutcome = classifyRepositoryReconcileOutcome("rajpagare01/ForgeAI", {
+    syncStatus: "PENDING",
+    syncOutcome: "RATE_LIMITED",
+    retryAfterSeconds: 45,
+    lastError: "Metadata refresh deferred (GitHub rate limit)",
+  });
+  assert.equal(rateLimitedOutcome.kind, "PENDING");
+  assert.match(rateLimitedOutcome.warningMessage || "", /45s/);
+
+  // Project traceability presentation agrees on PENDING/amber + visible lastError
+  const pendingTraceBadge = resolveProjectRepoSyncPresentation(
+    { repositoryId: "r-pending", syncStatus: "PENDING", lastError: "Synchronization unverified: GitHub App is not configured." }
+  );
+  assert.equal(pendingTraceBadge.state, "PENDING");
+  assert.equal(pendingTraceBadge.label, "Linked · Pending");
+  assert.equal(pendingTraceBadge.tone, "amber");
+  const traceabilityPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/projects/[projectId]/traceability/page.tsx"),
+    "utf8"
+  );
+  assert.match(traceabilityPage, /syncInfo\.tone === "amber"/);
 
   // Updated visibility from reconcile + list refresh updates Public/Private badge accurately
   const refreshedToPublic = mapAndSortRepositories([

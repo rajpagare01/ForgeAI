@@ -5,13 +5,24 @@ import path from "node:path";
 
 const {
   createInitialMembersState,
+  createInitialSectionState,
   executeWorkspaceScopedMembersLoad,
+  executeWorkspaceScopedSectionLoad,
   executeProjectCreateWithOptionalLink,
   executeProjectLinkRetry,
   filterProjectRequirements,
   formatMemberOptionLabel,
+  resolveBoardRequirementSelectionAfterRefresh,
   resolveTaskAssigneeLabel,
 } = await import("../lib/project-board-helpers.ts");
+
+const {
+  initializeBacklogImportDraft,
+  executeBacklogImport,
+  resolveTargetRequirementForTask,
+  updateDraftRequirementFields,
+  updateDraftTaskFields,
+} = await import("../lib/sprint-planner-helpers.ts");
 
 // ---------------------------------------------------------------------------
 // Issue 4: Unified member picker, stale workspace guard, and persisted assignee display
@@ -258,8 +269,328 @@ test("Issues 4, 5, 6: /projects, /projects/[projectId], and MemberPicker share c
   assert.match(projectsPage, /executeProjectLinkRetry/);
   assert.match(projectsPage, /handleRetryPendingRepoLink/);
 
-  // MemberPicker handles empty vs error + Retry explicitly
+  // MemberPicker handles empty vs error + Retry explicitly, and preserves missing persisted assignees
   assert.match(memberPicker, /No eligible teammates/);
   assert.match(memberPicker, /Could not load teammates/);
   assert.match(memberPicker, /Retry/);
+  assert.match(memberPicker, /hasMissingPersistedAssignee/);
+});
+
+// ---------------------------------------------------------------------------
+// Bug 1 & Bug 2: Sprint Planner requirement matching, collision safety, partial-import retry, and idempotency
+// ---------------------------------------------------------------------------
+
+test("Bug 1: Sprint Planner never falls back to another saved requirement when target fails, is missing, or collides", async () => {
+  const initialDraft = initializeBacklogImportDraft(
+    {
+      project_key: "CORE",
+      requirements: [
+        { identifier: "REQ-001", title: "Auth Boundary", description: "Strict auth" },
+        { identifier: "REQ-002", title: "Rate Limiter", description: "Limit bursts" },
+      ],
+      tasks: [
+        {
+          task_key: "CORE-101",
+          requirement_identifier: "REQ-002",
+          title: "Implement rate limiter",
+          description: "Token bucket",
+          priority: "HIGH",
+        },
+        {
+          task_key: "CORE-102",
+          requirement_identifier: "REQ-999",
+          title: "Missing ref task",
+          description: "Should stay skipped",
+          priority: "MEDIUM",
+        },
+        {
+          task_key: "CORE-103",
+          requirement_identifier: "",
+          title: "Blank ref task",
+          description: "Not explicitly standalone yet",
+          priority: "LOW",
+        },
+      ],
+    },
+    (p, i) => `k-${p}-${i}`
+  );
+
+  let reqBFails = true;
+  const savedReqsOnServer = new Map();
+  const savedTasksOnServer = [];
+
+  const attempt1 = await executeBacklogImport({
+    projectId: "proj-1",
+    projectKey: "CORE",
+    draft: initialDraft,
+    existingBoardRequirements: [
+      { id: "existing-req-001", identifier: "REQ-001", title: "Legacy Requirement Already On Board" },
+    ],
+    existingBoardTasks: [],
+    createRequirement: async (_pid, body, idemKey) => {
+      if (savedReqsOnServer.has(idemKey)) return savedReqsOnServer.get(idemKey);
+      if (body.title === "Rate Limiter" && reqBFails) {
+        throw new Error("Simulated transient error saving B");
+      }
+      const saved = { id: `saved-${body.identifier}`, ...body };
+      savedReqsOnServer.set(idemKey, saved);
+      return saved;
+    },
+    createTask: async (_pid, body) => {
+      savedTasksOnServer.push(body);
+      return { id: `saved-${body.taskKey}`, ...body };
+    },
+  });
+
+  // Req A renamed from colliding REQ-001 -> REQ-002 and saved; Req B failed; NO task linked to A or existing board req!
+  assert.equal(attempt1.counts.requirementsSaved, 1);
+  assert.equal(attempt1.counts.requirementsFailed, 1);
+  assert.equal(attempt1.counts.tasksSaved, 0);
+  assert.equal(attempt1.counts.tasksSkipped, 3);
+  assert.equal(attempt1.shouldCloseModal, false);
+  assert.equal(savedTasksOnServer.length, 0);
+  assert.equal(attempt1.draft.requirements[0].savedIdentifier, "REQ-002");
+  assert.equal(attempt1.draft.requirements[0].savedId, "saved-REQ-002");
+  assert.match(attempt1.draft.tasks[0].errorMessage || "", /failed to save/i);
+  assert.match(attempt1.draft.tasks[1].errorMessage || "", /REQ-999.*does not exist/i);
+  assert.match(attempt1.draft.tasks[2].errorMessage || "", /Standalone/i);
+
+  // Even after fixing B, verify collision check: Task T (referencing B) links strictly to B (NOT A), and missing/blank stay skipped unless resolved/explicit standalone
+  reqBFails = false;
+  const editedDraft = updateDraftTaskFields(
+    attempt1.draft,
+    "draft-task-2",
+    { explicitStandalone: true },
+    () => "k-task-2-standalone"
+  );
+  const attempt2 = await executeBacklogImport({
+    projectId: "proj-1",
+    projectKey: "CORE",
+    draft: updateDraftTaskFields(editedDraft, "draft-task-1", { targetDraftReqKey: "draft-req-0", targetRequirementRef: "REQ-001" }, () => "k-task-1-fixed"),
+    existingBoardRequirements: [
+      { id: "existing-req-001", identifier: "REQ-001", title: "Legacy Requirement Already On Board" },
+      { id: "saved-REQ-002", identifier: "REQ-002", title: "Auth Boundary" },
+    ],
+    existingBoardTasks: [],
+    createRequirement: async (_pid, body, idemKey) => {
+      if (savedReqsOnServer.has(idemKey)) return savedReqsOnServer.get(idemKey);
+      // B gets REQ-003 because REQ-002 was taken by A
+      const saved = { id: `saved-B-${body.identifier}`, ...body };
+      savedReqsOnServer.set(idemKey, saved);
+      return saved;
+    },
+    createTask: async (_pid, body) => {
+      savedTasksOnServer.push(body);
+      return { id: `saved-${body.taskKey}`, ...body };
+    },
+  });
+
+  // Req A was NOT recreated (`savedReqsOnServer` size == 2), T linked once to B, CORE-102 linked to renamed A (`saved-REQ-002`), CORE-103 created explicitly standalone (`undefined`)
+  assert.equal(savedReqsOnServer.size, 2);
+  assert.equal(attempt2.allConfirmedSaved, true);
+  assert.equal(attempt2.shouldCloseModal, true);
+  assert.equal(savedTasksOnServer.length, 3);
+  assert.equal(savedTasksOnServer[0].taskKey, "CORE-101");
+  assert.equal(savedTasksOnServer[0].requirementId, attempt2.draft.requirements[1].savedId);
+  assert.equal(savedTasksOnServer[1].requirementId, "saved-REQ-002");
+  assert.equal(savedTasksOnServer[2].requirementId, undefined);
+});
+
+test("Bug 1: ambiguous duplicate identifiers in generated draft stay skipped until disambiguated", () => {
+  const dupDraft = initializeBacklogImportDraft({
+    project_key: "DUP",
+    requirements: [
+      { identifier: "REQ-001", title: "First", description: "One" },
+      { identifier: "REQ-001", title: "Second", description: "Two" },
+    ],
+    tasks: [
+      {
+        task_key: "DUP-1",
+        requirement_identifier: "REQ-001",
+        title: "Ambiguous child",
+        description: "Desc",
+        priority: "MEDIUM",
+      },
+    ],
+  });
+
+  const savedReqs = dupDraft.requirements.map((r, i) => ({
+    ...r,
+    status: "saved",
+    savedId: `id-${i}`,
+    savedIdentifier: i === 0 ? "REQ-001" : "REQ-001-1",
+  }));
+  const res = resolveTargetRequirementForTask(dupDraft.tasks[0], savedReqs, []);
+  assert.equal(res.kind, "blocked");
+  if (res.kind === "blocked") {
+    assert.match(res.reason, /Ambiguous requirement reference 'REQ-001'/);
+  }
+});
+
+test("Bug 2: backlog import handles total failure, lost-response timeout retry via Idempotency-Key, and accurate counts", async () => {
+  const draft = initializeBacklogImportDraft(
+    {
+      project_key: "IDEM",
+      requirements: [{ identifier: "REQ-010", title: "Durable Spec", description: "Safe retry" }],
+      tasks: [
+        {
+          task_key: "IDEM-101",
+          requirement_identifier: "REQ-010",
+          title: "Durable Task",
+          description: "Safe retry task",
+          priority: "HIGH",
+        },
+      ],
+    },
+    (p, i) => `idem-${p}-${i}`
+  );
+
+  // Total failure keeps modal open and shows error counts (never clears preview or fakes success)
+  const totalFail = await executeBacklogImport({
+    projectId: "proj-idem",
+    projectKey: "IDEM",
+    draft,
+    existingBoardRequirements: [],
+    existingBoardTasks: [],
+    createRequirement: async () => {
+      throw new Error("503 Service Unavailable");
+    },
+    createTask: async () => {
+      throw new Error("Should not be called while req failed");
+    },
+  });
+  assert.equal(totalFail.bannerTone, "error");
+  assert.equal(totalFail.shouldCloseModal, false);
+  assert.equal(totalFail.anySaved, false);
+  assert.equal(totalFail.counts.requirementsFailed, 1);
+  assert.equal(totalFail.counts.tasksSkipped, 1);
+
+  // Lost response after server save on Req -> retry with same Idempotency-Key replays existing ID without creating duplicate
+  const serverReqStore = new Map();
+  let reqCreateExecutions = 0;
+  let simulateLostResponse = true;
+
+  const lostResponseAttempt = await executeBacklogImport({
+    projectId: "proj-idem",
+    projectKey: "IDEM",
+    draft: totalFail.draft,
+    existingBoardRequirements: [],
+    existingBoardTasks: [],
+    createRequirement: async (_pid, body, idemKey) => {
+      if (serverReqStore.has(idemKey)) {
+        return serverReqStore.get(idemKey);
+      }
+      reqCreateExecutions += 1;
+      const saved = { id: "server-req-10", ...body };
+      serverReqStore.set(idemKey, saved);
+      if (simulateLostResponse) {
+        simulateLostResponse = false;
+        throw new Error("Network timeout after server commit");
+      }
+      return saved;
+    },
+    createTask: async (_pid, body) => ({ id: "server-task-101", ...body }),
+  });
+
+  assert.equal(lostResponseAttempt.shouldCloseModal, false);
+  assert.equal(reqCreateExecutions, 1);
+
+  const recoveryRetry = await executeBacklogImport({
+    projectId: "proj-idem",
+    projectKey: "IDEM",
+    draft: lostResponseAttempt.draft,
+    existingBoardRequirements: [{ id: "server-req-10", identifier: "REQ-010", title: "Durable Spec" }],
+    existingBoardTasks: [],
+    createRequirement: async (_pid, body, idemKey) => {
+      if (serverReqStore.has(idemKey)) {
+        return serverReqStore.get(idemKey);
+      }
+      reqCreateExecutions += 1;
+      const saved = { id: "duplicate-bug-req", ...body };
+      serverReqStore.set(idemKey, saved);
+      return saved;
+    },
+    createTask: async (_pid, body) => ({ id: "server-task-101", ...body }),
+  });
+
+  assert.equal(reqCreateExecutions, 1);
+  assert.equal(recoveryRetry.allConfirmedSaved, true);
+  assert.equal(recoveryRetry.shouldCloseModal, true);
+  assert.equal(recoveryRetry.draft.requirements[0].savedId, "server-req-10");
+  assert.equal(recoveryRetry.draft.tasks[0].resolvedRequirementId, "server-req-10");
+});
+
+// ---------------------------------------------------------------------------
+// Bug 3: Standalone requirement persistence, stale-response guard, and independent section errors
+// ---------------------------------------------------------------------------
+
+test("Bug 3: explicit Standalone ('') requirement selection persists across board refreshes and stale section responses are ignored", async () => {
+  const twoReqs = [
+    { id: "req-1", projectId: "proj-a", identifier: "REQ-001", title: "First Requirement", status: "DRAFT" },
+    { id: "req-2", projectId: "proj-a", identifier: "REQ-002", title: "Second Requirement", status: "DRAFT" },
+  ];
+
+  // Explicit Standalone selection ("") must NOT be overwritten when board requirements refresh
+  assert.equal(resolveBoardRequirementSelectionAfterRefresh("", twoReqs, true), "");
+  // Switching to a project without explicit prior choice resolves cleanly
+  assert.equal(resolveBoardRequirementSelectionAfterRefresh("old-proj-req-99", twoReqs, false), "req-1");
+  // Existing valid selection stays intact across refreshes
+  assert.equal(resolveBoardRequirementSelectionAfterRefresh("req-2", twoReqs, true), "req-2");
+
+  // Tasks fail while requirements succeed with 2 reqs & 0 tasks -> requirements remain "ready", tasks enter "error"
+  let activeProj = "proj-a";
+  let reqSeq = 1;
+  const reqOutcome = await executeWorkspaceScopedSectionLoad({
+    workspaceId: "ws-1",
+    projectId: "proj-a",
+    requestSeq: 1,
+    fetcher: async () => twoReqs,
+    isCurrentRequest: (_ws, pId, seq) => pId === activeProj && seq === reqSeq,
+  });
+  const tasksFailOutcome = await executeWorkspaceScopedSectionLoad({
+    workspaceId: "ws-1",
+    projectId: "proj-a",
+    requestSeq: 1,
+    fetcher: async () => {
+      throw new Error("Tasks endpoint 503");
+    },
+    isCurrentRequest: () => true,
+  });
+
+  assert.equal(reqOutcome.ignored, false);
+  if (!reqOutcome.ignored) {
+    assert.equal(reqOutcome.state.status, "ready");
+    assert.equal(filterProjectRequirements(reqOutcome.state.items, "proj-a", []).length, 2);
+  }
+  assert.equal(tasksFailOutcome.ignored, false);
+  if (!tasksFailOutcome.ignored) {
+    assert.equal(tasksFailOutcome.state.status, "error");
+    assert.match(tasksFailOutcome.state.errorMessage || "", /Tasks endpoint 503/);
+  }
+
+  // Late response from proj-a after switching to proj-b is discarded cleanly
+  let releaseOldFetch;
+  const staleTaskLoad = executeWorkspaceScopedSectionLoad({
+    workspaceId: "ws-1",
+    projectId: "proj-a",
+    requestSeq: 1,
+    fetcher: () => new Promise((r) => { releaseOldFetch = () => r([{ id: "stale-t1", taskKey: "OLD-1" }]); }),
+    isCurrentRequest: (_ws, pId) => pId === activeProj,
+  });
+  activeProj = "proj-b";
+  releaseOldFetch();
+  const staleResult = await staleTaskLoad;
+  assert.equal(staleResult.ignored, true);
+  assert.equal(createInitialSectionState("ws-1", "proj-b").status, "idle");
+
+  // Verify /projects page source no longer has Object.values(reqIdMap)[0] fallback or [taskReqId] fetch dependency
+  const projectsPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/projects/page.tsx"),
+    "utf8"
+  );
+  assert.doesNotMatch(projectsPage, /Object\.values\(reqIdMap\)\[0\]/);
+  assert.doesNotMatch(projectsPage, /fetchProjectDetails\s*=\s*useCallback[\s\S]*?\[taskReqId\]/);
+  assert.match(projectsPage, /Retry Tasks/);
+  assert.match(projectsPage, /Retry Requirements/);
+  assert.match(projectsPage, /executeBacklogImport/);
 });
