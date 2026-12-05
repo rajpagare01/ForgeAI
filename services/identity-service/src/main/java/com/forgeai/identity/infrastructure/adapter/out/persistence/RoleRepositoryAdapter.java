@@ -35,6 +35,10 @@ public class RoleRepositoryAdapter implements RoleRepository {
         return jpaRepository.findByOrganizationId(organizationId).stream().map(mapper::toDomain).collect(Collectors.toList());
     }
     @Override
+    public List<Role> findSystemRoles() {
+        return jpaRepository.findByOrganizationIdIsNull().stream().map(mapper::toDomain).collect(Collectors.toList());
+    }
+    @Override
     public java.util.Optional<Role> findSystemRoleByName(String name) {
         return jpaRepository.findByOrganizationIdIsNullAndName(name).map(mapper::toDomain);
     }

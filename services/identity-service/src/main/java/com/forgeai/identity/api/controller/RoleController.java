@@ -19,6 +19,14 @@ public class RoleController {
 
     private final RoleService roleService;
 
+    @GetMapping
+    public ResponseEntity<java.util.List<Role>> listRoles(
+            @PathVariable UUID organizationId,
+            Authentication authentication) {
+        UUID userId = extractUserId(authentication);
+        return ResponseEntity.ok(roleService.listRoles(organizationId, userId));
+    }
+
     @PostMapping
     public ResponseEntity<Role> createRole(
             @PathVariable UUID organizationId,

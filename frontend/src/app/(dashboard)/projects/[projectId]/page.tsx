@@ -3,9 +3,10 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Task, TaskStatus, TaskPriority, Project } from "@/types";
+import { Task, TaskStatus, TaskPriority, Project, Team } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { workspaceCache } from "@/lib/workspace-cache";
 import { MemberPicker } from "@/components/projects/MemberPicker";
 import {
   type AssignableMembersLoadState,
@@ -28,6 +29,7 @@ import {
   ArrowRight,
   Tag,
   User,
+  Users,
   Sparkles,
   Loader2,
   AlertCircle,
@@ -59,9 +61,10 @@ function ProjectDetailContent() {
   const params = useParams();
   const router = useRouter();
   const rawProjectId = params?.projectId as string | undefined;
-  const { activeWorkspace } = useTenant();
+  const { activeWorkspace, currentOrg, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
 
   const [project, setProject] = useState<Project | null>(null);
+  const [teams, setTeams] = useState<Team[]>([]);
   const [tasksState, setTasksState] = useState<BoardSectionLoadState<Task>>(() =>
     createInitialSectionState<Task>(activeWorkspace?.id ?? null, rawProjectId ?? null)
   );
@@ -206,6 +209,7 @@ function ProjectDetailContent() {
       setRequirementsState(createInitialSectionState<any>(nextWsId, rawProjectId ?? null));
       setAvailableRepos([]);
       setSelectedRepoToLink("");
+      setTeams([]);
     }
   }, [activeWorkspace?.id, rawProjectId]);
 
@@ -305,6 +309,7 @@ function ProjectDetailContent() {
   );
 
   const fetchProjectData = useCallback(async () => {
+    if (isTenantLoading) return;
     if (!rawProjectId) {
       setError("No project ID specified in URL route.");
       setIsLoading(false);
@@ -312,14 +317,21 @@ function ProjectDetailContent() {
     }
 
     const wsId = activeWorkspace?.id || "default";
+    const orgId = !isPersonalWorkspace ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null) : null;
     const seq = ++boardRequestSeqRef.current;
     setIsLoading(true);
     setError(null);
 
     try {
-      const [projRes, reposRes] = await Promise.allSettled([
+      // Fan out project details, repo links, teams, tasks, requirements, and members concurrently
+      const tasksPromise = loadProjectTasks(rawProjectId);
+      const reqsPromise = loadProjectRequirements(rawProjectId);
+      const membersPromise = loadAssignableMembers(rawProjectId);
+
+      const [projRes, reposRes, teamsRes] = await Promise.allSettled([
         apiClient.get<any>(`/api/v1/projects/${rawProjectId}`),
         apiClient.get<any[]>(`/api/v1/projects/${rawProjectId}/repositories`),
+        orgId ? apiClient.listOrganizationTeams(orgId) : Promise.resolve([] as Team[]),
       ]);
 
       if (
@@ -357,11 +369,12 @@ function ProjectDetailContent() {
         setRepositories([]);
       }
 
-      await Promise.allSettled([
-        loadProjectTasks(rawProjectId),
-        loadProjectRequirements(rawProjectId),
-        loadAssignableMembers(rawProjectId),
-      ]);
+      if (teamsRes.status === "fulfilled" && Array.isArray(teamsRes.value)) {
+        setTeams(teamsRes.value);
+      }
+
+      setIsLoading(false);
+      await Promise.allSettled([tasksPromise, reqsPromise, membersPromise]);
     } catch (err: any) {
       if (
         boardRequestSeqRef.current === seq &&
@@ -380,7 +393,7 @@ function ProjectDetailContent() {
         setIsLoading(false);
       }
     }
-  }, [rawProjectId, activeWorkspace?.id, loadProjectTasks, loadProjectRequirements, loadAssignableMembers]);
+  }, [rawProjectId, activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, loadProjectTasks, loadProjectRequirements, loadAssignableMembers]);
 
   useEffect(() => {
     fetchProjectData();
@@ -444,6 +457,7 @@ function ProjectDetailContent() {
       setSelectedReqId("");
       setAssignee("");
       hasExplicitReqSelectionRef.current = false;
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: rawProjectId });
       await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to create task on backend:", err);
@@ -486,6 +500,7 @@ function ProjectDetailContent() {
       setReqDescription("");
       setProject((prev) => prev ? { ...prev, requirementCount: (prev.requirementCount || 0) + 1 } : prev);
       showNotification(`✓ Engineering requirement ${created?.identifier || generatedId} created successfully!`);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: rawProjectId });
       await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to create requirement on backend:", err);
@@ -518,6 +533,7 @@ function ProjectDetailContent() {
     try {
       await apiClient.unlinkProjectRepository(rawProjectId, repoId);
       showNotification(`✓ Repository "${repoName}" unlinked from project.`);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: rawProjectId });
       await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to unlink repository:", err);
@@ -567,6 +583,7 @@ function ProjectDetailContent() {
       setShowRepoModal(false);
       setSelectedRepoToLink("");
       showNotification(`✓ Repository "${link?.repositoryName || repoName}" linked to project successfully!`);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: rawProjectId });
       await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to link repository:", err);
@@ -683,6 +700,15 @@ function ProjectDetailContent() {
             <Badge variant="default" className="font-mono text-[11px]">
               {project?.key || "PROJECT"}
             </Badge>
+            {project?.teamId && (
+              <Badge
+                variant="outline"
+                className="text-[11px] font-mono text-sky-300 border-sky-500/30 bg-sky-950/20 gap-1 py-0.5 px-2"
+              >
+                <Users className="h-3 w-3 text-sky-400" />
+                {teams.find((t) => t.id === project.teamId)?.name || `Team ${project.teamId.slice(0, 8)}`}
+              </Badge>
+            )}
             <button
               type="button"
               onClick={() => setShowRequirementsPanel((prev) => !prev)}
@@ -901,6 +927,13 @@ function ProjectDetailContent() {
           </Button>
         </div>
       ) : (
+      <>
+      {tasksState.status === "loading" && tasks.length === 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-[#26262C] bg-[#0E0E11] px-3 py-2 text-xs text-zinc-400 font-mono">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+          <span>Loading board tasks...</span>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {COLUMNS.map((col) => {
           const colTasks = tasks.filter((t) => t.status === col.id);
@@ -1039,7 +1072,7 @@ function ProjectDetailContent() {
 
                 {colTasks.length === 0 && (
                   <div className="flex h-28 items-center justify-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-600">
-                    No tasks in this stage
+                    {tasksState.status === "loading" ? "Loading tasks..." : "No tasks in this stage"}
                   </div>
                 )}
               </div>
@@ -1047,6 +1080,7 @@ function ProjectDetailContent() {
           );
         })}
       </div>
+      </>
       )}
 
       {/* Create Task Modal */}

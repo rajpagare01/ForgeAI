@@ -4,6 +4,7 @@ import com.forgeai.testing.application.command.CreateTestRunCommand;
 import com.forgeai.testing.domain.event.TestRunCompletedEvent;
 import com.forgeai.testing.domain.event.TestRunFailedEvent;
 import com.forgeai.testing.domain.exception.ResourceNotFoundException;
+import com.forgeai.testing.domain.model.TestCase;
 import com.forgeai.testing.domain.model.TestResult;
 import com.forgeai.testing.domain.model.TestResultStatus;
 import com.forgeai.testing.domain.model.TestRun;
@@ -191,7 +192,8 @@ public class TestRunApplicationService {
                     (TestRun r) -> r.getStartedAt() != null ? r.getStartedAt() : r.getCreatedAt(),
                     java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
             .thenComparing(TestRun::getRunNumber, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
-            .thenComparing(TestRun::getWorkflowRunId, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+            .thenComparing(TestRun::getWorkflowRunId,
+                    java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
             .thenComparing(TestRun::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
             .thenComparing(r -> r.getId() != null ? r.getId().toString() : "", java.util.Comparator.naturalOrder());
 
@@ -204,13 +206,23 @@ public class TestRunApplicationService {
     public List<TestResult> getTestResults(UUID workspaceId, UUID organizationId, UUID runId) {
         UUID effectiveWsId = resolveWorkspace(workspaceId, organizationId);
         List<TestResult> results = testResultRepository.findAllByWorkspaceIdAndTestRunId(effectiveWsId, runId);
-        for (TestResult r : results) {
-            if (r.getTestCaseId() != null) {
-                testCaseRepository.findByIdAndWorkspaceId(r.getTestCaseId(), effectiveWsId).ifPresent(tc -> {
-                    r.setName(tc.getName());
-                    r.setTestCaseName(tc.getName());
-                    r.setClassname(tc.getClassname());
-                });
+        List<UUID> tcIds = results.stream()
+                .map(TestResult::getTestCaseId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (!tcIds.isEmpty()) {
+            java.util.Map<UUID, TestCase> tcById = testCaseRepository.findAllByIdInAndWorkspaceId(tcIds, effectiveWsId).stream()
+                    .collect(java.util.stream.Collectors.toMap(TestCase::getId, tc -> tc, (a, b) -> a));
+            for (TestResult r : results) {
+                if (r.getTestCaseId() != null) {
+                    TestCase tc = tcById.get(r.getTestCaseId());
+                    if (tc != null) {
+                        r.setName(tc.getName());
+                        r.setTestCaseName(tc.getName());
+                        r.setClassname(tc.getClassname());
+                    }
+                }
             }
         }
         return results;

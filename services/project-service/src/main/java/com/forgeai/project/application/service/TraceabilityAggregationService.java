@@ -105,12 +105,18 @@ public class TraceabilityAggregationService {
                 .filter(t -> t.getRequirementId() != null)
                 .collect(Collectors.groupingBy(Task::getRequirementId));
 
-        // Fetch task code links
+        // Batch-fetch task code links (avoids N+1 per-task query loop)
         Map<UUID, List<CodeLink>> codeLinksByTaskId = new HashMap<>();
-        for (Task t : tasks) {
-            codeLinksByTaskId.put(t.getId(), effectiveOrgId != null
-                    ? codeLinkRepository.findAllByOrganizationIdAndTaskId(effectiveOrgId, t.getId())
-                    : codeLinkRepository.findAllByTaskId(t.getId()));
+        if (!tasks.isEmpty()) {
+            List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
+            List<CodeLink> allCodeLinks = effectiveOrgId != null
+                    ? codeLinkRepository.findAllByOrganizationIdAndTaskIdIn(effectiveOrgId, taskIds)
+                    : codeLinkRepository.findAllByTaskIdIn(taskIds);
+            if (allCodeLinks != null) {
+                for (CodeLink link : allCodeLinks) {
+                    codeLinksByTaskId.computeIfAbsent(link.getTaskId(), ignored -> new ArrayList<>()).add(link);
+                }
+            }
         }
 
         // 2. Fetch external artifacts across connected repositories (using cache)
@@ -886,22 +892,30 @@ public class TraceabilityAggregationService {
             throw new DuplicateResourceException("Repository " + repositoryId + " is already linked to project " + projectId);
         }
 
-        // 3. Resolve repository metadata with fast-path fallback
-        String authoritativeName;
+        // 3. Strictly resolve & authorize repository metadata within caller's workspace/organization
         Optional<RemoteRepositoryDto> repoDtoOpt = effectiveOrgId != null
                 ? sourceControlClient.getRepository(effectiveOrgId, repositoryId)
                 : sourceControlClient.getRepository(project.getWorkspaceId(), null, repositoryId);
 
-        if (repoDtoOpt.isPresent()) {
-            RemoteRepositoryDto repoDto = repoDtoOpt.get();
-            authoritativeName = repoDto.getFullName() != null && !repoDto.getFullName().isBlank()
-                    ? repoDto.getFullName()
-                    : (repoDto.getName() != null && !repoDto.getName().isBlank() ? repoDto.getName() : (repositoryName != null && !repositoryName.isBlank() ? repositoryName.trim() : "repository-" + repositoryId.toString().substring(0, 8)));
-        } else if (repositoryName != null && !repositoryName.isBlank()) {
-            authoritativeName = repositoryName.trim();
-        } else {
-            throw new ResourceNotFoundException("Repository not found: " + repositoryId);
+        if (repoDtoOpt.isEmpty()) {
+            throw new ResourceNotFoundException("Repository not found or inaccessible in active workspace");
         }
+        RemoteRepositoryDto repoDto = repoDtoOpt.get();
+        if (effectiveOrgId != null && repoDto.getOrganizationId() != null && !effectiveOrgId.equals(repoDto.getOrganizationId())) {
+            throw new AccessDeniedException("Repository belongs to a different organization workspace.");
+        }
+        if (effectiveOrgId == null && repoDto.getWorkspaceId() != null && project.getWorkspaceId() != null
+                && !project.getWorkspaceId().equals(repoDto.getWorkspaceId())) {
+            throw new AccessDeniedException("Repository belongs to a different personal workspace.");
+        }
+
+        String authoritativeName = repoDto.getFullName() != null && !repoDto.getFullName().isBlank()
+                ? repoDto.getFullName()
+                : (repoDto.getName() != null && !repoDto.getName().isBlank()
+                        ? repoDto.getName()
+                        : (repositoryName != null && !repositoryName.isBlank()
+                                ? repositoryName.trim()
+                                : "repository-" + repositoryId.toString().substring(0, 8)));
 
         ProjectRepositoryLink link = ProjectRepositoryLink.builder()
                 .id(UUID.randomUUID())

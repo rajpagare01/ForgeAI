@@ -28,8 +28,8 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@userKeyResolver}"
         - id: project-operations
           uri: ${PROJECT_SERVICE_URI:http://localhost:8085}
@@ -48,8 +48,8 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@userKeyResolver}"
         - id: source-control-operations
           uri: ${SOURCE_CONTROL_SERVICE_URI:http://localhost:8082}
@@ -68,8 +68,8 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@userKeyResolver}"
         - id: testing-service
           uri: ${TESTING_SERVICE_URI:http://localhost:8083}
@@ -78,8 +78,8 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@userKeyResolver}"
         - id: ai-service
           uri: ${AI_SERVICE_URI:http://localhost:8084}
@@ -88,8 +88,8 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 5
-                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@userKeyResolver}"
   security:
     oauth2:

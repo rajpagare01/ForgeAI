@@ -4,7 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgeai.project.application.command.CreateProjectCommand;
 import com.forgeai.project.application.command.CreateRequirementCommand;
 import com.forgeai.project.application.command.CreateTaskCommand;
+import com.forgeai.project.application.command.LinkCodeArtifactCommand;
+import com.forgeai.project.domain.model.CodeLinkType;
 import com.forgeai.project.domain.model.TaskPriority;
+import com.forgeai.project.domain.repository.CodeLinkRepository;
 import com.forgeai.project.domain.repository.ProjectRepository;
 import com.forgeai.project.domain.repository.ProjectRepositoryLinkRepository;
 import com.forgeai.project.domain.repository.RequirementRepository;
@@ -65,6 +68,9 @@ class ProjectIdempotencyAndLinkingIT {
 
     @Autowired
     private ProjectRepositoryLinkRepository projectRepositoryLinkRepository;
+
+    @Autowired
+    private CodeLinkRepository codeLinkRepository;
 
     @Autowired
     private SpringDataWorkspaceRepository workspaceRepository;
@@ -236,5 +242,33 @@ class ProjectIdempotencyAndLinkingIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(dupLowerTaskCmd)))
                 .andExpect(status().isConflict());
+
+        // 5. Bug 2 backend enforcement: unlinked or missing repository cannot be attached via task code link or sync-git-activity,
+        // and linkRepository cannot bypass workspace validation via client-supplied repositoryName
+        UUID unrelatedRepoId = UUID.randomUUID();
+        when(sourceControlClient.getRepository(personalWsId, null, unrelatedRepoId)).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/v1/projects/" + proj1.id() + "/repositories")
+                        .header("X-User-Id", ownerId.toString())
+                        .header("X-Workspace-Id", personalWsId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateProjectRepositoryLinkRequest(unrelatedRepoId, "spoofed/devcommand"))))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/api/v1/tasks/" + task1.id() + "/links")
+                        .header("X-User-Id", ownerId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LinkCodeArtifactCommand(
+                                CodeLinkType.COMMIT, "abc1234", unrelatedRepoId, "MANUAL"))))
+                .andExpect(status().isForbidden());
+        assertThat(codeLinkRepository.findAllByTaskId(task1.id())).isEmpty();
+
+        mockMvc.perform(post("/api/v1/projects/" + proj1.id() + "/sync-git-activity")
+                        .header("X-User-Id", ownerId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activities\":[{\"sha\":\"abc1234\",\"message\":\"IDEMP1-101 fix\",\"branch\":\"feature\",\"repositoryId\":\""
+                                + unrelatedRepoId + "\"}]}"))
+                .andExpect(status().isForbidden());
+        assertThat(codeLinkRepository.findAllByTaskId(task1.id())).isEmpty();
     }
 }

@@ -28,7 +28,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -49,6 +53,12 @@ public class TaskApplicationService {
 
     @Autowired(required = false)
     private IdentityServiceClient identityServiceClient;
+
+    @Autowired(required = false)
+    private ProjectRepositoryLinkRepository projectRepositoryLinkRepository;
+
+    @Autowired(required = false)
+    private com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient;
 
     public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
         this.identityServiceClient = identityServiceClient;
@@ -187,14 +197,35 @@ public class TaskApplicationService {
     public CodeLink linkCodeArtifact(UUID organizationId, UUID taskId, UUID userId, LinkCodeArtifactCommand command) {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Task not found: id=" + taskId));
-        resolveProject(organizationId, task.getProjectId(), userId);
+        Project project = resolveProject(organizationId, task.getProjectId(), userId);
+        verifyProjectWriteAccess(project, userId);
+
+        if (command.repositoryId() == null) {
+            throw new IllegalArgumentException("repositoryId is required when linking code artifacts.");
+        }
+        UUID effectiveOrgId = project.getOrganizationId();
+        if (projectRepositoryLinkRepository != null) {
+            boolean linkedToProject = effectiveOrgId != null
+                    ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(effectiveOrgId, project.getId(), command.repositoryId())
+                    : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(project.getId(), command.repositoryId());
+            if (!linkedToProject) {
+                throw new AccessDeniedException("Selected repository is not linked to this project. Link the repository to the project first.");
+            }
+        }
+        if (sourceControlClient != null) {
+            var repoOpt = effectiveOrgId != null
+                    ? sourceControlClient.getRepository(effectiveOrgId, command.repositoryId())
+                    : sourceControlClient.getRepository(project.getWorkspaceId(), null, command.repositoryId());
+            if (repoOpt.isEmpty()) {
+                throw new AccessDeniedException("Selected repository is unavailable or does not belong to the active workspace.");
+            }
+        }
 
         if (codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(taskId, command.linkType(), command.externalRef())) {
             throw new DuplicateResourceException("Code link for task " + taskId + " with ref " + command.externalRef() + " already exists");
         }
 
         Instant now = Instant.now();
-        UUID effectiveOrgId = task.getOrganizationId();
         CodeLink codeLink = CodeLink.builder()
                 .workspaceId(task.getWorkspaceId())
                 .organizationId(effectiveOrgId)
@@ -421,6 +452,57 @@ public class TaskApplicationService {
         }
         String assigneeName = resolveAssigneeDisplayName(task.getAssigneeId());
         return TaskResponse.from(task, requirementKey, linkedPrNumber, branchName, assigneeName, null);
+    }
+
+    public TaskResponse toTaskResponse(
+            Task task,
+            String requirementKey,
+            Integer linkedPrNumber,
+            String branchName,
+            String preResolvedAssigneeName) {
+        if (task == null) {
+            return null;
+        }
+        String assigneeName = preResolvedAssigneeName;
+        if (assigneeName == null && task.getAssigneeId() != null) {
+            assigneeName = resolveAssigneeDisplayName(task.getAssigneeId());
+        }
+        return TaskResponse.from(task, requirementKey, linkedPrNumber, branchName, assigneeName, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, String> resolveAssigneeDisplayNames(Collection<UUID> assigneeIds) {
+        if (assigneeIds == null || assigneeIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<UUID> distinctIds = assigneeIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (distinctIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, String> names = new HashMap<>();
+        List<UserDirectory> found = userDirectoryRepository.findAllById(distinctIds);
+        if (found != null) {
+            for (UserDirectory u : found) {
+                String formatted = formatUserDirectoryDisplayName(u);
+                if (formatted != null && !formatted.isBlank()) {
+                    names.put(u.getId(), formatted);
+                }
+            }
+        }
+        return names;
+    }
+
+    public void verifyProjectWriteAccess(Project project, UUID actorUserId) {
+        if (project == null) {
+            return;
+        }
+        if (project.getOrganizationId() != null && identityServiceClient == null) {
+            return;
+        }
+        enforceTaskOperationPolicy(project, actorUserId, null, false);
     }
 
     private void enforceTaskOperationPolicy(

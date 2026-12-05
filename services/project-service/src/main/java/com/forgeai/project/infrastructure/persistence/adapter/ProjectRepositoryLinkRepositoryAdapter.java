@@ -8,6 +8,7 @@ import com.forgeai.project.infrastructure.persistence.repository.SpringDataProje
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +41,14 @@ public class ProjectRepositoryLinkRepositoryAdapter implements ProjectRepository
     }
 
     @Override
+    public List<ProjectRepositoryLink> findByProjectIdIn(UUID organizationId, Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return List.of();
+        return springDataRepository.findByOrganizationIdAndProjectIdIn(organizationId, projectIds).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
     public boolean existsByProjectIdAndRepositoryId(UUID organizationId, UUID projectId, UUID repositoryId) {
         return springDataRepository.existsByOrganizationIdAndProjectIdAndRepositoryId(organizationId, projectId, repositoryId);
     }
@@ -52,6 +61,14 @@ public class ProjectRepositoryLinkRepositoryAdapter implements ProjectRepository
     @Override
     public List<ProjectRepositoryLink> findByProjectId(UUID projectId) {
         return springDataRepository.findByProjectId(projectId).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<ProjectRepositoryLink> findByProjectIdIn(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return List.of();
+        return springDataRepository.findByProjectIdIn(projectIds).stream()
                 .map(EntityDomainMapper::toDomain)
                 .collect(Collectors.toList());
     }

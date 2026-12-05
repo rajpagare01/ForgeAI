@@ -3,6 +3,7 @@ package com.forgeai.identity.application.service;
 import com.forgeai.identity.application.port.out.PermissionRepository;
 import com.forgeai.identity.application.port.out.RoleRepository;
 import com.forgeai.identity.domain.exception.InvalidRoleScopeException;
+import com.forgeai.identity.domain.exception.OrganizationAccessDeniedException;
 import com.forgeai.identity.domain.model.Permission;
 import com.forgeai.identity.domain.model.Role;
 import com.forgeai.identity.domain.model.RoleScope;
@@ -14,7 +15,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,5 +107,29 @@ public class RoleServiceTest {
         
         assertTrue(customRole.getPermissions().contains(permission));
         verify(roleRepository).save(customRole);
+    }
+
+    @Test
+    void listRoles_ReturnsSystemAndOrgRolesForMemberAndDeniesNonMember() {
+        UUID orgId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID outsiderId = UUID.randomUUID();
+        customRole.setOrganizationId(orgId);
+        customRole.setName("CUSTOM_QA");
+
+        when(authorizationService.getEffectiveOrganizationPermissions(memberId, orgId))
+                .thenReturn(Set.of("PROJECT_READ"));
+        when(roleRepository.findSystemRoles()).thenReturn(List.of(systemRole));
+        when(roleRepository.findByOrganizationId(orgId)).thenReturn(List.of(customRole));
+
+        List<Role> roles = roleService.listRoles(orgId, memberId);
+        assertEquals(2, roles.size());
+        assertEquals("OWNER", roles.get(0).getName());
+        assertEquals("CUSTOM_QA", roles.get(1).getName());
+
+        when(authorizationService.getEffectiveOrganizationPermissions(outsiderId, orgId))
+                .thenReturn(Set.of());
+        assertThrows(OrganizationAccessDeniedException.class,
+                () -> roleService.listRoles(orgId, outsiderId));
     }
 }

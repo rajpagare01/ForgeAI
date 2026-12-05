@@ -57,66 +57,46 @@ function TraceabilityMatrixContent() {
     setIsLoading(true);
     setErrorMessage(null);
     setAuthoritativeRepos({});
-    try {
-      const [traceResp, snapResp, repoResp, scRepoResp] = await Promise.allSettled([
-        apiClient.getProjectTraceability<ProjectTraceabilityResponse>(projectId),
-        apiClient.listTraceabilitySnapshots<TraceabilitySnapshot[]>(projectId),
-        apiClient.listProjectRepositories<any[]>(projectId),
-        apiClient.get<Repository[]>("/api/v1/repositories"),
-      ]);
 
-      if (traceResp.status === "fulfilled") {
-        setTraceData(traceResp.value);
-      } else {
+    // Critical path: load core traceability spine first so Spine Flow & Gaps render immediately
+    const tracePromise = apiClient
+      .getProjectTraceability<ProjectTraceabilityResponse>(projectId)
+      .then((value) => {
+        setTraceData(value);
+        setIsLoading(false);
+      })
+      .catch((err: any) => {
         setTraceData(null);
         if (process.env.NODE_ENV !== "production") {
           console.error("Failed to load project traceability", {
             projectId,
             orgId: currentOrg?.id,
             workspaceId: activeWorkspace?.id,
-            error: traceResp.reason,
+            error: err,
           });
         }
         setErrorMessage("Failed to load traceability data. The project might not exist or the service is unreachable.");
-      }
+        setIsLoading(false);
+      });
 
+    // Secondary tabs (snapshots & linked repository details) load in parallel without blocking main spine
+    const secondaryPromise = Promise.allSettled([
+      apiClient.listTraceabilitySnapshots<TraceabilitySnapshot[]>(projectId),
+      apiClient.listProjectRepositories<any[]>(projectId),
+    ]).then(([snapResp, repoResp]) => {
       if (snapResp.status === "fulfilled" && Array.isArray(snapResp.value)) {
         setSnapshots(snapResp.value);
       } else {
         setSnapshots([]);
       }
-
       if (repoResp.status === "fulfilled" && Array.isArray(repoResp.value)) {
         setRepositories(repoResp.value);
       } else {
         setRepositories([]);
       }
+    });
 
-      if (scRepoResp.status === "fulfilled" && Array.isArray(scRepoResp.value)) {
-        const nextMap: Record<string, Repository> = {};
-        for (const r of scRepoResp.value) {
-          if (r && r.id) {
-            nextMap[r.id] = r;
-          }
-        }
-        setAuthoritativeRepos(nextMap);
-      } else {
-        setAuthoritativeRepos({});
-      }
-    } catch (err: any) {
-      setTraceData(null);
-      if (process.env.NODE_ENV !== "production") {
-        console.error("An error occurred while loading traceability", {
-          projectId,
-          orgId: currentOrg?.id,
-          workspaceId: activeWorkspace?.id,
-          error: err,
-        });
-      }
-      setErrorMessage(err.message || "An error occurred while loading traceability.");
-    } finally {
-      setIsLoading(false);
-    }
+    await Promise.allSettled([tracePromise, secondaryPromise]);
   }, [projectId, currentOrg?.id, activeWorkspace?.id, isTenantLoading]);
 
   useEffect(() => {

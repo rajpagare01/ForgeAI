@@ -184,6 +184,17 @@ public class RoleService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.List<Role> listRoles(UUID organizationId, UUID currentUserId) {
+        if (authorizationService.getEffectiveOrganizationPermissions(currentUserId, organizationId).isEmpty()) {
+            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException(
+                    "Active organization membership required to view roles");
+        }
+        java.util.List<Role> roles = new java.util.ArrayList<>(roleRepository.findSystemRoles());
+        roles.addAll(roleRepository.findByOrganizationId(organizationId));
+        return roles;
+    }
+
+    @Transactional(readOnly = true)
     public Set<Permission> resolveEffectivePermissions(Set<UUID> roleIds) {
         Set<Permission> effectivePermissions = new HashSet<>();
         for (UUID roleId : roleIds) {

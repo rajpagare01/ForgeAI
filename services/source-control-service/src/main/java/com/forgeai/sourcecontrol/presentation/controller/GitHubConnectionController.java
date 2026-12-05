@@ -53,13 +53,14 @@ public class GitHubConnectionController {
      */
     @GetMapping("/connection")
     public ResponseEntity<GitHubConnectionResponse> getConnection(
-            @RequestParam(required = false) UUID workspaceId) {
+            @RequestParam(required = false) UUID workspaceId,
+            @RequestParam(required = false, defaultValue = "false") boolean lightweight) {
 
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
         UUID effectiveWsId = workspaceId != null ? workspaceId : TenantContext.getWorkspaceId();
 
-        GitHubConnectionResponse response = connectionService.getConnectionStatus(userId, effectiveWsId, orgId);
+        GitHubConnectionResponse response = connectionService.getConnectionStatus(userId, effectiveWsId, orgId, !lightweight);
         return ResponseEntity.ok(response);
     }
 

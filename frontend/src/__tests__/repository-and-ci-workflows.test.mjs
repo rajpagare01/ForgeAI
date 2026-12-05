@@ -25,6 +25,15 @@ const {
   formatTestRunTimestamp,
 } = await import("../lib/test-run-helpers.ts");
 
+const {
+  workspaceCache,
+} = await import("../lib/workspace-cache.ts");
+
+const {
+  buildTenantScope,
+  executeRepositoriesSplitLoad,
+} = await import("../lib/workspace-data-loaders.ts");
+
 // ---------------------------------------------------------------------------
 // Bug 2: Project traceability repository sync status presentation
 // ---------------------------------------------------------------------------
@@ -661,4 +670,153 @@ test("Issue 1 & 2: repositories page renders Never for unsynced rows, shows Pend
     },
   ]);
   assert.equal(refreshedToPublic[0].isPrivate, false);
+});
+
+test("executeRepositoriesSplitLoad renders saved repositories immediately while GitHub discovery is delayed or fails", async () => {
+  workspaceCache.clearAll();
+  const scope = buildTenantScope({ userId: "u-1", organizationId: "org-core", workspaceId: "ws-core" });
+
+  let resolveDiscovery;
+  const deferredDiscovery = new Promise((resolve) => {
+    resolveDiscovery = resolve;
+  });
+
+  const savedDelivered = [];
+  const discoveryDelivered = [];
+  const discoveryErrors = [];
+  let currentWorkspaceId = "ws-core";
+
+  const { savedPromise, backgroundPromise } = await executeRepositoriesSplitLoad({
+    client: {
+      async get(endpoint) {
+        if (endpoint.startsWith("/api/v1/repositories?workspaceId=")) {
+          return [
+            { id: "r1", fullName: "rajpagare01/ForgeAI", name: "ForgeAI", defaultBranch: "main", isPrivate: false },
+            { id: "r2", fullName: "rajpagare01/devcommand", name: "devcommand", defaultBranch: "main", isPrivate: true },
+            { id: "r3", fullName: "rajpagare01/doc-svc", name: "doc-svc", defaultBranch: "main", isPrivate: false },
+          ];
+        }
+        if (endpoint === "/api/v1/github/health") {
+          return { configured: true, status: "HEALTHY" };
+        }
+        if (endpoint.startsWith("/api/v1/github/connection")) {
+          return { workspaceId: "ws-core", installationStatus: "ACTIVE", connected: true };
+        }
+        if (endpoint.startsWith("/api/v1/repositories/available")) {
+          return deferredDiscovery;
+        }
+        throw new Error(`Unexpected endpoint ${endpoint}`);
+      },
+    },
+    scope,
+    forceRefresh: true,
+    callbacks: {
+      isCurrent: () => currentWorkspaceId === "ws-core",
+      onSavedRepositoriesReady: (repos) => savedDelivered.push(...repos),
+      onSavedRepositoriesError: () => {},
+      onHealthReady: () => {},
+      onConnectionReady: () => {},
+      onConnectionError: () => {},
+      onDiscoveryReady: (avail) => discoveryDelivered.push(...avail),
+      onDiscoveryError: (err) => discoveryErrors.push(err),
+    },
+  });
+
+  // Saved rows must become available WITHOUT waiting for deferredDiscovery
+  const savedRepos = await savedPromise;
+  assert.equal(savedRepos.length, 3);
+  assert.equal(savedDelivered.length, 3);
+  assert.equal(discoveryDelivered.length, 0);
+
+  // Simulate switching workspaces before delayed discovery completes -> stale discovery must be ignored
+  currentWorkspaceId = "ws-other";
+  resolveDiscovery([{ fullName: "rajpagare01/ForgeAI" }]);
+  await backgroundPromise;
+  assert.equal(discoveryDelivered.length, 0);
+
+  // Failing discovery must still leave saved repositories rendered & usable and invoke onDiscoveryError
+  workspaceCache.clearAll();
+  currentWorkspaceId = "ws-core";
+  const failedSavedDelivered = [];
+  const failedDisc = await executeRepositoriesSplitLoad({
+    client: {
+      async get(endpoint) {
+        if (endpoint.startsWith("/api/v1/repositories?workspaceId=")) {
+          return [{ id: "r1", fullName: "rajpagare01/ForgeAI", name: "ForgeAI" }];
+        }
+        if (endpoint === "/api/v1/github/health") {
+          return { configured: true, status: "HEALTHY" };
+        }
+        if (endpoint.startsWith("/api/v1/github/connection")) {
+          return { workspaceId: "ws-core", installationStatus: "ACTIVE", connected: true };
+        }
+        if (endpoint.startsWith("/api/v1/repositories/available")) {
+          throw new Error("GitHub discovery 504 timeout");
+        }
+        return [];
+      },
+    },
+    scope,
+    forceRefresh: true,
+    callbacks: {
+      isCurrent: () => true,
+      onSavedRepositoriesReady: (repos) => failedSavedDelivered.push(...repos),
+      onSavedRepositoriesError: () => {},
+      onHealthReady: () => {},
+      onConnectionReady: () => {},
+      onConnectionError: () => {},
+      onDiscoveryReady: () => {},
+      onDiscoveryError: (err) => discoveryErrors.push(err),
+    },
+  });
+
+  await failedDisc.savedPromise;
+  await failedDisc.backgroundPromise;
+  assert.equal(failedSavedDelivered.length, 1);
+  assert.equal(discoveryErrors.length, 1);
+  assert.match(discoveryErrors[0].message, /504 timeout/);
+});
+
+test("workspaceCache strictly isolates cached entries by user, organization, workspace, and project and invalidates cleanly", async () => {
+  workspaceCache.clearAll();
+  const user1Ws1 = buildTenantScope({ userId: "user-1", organizationId: "org-1", workspaceId: "ws-1" });
+  const user2Ws1 = buildTenantScope({ userId: "user-2", organizationId: "org-1", workspaceId: "ws-1" });
+  const user1Ws2 = buildTenantScope({ userId: "user-1", organizationId: "org-2", workspaceId: "ws-2" });
+
+  let calls = 0;
+  const r1 = await workspaceCache.getOrFetch(user1Ws1, "projects:list", async () => {
+    calls += 1;
+    return [{ id: "p-ws1" }];
+  }, { ttlMs: 15_000 });
+  const r1Cached = await workspaceCache.getOrFetch(user1Ws1, "projects:list", async () => {
+    calls += 1;
+    return [{ id: "should-not-hit" }];
+  }, { ttlMs: 15_000 });
+
+  assert.equal(r1.fromCache, false);
+  assert.equal(r1Cached.fromCache, true);
+  assert.equal(calls, 1);
+
+  // Different user on same workspace must NOT see user-1 cached entry
+  const rUser2 = await workspaceCache.getOrFetch(user2Ws1, "projects:list", async () => {
+    calls += 1;
+    return [{ id: "p-ws1-user2" }];
+  }, { ttlMs: 15_000 });
+  assert.equal(rUser2.fromCache, false);
+  assert.equal(rUser2.data[0].id, "p-ws1-user2");
+
+  // Different workspace/org must NOT see ws-1 cached entry
+  const rWs2 = await workspaceCache.getOrFetch(user1Ws2, "projects:list", async () => {
+    calls += 1;
+    return [{ id: "p-ws2" }];
+  }, { ttlMs: 15_000 });
+  assert.equal(rWs2.fromCache, false);
+  assert.equal(rWs2.data[0].id, "p-ws2");
+  assert.equal(calls, 3);
+
+  // Mutation invalidation clears ws-1 without disturbing ws-2
+  workspaceCache.invalidateScope({ workspaceId: "ws-1" });
+  assert.equal(workspaceCache.getCached(user1Ws1, "projects:list"), undefined);
+  assert.equal(workspaceCache.getCached(user2Ws1, "projects:list"), undefined);
+  assert.ok(workspaceCache.getCached(user1Ws2, "projects:list"));
 });

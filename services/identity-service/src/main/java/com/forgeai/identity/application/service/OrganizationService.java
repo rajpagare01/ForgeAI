@@ -194,10 +194,19 @@ public class OrganizationService {
         List<OrganizationMembership> memberships = membershipRepository.findByUserId(currentUserId).stream()
                 .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
                 .toList();
-
-        return memberships.stream()
-                .map(m -> organizationRepository.findById(m.getOrganizationId()).orElse(null))
+        if (memberships.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> orgIds = memberships.stream()
+                .map(OrganizationMembership::getOrganizationId)
+                .distinct()
+                .toList();
+        Map<UUID, Organization> orgsById = organizationRepository.findAllById(orgIds).stream()
                 .filter(o -> o != null && o.getStatus() == OrganizationStatus.ACTIVE)
+                .collect(Collectors.toMap(Organization::getId, o -> o, (a, b) -> a));
+        return memberships.stream()
+                .map(m -> orgsById.get(m.getOrganizationId()))
+                .filter(java.util.Objects::nonNull)
                 .toList();
     }
 
@@ -253,14 +262,9 @@ public class OrganizationService {
 
         Map<UUID, Role> roles = roleRepository.findByOrganizationId(organizationId).stream()
                 .collect(Collectors.toMap(Role::getId, r -> r));
-        
-        // Add system roles to the map
-        List<Role> systemRoles = List.of(
-                getSystemRole("OWNER"), getSystemRole("ADMIN"), getSystemRole("PROJECT_MANAGER"),
-                getSystemRole("DEVELOPER"), getSystemRole("TESTER"), getSystemRole("VIEWER"),
-                getSystemRole("TEAM_LEAD"), getSystemRole("TEAM_MEMBER")
-        );
-        for (Role r : systemRoles) {
+
+        // Add all system roles in a single batched query (eliminates 8 serial per-role queries)
+        for (Role r : roleRepository.findSystemRoles()) {
             roles.putIfAbsent(r.getId(), r);
         }
 
@@ -276,6 +280,22 @@ public class OrganizationService {
                     m.getStatus().name()
             );
         }).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public OrganizationMemberResponse getMyOrganizationMembership(UUID organizationId, UUID currentUserId) {
+        findActiveOrganization(organizationId);
+        OrganizationMembership membership = verifyActiveMembership(currentUserId, organizationId);
+        User user = userRepository.findById(currentUserId).orElse(null);
+        Role role = membership.getRoleId() != null ? roleRepository.findById(membership.getRoleId()).orElse(null) : null;
+        return new OrganizationMemberResponse(
+                membership.getId(),
+                membership.getUserId(),
+                user != null ? user.getUsername().value() : "Unknown",
+                user != null ? user.getEmail().value() : "Unknown",
+                role != null ? role.getName() : "Unknown",
+                membership.getStatus().name()
+        );
     }
 
     @Transactional

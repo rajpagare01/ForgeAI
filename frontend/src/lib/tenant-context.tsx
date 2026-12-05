@@ -1,9 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { Organization, Workspace } from "@/types";
 import { apiClient } from "./api-client";
 import { useAuth } from "./auth-context";
+import { workspaceCache } from "./workspace-cache";
 
 export interface TenantContextType {
   // Workspace abstraction
@@ -32,9 +33,12 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [currentOrgId, setCurrentOrgId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const userIdRef = useRef<string | null>(user?.id ?? null);
+  userIdRef.current = user?.id ?? null;
 
   const fetchWorkspacesAndOrgs = useCallback(async (): Promise<{ workspaces: Workspace[]; orgs: Organization[] }> => {
     if (!apiClient.getAccessToken()) {
+      workspaceCache.clearAll();
       setWorkspaces([]);
       setActiveWorkspace(null);
       setOrganizations([]);
@@ -46,21 +50,16 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       setIsLoading(true);
 
-      // 1. Fetch authoritative workspaces for authenticated user
+      // Fetch workspaces and organizations in parallel instead of serially
+      const [wsSettled, orgSettled] = await Promise.allSettled([
+        apiClient.get<Workspace[]>("/api/v1/workspaces"),
+        apiClient.get<any[]>("/api/v1/organizations"),
+      ]);
+
       let loadedWorkspaces: Workspace[] = [];
-      try {
-        const wsData = await apiClient.get<Workspace[]>("/api/v1/workspaces");
-        if (Array.isArray(wsData) && wsData.length > 0) {
-          loadedWorkspaces = wsData;
-        } else {
-          // Reconcile personal workspace from backend
-          const personalWs = await apiClient.get<Workspace>("/api/v1/workspaces/personal");
-          if (personalWs && personalWs.id) {
-            loadedWorkspaces = [personalWs];
-          }
-        }
-      } catch (wsErr) {
-        console.warn("Failed to load /api/v1/workspaces, checking /api/v1/workspaces/personal:", wsErr);
+      if (wsSettled.status === "fulfilled" && Array.isArray(wsSettled.value) && wsSettled.value.length > 0) {
+        loadedWorkspaces = wsSettled.value;
+      } else {
         try {
           const personalWs = await apiClient.get<Workspace>("/api/v1/workspaces/personal");
           if (personalWs && personalWs.id) {
@@ -71,29 +70,20 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           loadedWorkspaces = [];
         }
       }
-
       setWorkspaces(loadedWorkspaces);
 
-      // 2. Fetch authoritative organizations
       let loadedOrgs: Organization[] = [];
-      try {
-        const orgData = await apiClient.get<any[]>("/api/v1/organizations");
-        if (Array.isArray(orgData)) {
-          loadedOrgs = orgData.map((item) => ({
-            id: item.id,
-            name: item.name,
-            slug: item.slug,
-            role: item.role || "ADMIN",
-            projectsCount: item.projectsCount ?? 0,
-          }));
-        }
-      } catch (orgErr) {
-        console.warn("Failed to load organizations:", orgErr);
-        loadedOrgs = [];
+      if (orgSettled.status === "fulfilled" && Array.isArray(orgSettled.value)) {
+        loadedOrgs = orgSettled.value.map((item) => ({
+          id: item.id,
+          name: item.name,
+          slug: item.slug,
+          role: item.role || "ADMIN",
+          projectsCount: item.projectsCount ?? 0,
+        }));
       }
       setOrganizations(loadedOrgs);
 
-      // 3. Determine active workspace
       const storedWsId = apiClient.getActiveWorkspaceId();
 
       let selectedWs: Workspace | null = null;
@@ -101,7 +91,6 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         selectedWs = loadedWorkspaces.find((w) => w.id === storedWsId) || null;
       }
       if (!selectedWs && loadedWorkspaces.length > 0) {
-        // Default to personal workspace or first loaded workspace
         selectedWs = loadedWorkspaces.find((w) => w.type === "PERSONAL") || loadedWorkspaces[0];
       }
 
@@ -114,7 +103,6 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setCurrentOrgId(selectedWs.organizationId);
           apiClient.setActiveOrgId(selectedWs.organizationId);
         } else {
-          // In personal workspace, clear active org header so headers don't leak
           setCurrentOrgId(null);
           apiClient.setActiveOrgId(null);
         }
@@ -126,7 +114,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             type: "ORGANIZATION",
             name: org.name,
             organizationId: org.id,
-            ownerUserId: user?.id || "",
+            ownerUserId: userIdRef.current || "",
           };
           setActiveWorkspace(syntheticOrgWs);
           apiClient.setActiveWorkspaceId(org.id);
@@ -147,7 +135,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setIsLoading(false);
     }
-  }, [user]);
+  }, [user?.id]);
 
   useEffect(() => {
     fetchWorkspacesAndOrgs();
@@ -158,6 +146,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const target = workspaces.find((w) => w.id === workspaceId);
       if (!target) return;
 
+      workspaceCache.clearAll();
       setActiveWorkspace(target);
       apiClient.setActiveWorkspaceId(target.id);
       apiClient.setActiveWorkspaceType(target.type);
@@ -182,6 +171,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const switchOrganization = useCallback(
     (orgId: string, overrideWorkspaces?: Workspace[], overrideOrgs?: Organization[]) => {
+      workspaceCache.clearAll();
       const wsSource = overrideWorkspaces || workspaces;
       const orgSource = overrideOrgs || organizations;
       const orgWs = wsSource.find((w) => w.type === "ORGANIZATION" && w.organizationId === orgId);

@@ -3,9 +3,13 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Project, Task, TaskStatus, TaskPriority } from "@/types";
+import { Project, Task, TaskStatus, TaskPriority, Team } from "@/types";
+import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { workspaceCache } from "@/lib/workspace-cache";
+import { buildTenantScope } from "@/lib/workspace-data-loaders";
+import { resolveProjectRepositoryTarget } from "@/lib/project-repo-resolution";
 import { MemberPicker } from "@/components/projects/MemberPicker";
 import {
   type AssignableMembersLoadState,
@@ -47,6 +51,7 @@ import {
   Link2,
   FileText,
   RefreshCw,
+  Users,
   X,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -95,6 +100,7 @@ interface CodeLinkItem {
 }
 
 function ProjectsPageContent() {
+  const { user } = useAuth();
   const { currentOrg, activeWorkspace, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -102,6 +108,9 @@ function ProjectsPageContent() {
   const searchQuery = rawSearchQuery.trim().toLowerCase();
   const [projects, setProjects] = useState<Project[]>([]);
   const [availableRepositories, setAvailableRepositories] = useState<any[]>([]);
+  const [orgTeams, setOrgTeams] = useState<Team[]>([]);
+  const [teamsStatus, setTeamsStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -109,6 +118,11 @@ function ProjectsPageContent() {
   // Active Workspace / Project View State
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [projectRepoLinksState, setProjectRepoLinksState] = useState<{
+    links: any[];
+    status: "idle" | "loading" | "ready" | "error";
+    errorMessage: string | null;
+  }>({ links: [], status: "idle", errorMessage: null });
   const [tasksState, setTasksState] = useState<BoardSectionLoadState<Task>>(() =>
     createInitialSectionState<Task>()
   );
@@ -126,13 +140,24 @@ function ProjectsPageContent() {
   const [pendingRepoLink, setPendingRepoLink] = useState<PendingRepositoryLinkState | null>(null);
   const [isRetryingRepoLink, setIsRetryingRepoLink] = useState(false);
   const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
+  const activeOrgIdRef = useRef<string | null>(
+    !isPersonalWorkspace ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null) : null
+  );
   const selectedProjectIdRef = useRef<string | null>(null);
   const projectsRequestSeqRef = useRef<number>(0);
   const reposRequestSeqRef = useRef<number>(0);
+  const teamsRequestSeqRef = useRef<number>(0);
+  const linksRequestSeqRef = useRef<number>(0);
   const boardRequestSeqRef = useRef<number>(0);
   const tasksRequestSeqRef = useRef<number>(0);
   const requirementsRequestSeqRef = useRef<number>(0);
   const membersRequestSeqRef = useRef<number>(0);
+  const backlogGenSeqRef = useRef<number>(0);
+  const backlogImportSeqRef = useRef<number>(0);
+  const backlogGenAbortRef = useRef<AbortController | null>(null);
+  const draftSnapshotsRef = useRef<
+    Map<string, { draft: BacklogImportDraft; outcome: BacklogImportOutcome | null }>
+  >(new Map());
   const hasExplicitTaskReqSelectionRef = useRef<boolean>(false);
   const isSubmittingCreateRef = useRef<boolean>(false);
   const isRetryingLinkRef = useRef<boolean>(false);
@@ -164,12 +189,15 @@ function ProjectsPageContent() {
   const [key, setKey] = useState("");
   const [description, setDescription] = useState("");
   const [selectedRepoId, setSelectedRepoId] = useState("");
+  const [selectedTeamId, setSelectedTeamId] = useState("");
   const [createFormError, setCreateFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // AI Sprint Planner Modal State
   const [showAiBacklogModal, setShowAiBacklogModal] = useState(false);
   const [backlogPrompt, setBacklogPrompt] = useState("");
+  const [selectedBacklogRepoId, setSelectedBacklogRepoId] = useState("");
+  const [allowRepoFreeBacklog, setAllowRepoFreeBacklog] = useState(false);
   const [isGeneratingBacklog, setIsGeneratingBacklog] = useState(false);
   const [backlogDraft, setBacklogDraft] = useState<BacklogImportDraft | null>(null);
   const [backlogOutcome, setBacklogOutcome] = useState<BacklogImportOutcome | null>(null);
@@ -198,9 +226,11 @@ function ProjectsPageContent() {
   const [isLoadingLinks, setIsLoadingLinks] = useState(false);
   const [linkType, setLinkType] = useState<"COMMIT" | "BRANCH" | "PULL_REQUEST">("COMMIT");
   const [linkExternalRef, setLinkExternalRef] = useState("");
+  const [selectedCodeLinkRepoId, setSelectedCodeLinkRepoId] = useState("");
   const [isSubmittingLink, setIsSubmittingLink] = useState(false);
 
   // Sync Git Activity State
+  const [selectedSyncRepoId, setSelectedSyncRepoId] = useState("");
   const [isSyncingGit, setIsSyncingGit] = useState(false);
 
   const showNotification = (msg: string) => {
@@ -208,24 +238,142 @@ function ProjectsPageContent() {
     setTimeout(() => setSuccessToast(null), 5000);
   };
 
+  // Clear active state & bump sequence numbers BEFORE triggering workspace-scoped fetches
+  useEffect(() => {
+    const nextWsId = activeWorkspace?.id ?? null;
+    const nextOrgId = !isPersonalWorkspace
+      ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null)
+      : null;
+
+    if (activeWorkspaceIdRef.current !== nextWsId || activeOrgIdRef.current !== nextOrgId) {
+      activeWorkspaceIdRef.current = nextWsId;
+      activeOrgIdRef.current = nextOrgId;
+      selectedProjectIdRef.current = null;
+      projectsRequestSeqRef.current += 1;
+      reposRequestSeqRef.current += 1;
+      teamsRequestSeqRef.current += 1;
+      linksRequestSeqRef.current += 1;
+      boardRequestSeqRef.current += 1;
+      tasksRequestSeqRef.current += 1;
+      requirementsRequestSeqRef.current += 1;
+      membersRequestSeqRef.current += 1;
+      backlogGenSeqRef.current += 1;
+      backlogImportSeqRef.current += 1;
+      if (backlogGenAbortRef.current) {
+        backlogGenAbortRef.current.abort();
+        backlogGenAbortRef.current = null;
+      }
+      isImportingBacklogRef.current = false;
+      hasExplicitTaskReqSelectionRef.current = false;
+      createProjIdemKeyRef.current = null;
+      createLinkIdemKeyRef.current = null;
+      createTaskIdemKeyRef.current = null;
+      createReqIdemKeyRef.current = null;
+
+      setSelectedProjectId(null);
+      setSelectedProject(null);
+      setProjects([]);
+      setAvailableRepositories([]);
+      setSelectedRepoId("");
+      setSelectedTeamId("");
+      setOrgTeams([]);
+      setTeamsStatus("idle");
+      setTeamsError(null);
+      setProjectRepoLinksState({ links: [], status: "idle", errorMessage: null });
+      setSelectedCodeLinkRepoId("");
+      setSelectedSyncRepoId("");
+      setSelectedBacklogRepoId("");
+      setAllowRepoFreeBacklog(false);
+      setTasksState(createInitialSectionState<Task>(nextWsId, null));
+      setRequirementsState(createInitialSectionState<any>(nextWsId, null));
+      setProjectMetaStatus("idle");
+      setProjectMetaError(null);
+      setShowRequirementsPanel(false);
+      setTaskReqId("");
+      setTaskAssigneeId("");
+      setMembersState(createInitialMembersState(nextWsId, null));
+      setPendingRepoLink(null);
+      setShowCreateModal(false);
+      setShowAiBacklogModal(false);
+      setShowAddReqModal(false);
+      setShowAddTaskModal(false);
+      setLinkTask(null);
+      setIsGeneratingBacklog(false);
+      setIsImportingBacklog(false);
+      setBacklogDraft(null);
+      setBacklogOutcome(null);
+      setBacklogError(null);
+      setError(null);
+      setCreateFormError(null);
+    }
+  }, [activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace]);
+
+  // Fetch organization teams (org-scoped, stale-response guarded)
+  const fetchOrgTeams = useCallback(async (forceRefresh = false) => {
+    const orgId = !isPersonalWorkspace
+      ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null)
+      : null;
+    if (isTenantLoading || !activeWorkspace?.id || isPersonalWorkspace || !orgId) {
+      setOrgTeams([]);
+      setTeamsStatus("idle");
+      setTeamsError(null);
+      return;
+    }
+    const wsId = activeWorkspace.id;
+    const seq = ++teamsRequestSeqRef.current;
+    setTeamsStatus("loading");
+    setTeamsError(null);
+    const scope = buildTenantScope({ userId: user?.id ?? null, organizationId: orgId, workspaceId: wsId });
+    try {
+      const result = await workspaceCache.getOrFetch<Team[]>(
+        scope,
+        `teams:${orgId}`,
+        () => apiClient.listOrganizationTeams(orgId),
+        { ttlMs: 30_000, forceRefresh: forceRefresh === true }
+      );
+      if (
+        teamsRequestSeqRef.current !== seq ||
+        activeWorkspaceIdRef.current !== wsId ||
+        activeOrgIdRef.current !== orgId
+      ) {
+        return;
+      }
+      setOrgTeams(Array.isArray(result.data) ? result.data : []);
+      setTeamsStatus("ready");
+    } catch (e: any) {
+      if (
+        teamsRequestSeqRef.current === seq &&
+        activeWorkspaceIdRef.current === wsId &&
+        activeOrgIdRef.current === orgId
+      ) {
+        console.warn("Failed to load organization teams:", e);
+        setTeamsStatus("error");
+        setTeamsError(formatUserError(e, "Could not load organization teams."));
+      }
+    }
+  }, [activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, user?.id]);
+
   // Fetch available repositories (workspace-scoped, stale-response guarded)
-  const fetchRepositories = useCallback(async () => {
+  const fetchRepositories = useCallback(async (forceRefresh = false) => {
     if (isTenantLoading || !activeWorkspace?.id) return;
     const wsId = activeWorkspace.id;
+    const orgId = !isPersonalWorkspace ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null) : null;
     const seq = ++reposRequestSeqRef.current;
+    const scope = buildTenantScope({ userId: user?.id ?? null, organizationId: orgId, workspaceId: wsId });
     try {
-      const data = await apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`);
+      const result = await workspaceCache.getOrFetch<any[]>(
+        scope,
+        "repositories:list",
+        () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
+        { ttlMs: 15_000, forceRefresh: forceRefresh === true }
+      );
       if (reposRequestSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) {
         return;
       }
+      const data = result.data;
       if (Array.isArray(data)) {
         setAvailableRepositories(data);
-        setSelectedRepoId((prev) => {
-          if (prev && data.some((r) => r.id === prev)) {
-            return prev;
-          }
-          return data.length > 0 ? data[0].id : "";
-        });
+        setSelectedRepoId((prev) => (prev && data.some((r) => r.id === prev) ? prev : ""));
       } else {
         setAvailableRepositories([]);
         setSelectedRepoId("");
@@ -235,24 +383,32 @@ function ProjectsPageContent() {
         console.warn("Failed to load repositories:", e);
       }
     }
-  }, [activeWorkspace?.id, isTenantLoading]);
+  }, [activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, user?.id]);
 
   // Fetch all projects (workspace-scoped, stale-response guarded)
-  const fetchProjects = useCallback(async () => {
+  const fetchProjects = useCallback(async (forceRefresh = false) => {
     if (isTenantLoading) return;
     if (!activeWorkspace?.id) {
       setIsLoading(false);
       return;
     }
     const wsId = activeWorkspace.id;
+    const orgId = !isPersonalWorkspace ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null) : null;
     const seq = ++projectsRequestSeqRef.current;
+    const scope = buildTenantScope({ userId: user?.id ?? null, organizationId: orgId, workspaceId: wsId });
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiClient.get<any[]>(`/api/v1/projects?workspaceId=${wsId}`);
+      const result = await workspaceCache.getOrFetch<any[]>(
+        scope,
+        "projects:list",
+        () => apiClient.get<any[]>(`/api/v1/projects?workspaceId=${wsId}`),
+        { ttlMs: 15_000, forceRefresh: forceRefresh === true }
+      );
       if (projectsRequestSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) {
         return;
       }
+      const data = result.data;
       if (Array.isArray(data)) {
         const mapped: Project[] = data.map((p) => ({
           id: p.id,
@@ -283,55 +439,14 @@ function ProjectsPageContent() {
         setIsLoading(false);
       }
     }
-  }, [activeWorkspace?.id, isTenantLoading]);
+  }, [activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, user?.id]);
 
   useEffect(() => {
+    if (isTenantLoading) return;
     fetchRepositories();
     fetchProjects();
-  }, [fetchRepositories, fetchProjects]);
-
-  useEffect(() => {
-    const nextWsId = activeWorkspace?.id ?? null;
-    if (activeWorkspaceIdRef.current !== nextWsId) {
-      activeWorkspaceIdRef.current = nextWsId;
-      selectedProjectIdRef.current = null;
-      projectsRequestSeqRef.current += 1;
-      reposRequestSeqRef.current += 1;
-      boardRequestSeqRef.current += 1;
-      tasksRequestSeqRef.current += 1;
-      requirementsRequestSeqRef.current += 1;
-      membersRequestSeqRef.current += 1;
-      hasExplicitTaskReqSelectionRef.current = false;
-      createProjIdemKeyRef.current = null;
-      createLinkIdemKeyRef.current = null;
-      createTaskIdemKeyRef.current = null;
-      createReqIdemKeyRef.current = null;
-
-      setSelectedProjectId(null);
-      setSelectedProject(null);
-      setAvailableRepositories([]);
-      setSelectedRepoId("");
-      setTasksState(createInitialSectionState<Task>(nextWsId, null));
-      setRequirementsState(createInitialSectionState<any>(nextWsId, null));
-      setProjectMetaStatus("idle");
-      setProjectMetaError(null);
-      setShowRequirementsPanel(false);
-      setTaskReqId("");
-      setTaskAssigneeId("");
-      setMembersState(createInitialMembersState(nextWsId, null));
-      setPendingRepoLink(null);
-      setShowCreateModal(false);
-      setShowAiBacklogModal(false);
-      setShowAddReqModal(false);
-      setShowAddTaskModal(false);
-      setLinkTask(null);
-      setBacklogDraft(null);
-      setBacklogOutcome(null);
-      setBacklogError(null);
-      setError(null);
-      setCreateFormError(null);
-    }
-  }, [activeWorkspace?.id]);
+    fetchOrgTeams();
+  }, [isTenantLoading, fetchRepositories, fetchProjects, fetchOrgTeams]);
 
   useEffect(() => {
     selectedProjectIdRef.current = selectedProjectId;
@@ -367,8 +482,8 @@ function ProjectsPageContent() {
         setMembersState(outcome.state);
         setTaskAssigneeId((prevAssignee) =>
           outcome.state.canAssign &&
-          prevAssignee &&
-          outcome.state.members.some((m) => m.userId === prevAssignee)
+            prevAssignee &&
+            outcome.state.members.some((m) => m.userId === prevAssignee)
             ? prevAssignee
             : ""
         );
@@ -460,9 +575,63 @@ function ProjectsPageContent() {
     [activeWorkspace?.id]
   );
 
-  // Fetch project metadata, tasks, and requirements independently (never depends on taskReqId)
+  // Load persisted repository links for the active project
+  const loadProjectRepoLinks = useCallback(
+    async (projId: string, forceRefresh = false) => {
+      const wsId = activeWorkspace?.id || "default";
+      const orgId = !isPersonalWorkspace ? (currentOrg?.id ?? activeWorkspace?.organizationId ?? null) : null;
+      const seq = ++linksRequestSeqRef.current;
+      const scope = buildTenantScope({
+        userId: user?.id ?? null,
+        organizationId: orgId,
+        workspaceId: wsId,
+        projectId: projId,
+      });
+      setProjectRepoLinksState((prev) => ({
+        links: prev.status === "ready" ? prev.links : [],
+        status: "loading",
+        errorMessage: null,
+      }));
+      try {
+        const result = await workspaceCache.getOrFetch<any[]>(
+          scope,
+          `project-links:${projId}`,
+          () => apiClient.get<any[]>(`/api/v1/projects/${projId}/repositories`),
+          { ttlMs: 15_000, forceRefresh: forceRefresh === true }
+        );
+        if (
+          linksRequestSeqRef.current !== seq ||
+          (activeWorkspaceIdRef.current || "default") !== wsId ||
+          selectedProjectIdRef.current !== projId
+        ) {
+          return;
+        }
+        setProjectRepoLinksState({
+          links: Array.isArray(result.data) ? result.data : [],
+          status: "ready",
+          errorMessage: null,
+        });
+      } catch (err: any) {
+        if (
+          linksRequestSeqRef.current === seq &&
+          (activeWorkspaceIdRef.current || "default") === wsId &&
+          selectedProjectIdRef.current === projId
+        ) {
+          console.warn("Failed to load project repository links:", err);
+          setProjectRepoLinksState({
+            links: [],
+            status: "error",
+            errorMessage: formatUserError(err, "Could not load project repository links."),
+          });
+        }
+      }
+    },
+    [activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, user?.id]
+  );
+
+  // Fetch project metadata, links, tasks, and requirements independently (never depends on taskReqId)
   const fetchProjectDetails = useCallback(
-    async (projId: string) => {
+    async (projId: string, forceRefresh = false) => {
       const wsId = activeWorkspace?.id || "default";
       const seq = ++boardRequestSeqRef.current;
       setProjectMetaStatus("loading");
@@ -511,11 +680,12 @@ function ProjectsPageContent() {
 
       await Promise.allSettled([
         metaPromise,
+        loadProjectRepoLinks(projId, forceRefresh),
         loadProjectTasks(projId),
         loadProjectRequirements(projId),
       ]);
     },
-    [activeWorkspace?.id, loadProjectTasks, loadProjectRequirements]
+    [activeWorkspace?.id, loadProjectRepoLinks, loadProjectTasks, loadProjectRequirements]
   );
 
   useEffect(() => {
@@ -529,16 +699,38 @@ function ProjectsPageContent() {
   const openProjectWorkspace = (proj: Project) => {
     const wsId = activeWorkspace?.id ?? null;
     boardRequestSeqRef.current += 1;
+    linksRequestSeqRef.current += 1;
     tasksRequestSeqRef.current += 1;
     requirementsRequestSeqRef.current += 1;
     membersRequestSeqRef.current += 1;
+    backlogGenSeqRef.current += 1;
+    backlogImportSeqRef.current += 1;
+    if (backlogGenAbortRef.current) {
+      backlogGenAbortRef.current.abort();
+      backlogGenAbortRef.current = null;
+    }
+    isImportingBacklogRef.current = false;
     selectedProjectIdRef.current = proj.id;
     hasExplicitTaskReqSelectionRef.current = false;
     createTaskIdemKeyRef.current = null;
     createReqIdemKeyRef.current = null;
 
+    const snapshotKey = `${wsId || "default"}:${proj.id}`;
+    const savedSnapshot = draftSnapshotsRef.current.get(snapshotKey);
+    const matchingSnapshot =
+      savedSnapshot &&
+        savedSnapshot.draft.projectId === proj.id &&
+        (savedSnapshot.draft.workspaceId ?? null) === wsId
+        ? savedSnapshot
+        : null;
+
     setSelectedProjectId(proj.id);
     setSelectedProject(proj);
+    setProjectRepoLinksState({ links: [], status: "loading", errorMessage: null });
+    setSelectedCodeLinkRepoId("");
+    setSelectedSyncRepoId("");
+    setSelectedBacklogRepoId("");
+    setAllowRepoFreeBacklog(false);
     setTasksState(createInitialSectionState<Task>(wsId, proj.id));
     setRequirementsState(createInitialSectionState<any>(wsId, proj.id));
     setProjectMetaStatus("loading");
@@ -546,8 +738,10 @@ function ProjectsPageContent() {
     setShowRequirementsPanel(false);
     setTaskReqId("");
     setTaskAssigneeId("");
-    setBacklogDraft(null);
-    setBacklogOutcome(null);
+    setIsGeneratingBacklog(false);
+    setIsImportingBacklog(false);
+    setBacklogDraft(matchingSnapshot?.draft ?? null);
+    setBacklogOutcome(matchingSnapshot?.outcome ?? null);
     setBacklogError(null);
     setShowAiBacklogModal(false);
     setShowAddReqModal(false);
@@ -563,15 +757,28 @@ function ProjectsPageContent() {
     const wsId = activeWorkspace?.id ?? null;
     selectedProjectIdRef.current = null;
     boardRequestSeqRef.current += 1;
+    linksRequestSeqRef.current += 1;
     tasksRequestSeqRef.current += 1;
     requirementsRequestSeqRef.current += 1;
     membersRequestSeqRef.current += 1;
+    backlogGenSeqRef.current += 1;
+    backlogImportSeqRef.current += 1;
+    if (backlogGenAbortRef.current) {
+      backlogGenAbortRef.current.abort();
+      backlogGenAbortRef.current = null;
+    }
+    isImportingBacklogRef.current = false;
     hasExplicitTaskReqSelectionRef.current = false;
     createTaskIdemKeyRef.current = null;
     createReqIdemKeyRef.current = null;
 
     setSelectedProjectId(null);
     setSelectedProject(null);
+    setProjectRepoLinksState({ links: [], status: "idle", errorMessage: null });
+    setSelectedCodeLinkRepoId("");
+    setSelectedSyncRepoId("");
+    setSelectedBacklogRepoId("");
+    setAllowRepoFreeBacklog(false);
     setTasksState(createInitialSectionState<Task>(wsId, null));
     setRequirementsState(createInitialSectionState<any>(wsId, null));
     setProjectMetaStatus("idle");
@@ -579,6 +786,8 @@ function ProjectsPageContent() {
     setShowRequirementsPanel(false);
     setTaskReqId("");
     setTaskAssigneeId("");
+    setIsGeneratingBacklog(false);
+    setIsImportingBacklog(false);
     setBacklogDraft(null);
     setBacklogOutcome(null);
     setBacklogError(null);
@@ -613,6 +822,7 @@ function ProjectsPageContent() {
         key: cleanKey,
         description: description.trim() || undefined,
         workspaceId: activeWorkspace.id,
+        teamId: !isPersonalWorkspace && selectedTeamId ? selectedTeamId : undefined,
       };
 
       const selectedRepo = selectedRepoId
@@ -652,13 +862,15 @@ function ProjectsPageContent() {
         }
       }
 
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
       setShowCreateModal(false);
       setName("");
       setKey("");
       setDescription("");
-      setSelectedRepoId(availableRepositories[0]?.id || "");
+      setSelectedRepoId("");
+      setSelectedTeamId("");
       setCreateFormError(null);
-      await fetchProjects();
+      await fetchProjects(true);
     } catch (err: any) {
       console.error("Failed to create project:", err);
       const msg = formatUserError(err, "Failed to create project on Gateway.");
@@ -677,8 +889,9 @@ function ProjectsPageContent() {
         status: targetStatus,
       });
       // Refresh local tasks & project dynamic health score
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: selectedProjectId });
       if (selectedProjectId) {
-        await fetchProjectDetails(selectedProjectId);
+        await fetchProjectDetails(selectedProjectId, true);
       }
       showNotification(`✓ Task ${task.taskKey} transitioned to ${targetStatus}`);
     } catch (err: any) {
@@ -702,26 +915,33 @@ function ProjectsPageContent() {
     }
   };
 
-  // Submit Code Link
+  // Submit Code Link (uses verified persisted project link only; never falls back to an unrelated workspace repository)
   const handleAddCodeLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkTask || !linkExternalRef.trim()) return;
+    if (!linkTask || !linkExternalRef.trim() || !selectedProjectId) return;
+
+    const resolution = resolveProjectRepositoryTarget({
+      projectId: selectedProjectId,
+      projectLinks: projectRepoLinksState.links,
+      projectLinksStatus: projectRepoLinksState.status,
+      workspaceRepos: availableRepositories,
+      preferredRepoId: selectedCodeLinkRepoId,
+    });
+    if (resolution.status !== "RESOLVED") {
+      setError(resolution.errorMessage);
+      return;
+    }
 
     setIsSubmittingLink(true);
+    setError(null);
     try {
-      const linkedRepo = availableRepositories.find(
-        (r) => r.fullName === selectedProject?.repositoryName || r.name === selectedProject?.repositoryName
-      );
-      const repoId = linkedRepo?.id || availableRepositories[0]?.id;
-      if (!repoId) {
-        throw new Error("No repository connected to workspace. Please connect a repository in Source Control first.");
-      }
       await apiClient.post(`/api/v1/tasks/${linkTask.id}/links`, {
         linkType,
         externalRef: linkExternalRef.trim(),
-        repositoryId: repoId,
+        repositoryId: resolution.repository.id,
         createdBy: "MANUAL",
       });
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: selectedProjectId });
       showNotification(`✓ Linked ${linkType} to ${linkTask.taskKey}`);
       // Refresh links
       const links = await apiClient.get<CodeLinkItem[]>(`/api/v1/tasks/${linkTask.id}/links`);
@@ -735,40 +955,64 @@ function ProjectsPageContent() {
     }
   };
 
-  // Sync Git Activity to Tasks
+  // Sync Git Activity to Tasks (uses verified persisted link, actual branch, and propagates commit-fetch errors)
   const handleSyncGitActivity = async () => {
     if (!selectedProjectId) return;
+    const resolution = resolveProjectRepositoryTarget({
+      projectId: selectedProjectId,
+      projectLinks: projectRepoLinksState.links,
+      projectLinksStatus: projectRepoLinksState.status,
+      workspaceRepos: availableRepositories,
+      preferredRepoId: selectedSyncRepoId,
+    });
+    if (resolution.status !== "RESOLVED") {
+      setError(resolution.errorMessage);
+      return;
+    }
+
+    const targetRepo = resolution.repository;
     setIsSyncingGit(true);
+    setError(null);
     try {
-      let activities: any[] = [];
-      try {
-        const linkedRepo = availableRepositories.find(
-          (r) => r.fullName === selectedProject?.repositoryName || r.name === selectedProject?.repositoryName
-        );
-        const repoId = linkedRepo?.id || availableRepositories[0]?.id;
-        if (repoId) {
-          const commits = await apiClient.get<any[]>(`/api/v1/repositories/${repoId}/commits?limit=15`);
-          if (Array.isArray(commits)) {
-            activities = commits.map((c) => ({
-              sha: c.sha,
-              message: c.message,
-              branch: "main",
-              repositoryId: repoId,
-            }));
-          }
-        }
-      } catch (cErr) {
-        console.warn("Could not load repo commits for sync:", cErr);
+      const commits = await apiClient.get<any[]>(
+        `/api/v1/repositories/${targetRepo.id}/commits?limit=15`
+      );
+      if (!Array.isArray(commits)) {
+        throw new Error(`Unexpected response when fetching commits for ${targetRepo.fullName || targetRepo.name || targetRepo.id}.`);
       }
+
+      const activities = commits.map((c) => {
+        const branchName =
+          (typeof c.branch === "string" && c.branch.trim()) ||
+          (typeof c.branchName === "string" && c.branchName.trim()) ||
+          (typeof targetRepo.defaultBranch === "string" &&
+            targetRepo.defaultBranch !== "Unknown" &&
+            targetRepo.defaultBranch.trim()) ||
+          undefined;
+        return {
+          sha: c.sha,
+          message: c.message,
+          ...(branchName ? { branch: branchName } : {}),
+          repositoryId: targetRepo.id,
+        };
+      });
 
       const res = await apiClient.post<any>(`/api/v1/projects/${selectedProjectId}/sync-git-activity`, {
         activities,
       });
-      showNotification(`✓ Git Sync: linked ${res?.linkedCount || 0} artifacts, updated ${res?.statusProgressedCount || 0} tasks!`);
-      await fetchProjectDetails(selectedProjectId);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: selectedProjectId });
+      showNotification(
+        `✓ Git Sync (${targetRepo.fullName || targetRepo.name || "linked repo"}): linked ${res?.linkedCount || 0} artifacts, updated ${res?.statusProgressedCount || 0} tasks!`
+      );
+      await fetchProjectDetails(selectedProjectId, true);
     } catch (err: any) {
       console.error("Failed to sync git activity:", err);
-      setError(formatUserError(err, "Unable to sync Git activity right now. Please check that a repository is linked and try again."));
+      setError(
+        formatUserError(
+          err,
+          `Unable to sync commits from ${targetRepo.fullName || targetRepo.name || "the linked repository"}. Check repository access and try again.`
+        )
+      );
     } finally {
       setIsSyncingGit(false);
     }
@@ -796,11 +1040,12 @@ function ProjectsPageContent() {
         { headers: { "Idempotency-Key": createReqIdemKeyRef.current } }
       );
       createReqIdemKeyRef.current = null;
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: selectedProjectId });
       setShowAddReqModal(false);
       setReqTitle("");
       setReqDescription("");
       showNotification(`✓ Requirement ${reqIdentifier.trim().toUpperCase()} created!`);
-      await fetchProjectDetails(selectedProjectId);
+      await fetchProjectDetails(selectedProjectId, true);
     } catch (err: any) {
       console.error("Failed to create requirement:", err);
       setError(formatUserError(err, "Failed to create requirement."));
@@ -835,12 +1080,13 @@ function ProjectsPageContent() {
         { headers: { "Idempotency-Key": createTaskIdemKeyRef.current } }
       );
       createTaskIdemKeyRef.current = null;
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: selectedProjectId });
       setShowAddTaskModal(false);
       setTaskTitle("");
       setTaskDesc("");
       setTaskAssigneeId("");
       showNotification(`✓ Task ${taskKey.trim().toUpperCase()} created!`);
-      await fetchProjectDetails(selectedProjectId);
+      await fetchProjectDetails(selectedProjectId, true);
     } catch (err: any) {
       console.error("Failed to create task:", err);
       setError(formatUserError(err, "Failed to create task."));
@@ -864,11 +1110,11 @@ function ProjectsPageContent() {
         prev.map((t) =>
           t.id === taskId
             ? {
-                ...t,
-                assigneeId: updated.assigneeId ?? null,
-                assigneeName: resolvedLabel,
-                version: updated.version ?? t.version,
-              }
+              ...t,
+              assigneeId: updated.assigneeId ?? null,
+              assigneeName: resolvedLabel,
+              version: updated.version ?? t.version,
+            }
             : t
         )
       );
@@ -904,6 +1150,7 @@ function ProjectsPageContent() {
       });
       if (result.ok) {
         const linkedName = result.repositoryName || pendingRepoLink.repositoryName;
+        workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: pendingRepoLink.projectId });
         setProjects((prev) =>
           prev.map((p) =>
             p.id === pendingRepoLink.projectId
@@ -915,10 +1162,11 @@ function ProjectsPageContent() {
           setSelectedProject((prev) =>
             prev ? { ...prev, repositoryName: linkedName } : prev
           );
+          void loadProjectRepoLinks(pendingRepoLink.projectId, true);
         }
         setPendingRepoLink(null);
         showNotification(`✓ Linked ${linkedName} to project ${pendingRepoLink.projectKey}!`);
-        await fetchProjects();
+        await fetchProjects(true);
       } else {
         setPendingRepoLink(result.pendingLink);
         setError(result.errorMessage || "Repository linking failed.");
@@ -929,50 +1177,122 @@ function ProjectsPageContent() {
     }
   };
 
-  // AI Sprint Planner: Generate Backlog
+  // AI Sprint Planner: Generate Backlog (workspace/project-bound, abortable, no unlinked fallback)
   const handleGenerateBacklog = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProject || !backlogPrompt.trim()) return;
+    if (!selectedProject || !backlogPrompt.trim() || isImportingBacklogRef.current) return;
 
+    const resolution = resolveProjectRepositoryTarget({
+      projectId: selectedProject.id,
+      projectLinks: projectRepoLinksState.links,
+      projectLinksStatus: projectRepoLinksState.status,
+      workspaceRepos: availableRepositories,
+      preferredRepoId: selectedBacklogRepoId,
+    });
+    if (resolution.status !== "RESOLVED" && !allowRepoFreeBacklog) {
+      setBacklogError(
+        `${resolution.errorMessage} You can also enable explicit repository-free planning below if intentional.`
+      );
+      return;
+    }
+
+    const genWsId = activeWorkspace?.id ?? null;
+    const genProjId = selectedProject.id;
+    const genProjKey = selectedProject.key;
+    const genProjName = selectedProject.name;
+    const genSeq = ++backlogGenSeqRef.current;
+
+    if (backlogGenAbortRef.current) {
+      backlogGenAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    backlogGenAbortRef.current = controller;
+
+    draftSnapshotsRef.current.delete(`${genWsId || "default"}:${genProjId}`);
     setIsGeneratingBacklog(true);
     setBacklogError(null);
     setBacklogOutcome(null);
     setBacklogDraft(null);
     try {
-      const linkedRepo = availableRepositories.find(
-        (r) =>
-          r.fullName === selectedProject.repositoryName || r.name === selectedProject.repositoryName
+      const res = await apiClient.post<GeneratedBacklogDraft>(
+        "/api/v1/ai/projects/generate-backlog",
+        {
+          project_name: genProjName,
+          project_key: genProjKey,
+          prompt: backlogPrompt.trim(),
+          repository_id: resolution.status === "RESOLVED" ? resolution.repository.id : undefined,
+        },
+        { signal: controller.signal }
       );
-      const repoId = linkedRepo?.id || availableRepositories[0]?.id;
-      const res = await apiClient.post<GeneratedBacklogDraft>("/api/v1/ai/projects/generate-backlog", {
-        project_name: selectedProject.name,
-        project_key: selectedProject.key,
-        prompt: backlogPrompt.trim(),
-        repository_id: repoId,
+      if (
+        controller.signal.aborted ||
+        backlogGenSeqRef.current !== genSeq ||
+        activeWorkspaceIdRef.current !== genWsId ||
+        selectedProjectIdRef.current !== genProjId
+      ) {
+        return;
+      }
+      const scopedDraft = initializeBacklogImportDraft(res, undefined, {
+        workspaceId: genWsId,
+        projectId: genProjId,
       });
-      setBacklogDraft(initializeBacklogImportDraft(res));
+      draftSnapshotsRef.current.set(`${genWsId || "default"}:${genProjId}`, {
+        draft: scopedDraft,
+        outcome: null,
+      });
+      setBacklogDraft(scopedDraft);
       showNotification("✓ AI generated sprint backlog with requirements & mapped tasks!");
     } catch (err: any) {
+      if (
+        controller.signal.aborted ||
+        err?.name === "AbortError" ||
+        backlogGenSeqRef.current !== genSeq ||
+        activeWorkspaceIdRef.current !== genWsId ||
+        selectedProjectIdRef.current !== genProjId
+      ) {
+        return;
+      }
       console.error("Failed to generate backlog:", err);
       setBacklogError(formatUserError(err, "Failed to generate sprint backlog. Please try again."));
     } finally {
-      setIsGeneratingBacklog(false);
+      if (backlogGenSeqRef.current === genSeq) {
+        backlogGenAbortRef.current = null;
+        setIsGeneratingBacklog(false);
+      }
     }
   };
 
   const handleImportBacklog = async () => {
     if (!selectedProjectId || !backlogDraft || isImportingBacklogRef.current) return;
 
+    const importWsId = activeWorkspace?.id ?? null;
+    const importProjId = selectedProjectId;
+    if (
+      (backlogDraft.projectId && backlogDraft.projectId !== importProjId) ||
+      (backlogDraft.workspaceId && importWsId && backlogDraft.workspaceId !== importWsId)
+    ) {
+      setBacklogError(
+        "This Sprint Planner draft belongs to a different workspace or project. Generate a fresh backlog in the active project before importing."
+      );
+      return;
+    }
+
+    const importSeq = ++backlogImportSeqRef.current;
     isImportingBacklogRef.current = true;
     setIsImportingBacklog(true);
     setBacklogError(null);
     try {
       const outcome = await executeBacklogImport({
-        projectId: selectedProjectId,
+        projectId: importProjId,
         projectKey: selectedProject?.key,
+        expectedWorkspaceId: importWsId,
         draft: backlogDraft,
         existingBoardRequirements: requirements,
         existingBoardTasks: tasks,
+        shouldContinue: () =>
+          backlogImportSeqRef.current === importSeq &&
+          activeWorkspaceIdRef.current === importWsId &&
+          selectedProjectIdRef.current === importProjId,
         createRequirement: (projId, body, idempotencyKey) =>
           apiClient.post(`/api/v1/projects/${projId}/requirements`, body, {
             headers: { "Idempotency-Key": idempotencyKey },
@@ -984,11 +1304,33 @@ function ProjectsPageContent() {
         formatError: (err, fallback) => formatUserError(err, fallback),
       });
 
+      const snapshotKey = `${importWsId || "default"}:${importProjId}`;
+      if (outcome.shouldCloseModal) {
+        draftSnapshotsRef.current.delete(snapshotKey);
+      } else {
+        draftSnapshotsRef.current.set(snapshotKey, {
+          draft: outcome.draft,
+          outcome,
+        });
+      }
+
+      if (outcome.anySaved) {
+        workspaceCache.invalidateScope({ workspaceId: importWsId, projectId: importProjId });
+      }
+
+      if (
+        backlogImportSeqRef.current !== importSeq ||
+        activeWorkspaceIdRef.current !== importWsId ||
+        selectedProjectIdRef.current !== importProjId
+      ) {
+        return;
+      }
+
       setBacklogDraft(outcome.draft);
       setBacklogOutcome(outcome);
 
       if (outcome.anySaved) {
-        await fetchProjectDetails(selectedProjectId);
+        await fetchProjectDetails(importProjId, true);
       }
 
       if (outcome.shouldCloseModal) {
@@ -1001,11 +1343,19 @@ function ProjectsPageContent() {
         setBacklogError(outcome.summaryMessage);
       }
     } catch (err: any) {
-      console.error("Failed to import backlog:", err);
-      setBacklogError(formatUserError(err, "Backlog import interrupted. Saved IDs are preserved for safe retry."));
+      if (
+        backlogImportSeqRef.current === importSeq &&
+        activeWorkspaceIdRef.current === importWsId &&
+        selectedProjectIdRef.current === importProjId
+      ) {
+        console.error("Failed to import backlog:", err);
+        setBacklogError(formatUserError(err, "Backlog import interrupted. Saved IDs are preserved for safe retry."));
+      }
     } finally {
-      isImportingBacklogRef.current = false;
-      setIsImportingBacklog(false);
+      if (backlogImportSeqRef.current === importSeq) {
+        isImportingBacklogRef.current = false;
+        setIsImportingBacklog(false);
+      }
     }
   };
 
@@ -1018,6 +1368,35 @@ function ProjectsPageContent() {
   const isRequirementsLoading =
     requirementsState.status === "loading" || requirementsState.status === "idle";
   const isRequirementsError = requirementsState.status === "error";
+
+  const codeLinkResolution = resolveProjectRepositoryTarget({
+    projectId: selectedProjectId,
+    projectLinks: projectRepoLinksState.links,
+    projectLinksStatus: projectRepoLinksState.status,
+    workspaceRepos: availableRepositories,
+    preferredRepoId: selectedCodeLinkRepoId,
+  });
+
+  const syncRepoResolution = resolveProjectRepositoryTarget({
+    projectId: selectedProjectId,
+    projectLinks: projectRepoLinksState.links,
+    projectLinksStatus: projectRepoLinksState.status,
+    workspaceRepos: availableRepositories,
+    preferredRepoId: selectedSyncRepoId,
+  });
+
+  const backlogRepoResolution = resolveProjectRepositoryTarget({
+    projectId: selectedProjectId,
+    projectLinks: projectRepoLinksState.links,
+    projectLinksStatus: projectRepoLinksState.status,
+    workspaceRepos: availableRepositories,
+    preferredRepoId: selectedBacklogRepoId,
+  });
+
+  const getProjectTeamLabel = (teamId?: string | null) => {
+    if (!teamId) return null;
+    return orgTeams.find((t) => t.id === teamId)?.name || `Team ${teamId.slice(0, 8)}`;
+  };
 
   const workspaceDisplayName = isPersonalWorkspace
     ? "Personal Workspace"
@@ -1056,6 +1435,15 @@ function ProjectsPageContent() {
                   <Badge variant="outline" className="font-mono font-semibold text-[11px] text-zinc-200 border-[#26262C]">
                     {selectedProject.key}
                   </Badge>
+                  {selectedProject.teamId && (
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-[11px] text-sky-300 border-sky-500/30 bg-sky-950/20 gap-1"
+                    >
+                      <Users className="h-3 w-3 text-sky-400" />
+                      {getProjectTeamLabel(selectedProject.teamId)}
+                    </Badge>
+                  )}
                   <h1 className="text-base font-semibold tracking-tight text-zinc-100">
                     {selectedProject.name}
                   </h1>
@@ -1115,6 +1503,22 @@ function ProjectsPageContent() {
                   <Plus className="h-3.5 w-3.5" />
                   Task
                 </Button>
+
+                {syncRepoResolution.status === "AMBIGUOUS" && (
+                  <select
+                    aria-label="Sync Repository Target"
+                    value={selectedSyncRepoId}
+                    onChange={(e) => setSelectedSyncRepoId(e.target.value)}
+                    className="h-8 bg-[#141418] border border-[#26262C] rounded px-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value="">Select linked repository...</option>
+                    {syncRepoResolution.linkedRepos.map((repo) => (
+                      <option key={repo.id} value={repo.id}>
+                        {repo.fullName || repo.name || repo.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <Button
                   variant="outline"
@@ -1273,8 +1677,8 @@ function ProjectsPageContent() {
                       {isRequirementsLoading
                         ? "Saved Requirements (Loading...)"
                         : isRequirementsError
-                        ? "Saved Requirements (Error)"
-                        : `Saved Requirements (${projectReqs.length})`}
+                          ? "Saved Requirements (Error)"
+                          : `Saved Requirements (${projectReqs.length})`}
                     </h2>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1479,13 +1883,12 @@ function ProjectsPageContent() {
                               </Badge>
                               <Badge
                                 variant="outline"
-                                className={`text-[9px] font-mono ${
-                                  t.priority === "CRITICAL"
+                                className={`text-[9px] font-mono ${t.priority === "CRITICAL"
                                     ? "text-rose-400 border-rose-900"
                                     : t.priority === "HIGH"
-                                    ? "text-amber-400 border-amber-900"
-                                    : "text-zinc-400 border-[#26262C]"
-                                }`}
+                                      ? "text-amber-400 border-amber-900"
+                                      : "text-zinc-400 border-[#26262C]"
+                                  }`}
                               >
                                 {t.priority}
                               </Badge>
@@ -1716,10 +2119,21 @@ function ProjectsPageContent() {
                   className="p-4 border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C] transition-all flex flex-col justify-between"
                 >
                   <CardHeader className="p-0 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <Badge variant="outline" className="font-mono font-semibold text-xs text-zinc-200 border-[#26262C]">
-                        {project.key}
-                      </Badge>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <Badge variant="outline" className="font-mono font-semibold text-xs text-zinc-200 border-[#26262C]">
+                          {project.key}
+                        </Badge>
+                        {project.teamId && (
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[10px] text-sky-300 border-sky-500/30 bg-sky-950/20 gap-1"
+                          >
+                            <Users className="h-2.5 w-2.5 text-sky-400" />
+                            {getProjectTeamLabel(project.teamId)}
+                          </Badge>
+                        )}
+                      </div>
                       {project.healthScore !== null && project.healthScore !== undefined ? (
                         <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -1807,7 +2221,14 @@ function ProjectsPageContent() {
                 Define project key, repository association, and automated governance boundaries.
               </DialogDescription>
             </div>
-            <DialogClose onClose={() => setShowCreateModal(false)} />
+            <DialogClose
+              onClose={() => {
+                createProjIdemKeyRef.current = null;
+                createLinkIdemKeyRef.current = null;
+                setCreateFormError(null);
+                setShowCreateModal(false);
+              }}
+            />
           </div>
         </DialogHeader>
 
@@ -1831,7 +2252,11 @@ function ProjectsPageContent() {
               <Input
                 placeholder="e.g. CORE"
                 value={key}
-                onChange={(e) => setKey(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  createProjIdemKeyRef.current = null;
+                  createLinkIdemKeyRef.current = null;
+                  setKey(e.target.value.toUpperCase());
+                }}
                 pattern="^[A-Z0-9]{2,16}$"
                 title="2-16 uppercase alphanumeric characters"
                 required
@@ -1842,7 +2267,11 @@ function ProjectsPageContent() {
               <Input
                 placeholder="e.g. Identity & Security Core"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  createProjIdemKeyRef.current = null;
+                  createLinkIdemKeyRef.current = null;
+                  setName(e.target.value);
+                }}
                 required
               />
             </div>
@@ -1853,10 +2282,58 @@ function ProjectsPageContent() {
             <textarea
               placeholder="High-level architecture and scope description..."
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                createProjIdemKeyRef.current = null;
+                createLinkIdemKeyRef.current = null;
+                setDescription(e.target.value);
+              }}
               className="h-20 w-full rounded-md border border-[#26262C] bg-[#09090B] p-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
             />
           </div>
+
+          {!isPersonalWorkspace && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="font-medium text-zinc-300 text-xs">Owning Team (Optional)</label>
+                {teamsStatus === "error" && (
+                  <button
+                    type="button"
+                    onClick={() => void fetchOrgTeams(true)}
+                    className="text-[11px] font-mono text-amber-300 hover:text-amber-100 underline cursor-pointer"
+                  >
+                    Retry Teams
+                  </button>
+                )}
+              </div>
+              {teamsStatus === "error" ? (
+                <div className="rounded-md border border-amber-500/30 bg-amber-950/20 p-2 text-[11px] text-amber-200">
+                  {teamsError || "Could not load teams. You can still create an organization-wide project or retry."}
+                </div>
+              ) : (
+                <select
+                  aria-label="Project Team"
+                  value={selectedTeamId}
+                  onChange={(e) => {
+                    createProjIdemKeyRef.current = null;
+                    setSelectedTeamId(e.target.value);
+                  }}
+                  disabled={teamsStatus === "loading"}
+                  className="w-full bg-[#09090B] border border-[#26262C] rounded-md p-2 text-xs text-zinc-200 focus:outline-none"
+                >
+                  <option value="">
+                    {teamsStatus === "loading"
+                      ? "Loading organization teams..."
+                      : "None (Organization-wide project)"}
+                  </option>
+                  {orgTeams.map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
 
           {/* Repository Selector Dropdown */}
           <div className="space-y-1">
@@ -1873,7 +2350,11 @@ function ProjectsPageContent() {
               <select
                 aria-label="Associated Repository"
                 value={selectedRepoId}
-                onChange={(e) => setSelectedRepoId(e.target.value)}
+                onChange={(e) => {
+                  createProjIdemKeyRef.current = null;
+                  createLinkIdemKeyRef.current = null;
+                  setSelectedRepoId(e.target.value);
+                }}
                 className="w-full bg-[#09090B] border border-[#26262C] rounded-md p-2 text-xs text-zinc-200 focus:outline-none"
               >
                 <option value="">None (Link later)</option>
@@ -1927,12 +2408,78 @@ function ProjectsPageContent() {
                 Convert technical requirements or product specs into structured engineering requirements and tasks.
               </DialogDescription>
             </div>
-            <DialogClose onClose={() => setShowAiBacklogModal(false)} />
+            <DialogClose
+              onClose={() => {
+                setShowAiBacklogModal(false);
+                setBacklogError(null);
+              }}
+            />
           </div>
         </DialogHeader>
 
         <div className="space-y-4 my-3 max-h-[70vh] overflow-y-auto pr-1">
           <form onSubmit={handleGenerateBacklog} className="space-y-3">
+            <div className="rounded-md border border-[#26262C] bg-[#141418] p-2.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-300">Repository Context</span>
+                {projectRepoLinksState.status === "error" && (
+                  <button
+                    type="button"
+                    onClick={() => selectedProjectId && void loadProjectRepoLinks(selectedProjectId, true)}
+                    className="text-[11px] font-mono text-amber-300 hover:text-amber-100 underline cursor-pointer"
+                  >
+                    Retry Links
+                  </button>
+                )}
+              </div>
+              {backlogRepoResolution.status === "RESOLVED" ? (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-400 font-mono">
+                  <span className="truncate">
+                    Linked: {backlogRepoResolution.repository.fullName || backlogRepoResolution.repository.name}
+                  </span>
+                  {backlogRepoResolution.linkedRepos.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBacklogRepoId("")}
+                      className="text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+              ) : backlogRepoResolution.status === "AMBIGUOUS" ? (
+                <div className="space-y-1.5">
+                  <select
+                    aria-label="Sprint Planner Repository"
+                    value={selectedBacklogRepoId}
+                    onChange={(e) => setSelectedBacklogRepoId(e.target.value)}
+                    className="w-full bg-[#09090B] border border-[#26262C] rounded p-1.5 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value="">-- Select linked repository --</option>
+                    {backlogRepoResolution.linkedRepos.map((repo) => (
+                      <option key={repo.id} value={repo.id}>
+                        {repo.fullName || repo.name || repo.id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <p className="text-[11px] text-amber-300">{backlogRepoResolution.errorMessage}</p>
+              )}
+
+              {backlogRepoResolution.status !== "RESOLVED" && (
+                <label className="flex items-center gap-2 text-[11px] text-zinc-300 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowRepoFreeBacklog}
+                    onChange={(e) => setAllowRepoFreeBacklog(e.target.checked)}
+                    className="rounded border-[#26262C] bg-[#09090B]"
+                  />
+                  <span>Allow repository-free planning (generate without repository context)</span>
+                </label>
+              )}
+            </div>
+
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-300">Feature or Sprint Goal</label>
               <textarea
@@ -1948,7 +2495,7 @@ function ProjectsPageContent() {
             <Button
               type="submit"
               size="sm"
-              disabled={isGeneratingBacklog || !backlogPrompt.trim()}
+              disabled={isGeneratingBacklog || isImportingBacklog || !backlogPrompt.trim()}
               className="w-full h-8 text-xs gap-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium"
             >
               {isGeneratingBacklog ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
@@ -2048,18 +2595,31 @@ function ProjectsPageContent() {
                           </div>
                           <Badge
                             variant="outline"
-                            className={`text-[9px] font-mono shrink-0 ${
-                              isSaved
+                            className={`text-[9px] font-mono shrink-0 ${isSaved
                                 ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
                                 : r.status === "failed"
-                                ? "text-rose-400 border-rose-900 bg-rose-950/20"
-                                : "text-zinc-400 border-[#26262C]"
-                            }`}
+                                  ? "text-rose-400 border-rose-900 bg-rose-950/20"
+                                  : "text-zinc-400 border-[#26262C]"
+                              }`}
                           >
                             {isSaved ? "SAVED" : r.status.toUpperCase()}
                           </Badge>
                         </div>
-                        <p className="text-[11px] text-zinc-400">{r.description}</p>
+                        {isSaved ? (
+                          <p className="text-[11px] text-zinc-400">{r.description}</p>
+                        ) : (
+                          <Input
+                            aria-label={`Requirement description ${r.draftKey}`}
+                            value={r.description}
+                            onChange={(e) =>
+                              setBacklogDraft((prev) =>
+                                prev ? updateDraftRequirementFields(prev, r.draftKey, { description: e.target.value }) : prev
+                              )
+                            }
+                            placeholder="Requirement description"
+                            className="h-7 text-[11px]"
+                          />
+                        )}
                         {r.errorMessage && (
                           <p className="text-[11px] text-rose-400 font-mono">{r.errorMessage}</p>
                         )}
@@ -2078,10 +2638,10 @@ function ProjectsPageContent() {
                     const selectValue = t.explicitStandalone
                       ? "__STANDALONE__"
                       : t.targetDraftReqKey
-                      ? `draft:${t.targetDraftReqKey}`
-                      : t.targetRequirementRef
-                      ? `ref:${t.targetRequirementRef}`
-                      : "";
+                        ? `draft:${t.targetDraftReqKey}`
+                        : t.targetRequirementRef
+                          ? `ref:${t.targetRequirementRef}`
+                          : "";
                     return (
                       <div key={t.draftKey} className="p-2.5 rounded-md bg-[#09090B] border border-[#1C1C21] text-xs space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
@@ -2118,25 +2678,60 @@ function ProjectsPageContent() {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <Badge variant="outline" className="text-[9px] font-mono text-zinc-300 border-[#26262C]">
-                              {t.priority}
-                            </Badge>
+                            {isSaved ? (
+                              <Badge variant="outline" className="text-[9px] font-mono text-zinc-300 border-[#26262C]">
+                                {t.priority}
+                              </Badge>
+                            ) : (
+                              <select
+                                aria-label={`Task priority ${t.draftKey}`}
+                                value={t.priority}
+                                onChange={(e) =>
+                                  setBacklogDraft((prev) =>
+                                    prev
+                                      ? updateDraftTaskFields(prev, t.draftKey, {
+                                        priority: e.target.value as TaskPriority,
+                                      })
+                                      : prev
+                                  )
+                                }
+                                className="bg-[#141418] border border-[#26262C] rounded px-1.5 py-0.5 text-[10px] font-mono text-zinc-200 focus:outline-none"
+                              >
+                                <option value="LOW">LOW</option>
+                                <option value="MEDIUM">MEDIUM</option>
+                                <option value="HIGH">HIGH</option>
+                                <option value="CRITICAL">CRITICAL</option>
+                              </select>
+                            )}
                             <Badge
                               variant="outline"
-                              className={`text-[9px] font-mono ${
-                                isSaved
+                              className={`text-[9px] font-mono ${isSaved
                                   ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
                                   : t.status === "failed"
-                                  ? "text-rose-400 border-rose-900 bg-rose-950/20"
-                                  : t.status === "skipped"
-                                  ? "text-amber-400 border-amber-900 bg-amber-950/20"
-                                  : "text-zinc-400 border-[#26262C]"
-                              }`}
+                                    ? "text-rose-400 border-rose-900 bg-rose-950/20"
+                                    : t.status === "skipped"
+                                      ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                                      : "text-zinc-400 border-[#26262C]"
+                                }`}
                             >
                               {isSaved ? "SAVED" : t.status.toUpperCase()}
                             </Badge>
                           </div>
                         </div>
+
+                        {!isSaved && (
+                          <Input
+                            aria-label={`Task description ${t.draftKey}`}
+                            value={t.description}
+                            onChange={(e) =>
+                              setBacklogDraft((prev) =>
+                                prev ? updateDraftTaskFields(prev, t.draftKey, { description: e.target.value }) : prev
+                              )
+                            }
+                            placeholder="Task description"
+                            className="h-7 text-[11px]"
+                          />
+                        )}
 
                         <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
                           {isSaved ? (
@@ -2195,11 +2790,22 @@ function ProjectsPageContent() {
                                     [Draft] {req.savedIdentifier || req.identifier} - {req.title} ({req.status})
                                   </option>
                                 ))}
-                                {requirements.map((er) => (
-                                  <option key={er.id} value={`ref:${String(er.identifier || "").toUpperCase()}`}>
-                                    [Saved] {er.identifier} - {er.title}
-                                  </option>
-                                ))}
+                                {requirements
+                                  .filter(
+                                    (er) =>
+                                      !backlogDraft.requirements.some(
+                                        (dr) =>
+                                          dr.status === "saved" &&
+                                          (dr.savedId === er.id ||
+                                            (dr.savedIdentifier || "").toUpperCase() ===
+                                            String(er.identifier || "").toUpperCase())
+                                      )
+                                  )
+                                  .map((er) => (
+                                    <option key={er.id} value={`ref:${String(er.identifier || "").toUpperCase()}`}>
+                                      [Saved] {er.identifier} - {er.title}
+                                    </option>
+                                  ))}
                                 <option value="__STANDALONE__">No linked requirement (Standalone - Explicit)</option>
                               </select>
                             </div>
@@ -2505,7 +3111,57 @@ function ProjectsPageContent() {
 
             {/* Attach Form */}
             <form onSubmit={handleAddCodeLink} className="p-3.5 rounded-md border border-[#26262C] bg-[#141418] space-y-3">
-              <span className="text-xs font-semibold text-zinc-200">Attach New Code Reference:</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-200">Attach New Code Reference:</span>
+                {projectRepoLinksState.status === "error" && (
+                  <button
+                    type="button"
+                    onClick={() => selectedProjectId && void loadProjectRepoLinks(selectedProjectId, true)}
+                    className="text-[11px] font-mono text-amber-300 hover:text-amber-100 underline cursor-pointer"
+                  >
+                    Retry Links
+                  </button>
+                )}
+              </div>
+
+              {codeLinkResolution.status === "RESOLVED" ? (
+                <div className="rounded border border-[#26262C] bg-[#09090B] px-2.5 py-1.5 text-[11px] font-mono text-emerald-400 flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    Repository: {codeLinkResolution.repository.fullName || codeLinkResolution.repository.name}
+                  </span>
+                  {codeLinkResolution.linkedRepos.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCodeLinkRepoId("")}
+                      className="text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+              ) : codeLinkResolution.status === "AMBIGUOUS" ? (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-300">Linked Repository</label>
+                  <select
+                    aria-label="Target Linked Repository"
+                    value={selectedCodeLinkRepoId}
+                    onChange={(e) => setSelectedCodeLinkRepoId(e.target.value)}
+                    className="w-full bg-[#09090B] border border-[#26262C] rounded p-2 text-xs text-zinc-200 focus:outline-none"
+                  >
+                    <option value="">-- Select linked repository --</option>
+                    {codeLinkResolution.linkedRepos.map((repo) => (
+                      <option key={repo.id} value={repo.id}>
+                        {repo.fullName || repo.name || repo.id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-2 text-[11px] text-amber-200">
+                  {codeLinkResolution.errorMessage}
+                </div>
+              )}
+
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-1 space-y-1">
                   <label className="text-[11px] font-medium text-zinc-300">Type</label>
@@ -2529,8 +3185,8 @@ function ProjectsPageContent() {
                       linkType === "COMMIT"
                         ? "e.g. 7a1656b"
                         : linkType === "PULL_REQUEST"
-                        ? "e.g. PR-#12"
-                        : "e.g. feature/auth-guard"
+                          ? "e.g. PR-#12"
+                          : "e.g. feature/auth-guard"
                     }
                     required
                   />
@@ -2538,7 +3194,16 @@ function ProjectsPageContent() {
               </div>
 
               <div className="flex justify-end pt-1">
-                <Button type="submit" size="sm" disabled={isSubmittingLink || !linkExternalRef.trim()} className="h-7 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    isSubmittingLink ||
+                    !linkExternalRef.trim() ||
+                    codeLinkResolution.status !== "RESOLVED"
+                  }
+                  className="h-7 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium disabled:opacity-50"
+                >
                   {isSubmittingLink ? "Attaching..." : "Attach Link"}
                 </Button>
               </div>

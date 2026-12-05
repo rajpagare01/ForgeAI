@@ -1353,9 +1353,7 @@ async def get_repository_distributed_impact(
                     "status": latest_run.get("status"),
                     "conclusion": latest_run.get("conclusion") or latest_run.get("status"),
                 }
-                test_results = await testing_client.list_test_runs(org_id, downstream_rid)
-                if test_results:
-                    downstream_test_evidence[downstream_rid_str] = test_results
+                downstream_test_evidence[downstream_rid_str] = runs
         except Exception as e:
             logger.debug("Could not fetch downstream CI/test data for %s: %s", downstream_rid, e)
 
@@ -1720,7 +1718,7 @@ async def get_repository_dependency_security(
     """
     pool = await db_pool.get_pool()
     chunk_repo = AsyncpgCodeChunkRepository(pool)
-    chunks = await chunk_repo.get_by_repository(org_id, repository_id)
+    chunks = await chunk_repo.get_files_by_repository(org_id, repository_id)
 
     files_to_scan = []
     seen_files = {}

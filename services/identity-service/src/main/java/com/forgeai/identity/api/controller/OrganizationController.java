@@ -74,6 +74,14 @@ public class OrganizationController {
         return ResponseEntity.ok(members);
     }
 
+    @GetMapping("/{organizationId}/membership/me")
+    public ResponseEntity<OrganizationMemberResponse> getMyMembership(
+            @PathVariable UUID organizationId,
+            Authentication authentication) {
+        UUID userId = extractUserId(authentication);
+        return ResponseEntity.ok(organizationService.getMyOrganizationMembership(organizationId, userId));
+    }
+
     @PostMapping("/{organizationId}/members")
     public ResponseEntity<OrganizationMemberResponse> addOrganizationMember(
             @PathVariable UUID organizationId,

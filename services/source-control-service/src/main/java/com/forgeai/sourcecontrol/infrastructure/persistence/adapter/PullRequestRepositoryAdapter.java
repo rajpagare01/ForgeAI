@@ -69,6 +69,16 @@ public class PullRequestRepositoryAdapter implements PullRequestRepository {
     }
 
     @Override
+    public java.util.List<PullRequest> findAllByRepositoryIdIn(java.util.Collection<UUID> repositoryIds) {
+        if (repositoryIds == null || repositoryIds.isEmpty()) {
+            return java.util.List.of();
+        }
+        return jpaRepository.findAllByRepositoryIdIn(repositoryIds).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public void deleteAllByRepositoryId(UUID repositoryId) {
         jpaRepository.deleteAllByRepositoryId(repositoryId);
     }

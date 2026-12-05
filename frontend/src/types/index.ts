@@ -101,6 +101,15 @@ export interface Organization {
   projectsCount?: number;
 }
 
+export interface Team {
+  id: string;
+  organizationId: string;
+  name: string;
+  description?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "BLOCKED";
 export type TaskPriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";

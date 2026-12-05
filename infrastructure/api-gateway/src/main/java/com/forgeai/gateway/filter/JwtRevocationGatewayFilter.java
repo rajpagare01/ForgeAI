@@ -49,6 +49,7 @@ public class JwtRevocationGatewayFilter implements GlobalFilter, Ordered {
 
         return jwtDecoder.decode(token)
                 .flatMap(jwt -> {
+                    exchange.getAttributes().put("forgeai.verifiedJwt", jwt);
                     // Extract session_id or jti claim
                     String rawSessionId = jwt.getClaimAsString("session_id");
                     final String sessionId = (rawSessionId != null && !rawSessionId.isBlank()) 

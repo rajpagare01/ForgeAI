@@ -17,6 +17,7 @@ import java.util.UUID;
 public class RemoteRepositoryDto {
     private UUID id;
     private UUID organizationId;
+    private UUID workspaceId;
     private Long githubRepoId;
     private String name;
     private String fullName;

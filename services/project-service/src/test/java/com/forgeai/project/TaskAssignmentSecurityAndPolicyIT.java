@@ -245,14 +245,19 @@ class TaskAssignmentSecurityAndPolicyIT {
     @Test
     @DisplayName("TEAM_LEAD authority is strictly scoped to matching project teamId; cross-org roles grant no authority")
     void enforcesTeamLeadScopeAndAssignableMembersEndpoint() throws Exception {
-        Project projectTeamA = createOrgProject(orgId, teamLeadAId, "TEAMA", teamAId);
-        Project projectTeamB = createOrgProject(orgId, teamLeadAId, "TEAMB", teamBId);
-        Project projectNoTeam = createOrgProject(orgId, teamLeadAId, "NOTM", null);
-
         RemoteMemberAssignmentContextDto leadInA = member(teamLeadAId, "lee", "lee@org.test", "Lee", "Lead", "Lee Lead",
                 true, "DEVELOPER", "TEAM_LEAD", true, true, true, true, false);
         RemoteMemberAssignmentContextDto leadOutsideTeam = member(teamLeadAId, "lee", "lee@org.test", "Lee", "Lead", "Lee Lead",
                 true, "DEVELOPER", null, false, false, true, true, false);
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, null, teamAId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamAId, true, leadInA, null));
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, teamLeadAId, null, teamBId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamBId, true, leadOutsideTeam, null));
+
+        Project projectTeamA = createOrgProject(orgId, teamLeadAId, "TEAMA", teamAId);
+        Project projectTeamB = createOrgProject(orgId, teamLeadAId, "TEAMB", teamBId);
+        Project projectNoTeam = createOrgProject(orgId, teamLeadAId, "NOTM", null);
+
         RemoteMemberAssignmentContextDto devAssignee = member(devId, "dana", "dana@org.test", "Dana", "Dev", "Dana Dev",
                 true, "DEVELOPER", "TEAM_MEMBER", true, false, true, true, false);
         UUID outsideTeamDevId = UUID.randomUUID();
@@ -422,6 +427,45 @@ class TaskAssignmentSecurityAndPolicyIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(personalOwnerId))))
                 .andExpect(status().isForbidden());
+
+        // Personal project with teamId is rejected -> 400
+        CreateProjectCommand personalTeamCmd = new CreateProjectCommand("Solo Team", "SOLOT", "Invalid team", personalWsId, teamAId);
+        mockMvc.perform(post("/api/v1/projects")
+                        .header("X-User-Id", personalOwnerId.toString())
+                        .header("X-ForgeAI-Internal", "attested")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(personalTeamCmd)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Org project persists optional teamId and returns saved teamId across get and list reloads")
+    void orgProjectPersistsOptionalTeamIdAcrossReloads() throws Exception {
+        RemoteMemberAssignmentContextDto pmActor = member(pmId, "pat", "pat@org.test", "Pat", "Manager", "Pat Manager",
+                true, "PROJECT_MANAGER", null, false, true, true, true, true);
+        when(identityServiceClient.getOrganizationAssignmentContext(orgId, pmId, null, teamAId))
+                .thenReturn(new RemoteOrganizationAssignmentContextDto(orgId, teamAId, true, pmActor, null));
+
+        Project withTeam = createOrgProject(orgId, pmId, "WITHTEAM", teamAId);
+        Project withoutTeam = createOrgProject(orgId, pmId, "NOTEAM", null);
+
+        mockMvc.perform(get("/api/v1/projects/" + withTeam.getId())
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", pmId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamId").value(teamAId.toString()));
+
+        mockMvc.perform(get("/api/v1/projects/" + withoutTeam.getId())
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", pmId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamId").doesNotExist());
+
+        mockMvc.perform(get("/api/v1/projects")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", pmId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.key=='WITHTEAM')].teamId").value(teamAId.toString()));
     }
 
     private Project createOrgProject(UUID organizationId, UUID actorId, String key, UUID teamId) throws Exception {

@@ -118,8 +118,11 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
         final String requestedClientWsId = clientWorkspaceId;
         final String requestedClientWsScope = clientWorkspaceScope;
 
-        // Step 2: Validate JWT claims via JWKS / asymmetric public key
-        return jwtDecoder.decode(token)
+        // Step 2: Reuse JWT verified by JwtRevocationGatewayFilter when present to avoid double RSA verification
+        org.springframework.security.oauth2.jwt.Jwt preDecoded = exchange.getAttribute("forgeai.verifiedJwt");
+        Mono<org.springframework.security.oauth2.jwt.Jwt> jwtMono =
+                preDecoded != null ? Mono.just(preDecoded) : jwtDecoder.decode(token);
+        return jwtMono
                 .flatMap(jwt -> {
                     String userId = jwt.getSubject();
                     String jwtOrgId = jwt.getClaimAsString("org_id");
@@ -304,14 +307,25 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
 
     private Mono<String> fetchRoleFromIdentityService(String userId, String orgId, String token, String cacheKey) {
         return webClient.get()
-                .uri(identityServiceUri + "/api/v1/organizations/" + orgId + "/members")
+                .uri(identityServiceUri + "/api/v1/organizations/" + orgId + "/membership/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .retrieve()
                 .bodyToMono(String.class)
                 .flatMap(json -> {
                     try {
                         JsonNode root = objectMapper.readTree(json);
-                        if (root.isArray()) {
+                        if (root.isObject()) {
+                            String memberUserId = root.path("userId").asText(null);
+                            String memberRole = root.path("role").asText(null);
+                            String status = root.path("status").asText("ACTIVE");
+                            if ((memberUserId == null || memberUserId.equalsIgnoreCase(userId)) && "ACTIVE".equalsIgnoreCase(status)) {
+                                String roleToCache = memberRole != null ? memberRole : "MEMBER";
+                                return redisOperations.opsForValue()
+                                        .set(cacheKey, roleToCache, Duration.ofMinutes(5))
+                                        .onErrorResume(e -> Mono.just(true))
+                                        .thenReturn(roleToCache);
+                            }
+                        } else if (root.isArray()) {
                             for (JsonNode node : root) {
                                 String memberUserId = node.path("userId").asText(null);
                                 String memberRole = node.path("role").asText(null);
@@ -327,13 +341,13 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                         }
                         return Mono.empty();
                     } catch (Exception ex) {
-                        log.error("Failed to parse organization members JSON: {}", ex.getMessage());
+                        log.error("Failed to parse organization membership JSON: {}", ex.getMessage());
                         return Mono.empty();
                     }
                 })
                 .timeout(Duration.ofSeconds(5))
                 .onErrorResume(ex -> {
-                    log.error("Failed to fetch organization members from identity-service: {}", ex.getMessage());
+                    log.error("Failed to fetch organization membership from identity-service: {}", ex.getMessage());
                     return Mono.empty();
                 });
     }

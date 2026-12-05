@@ -9,6 +9,7 @@ import com.forgeai.project.infrastructure.persistence.repository.SpringDataCodeL
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,8 +48,24 @@ public class CodeLinkRepositoryAdapter implements CodeLinkRepository {
     }
 
     @Override
+    public List<CodeLink> findAllByOrganizationIdAndTaskIdIn(UUID organizationId, Collection<UUID> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) return List.of();
+        return springDataRepository.findAllByOrganizationIdAndTaskIdIn(organizationId, taskIds).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
     public List<CodeLink> findAllByTaskId(UUID taskId) {
         return springDataRepository.findAllByTaskId(taskId).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<CodeLink> findAllByTaskIdIn(Collection<UUID> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) return List.of();
+        return springDataRepository.findAllByTaskIdIn(taskIds).stream()
                 .map(EntityDomainMapper::toDomain)
                 .collect(Collectors.toList());
     }

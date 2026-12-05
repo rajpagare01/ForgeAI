@@ -1018,11 +1018,12 @@ function AiInsightsContent() {
     }
   }, []);
 
+  // Only fetch action details lazily when remediation tab is active
   useEffect(() => {
-    if (selectedActionId && !actionDetailsMap[selectedActionId]) {
+    if (activeTab === "remediation" && selectedActionId && !actionDetailsMap[selectedActionId]) {
       fetchActionDetails(selectedActionId);
     }
-  }, [selectedActionId, actionDetailsMap, fetchActionDetails]);
+  }, [activeTab, selectedActionId, actionDetailsMap, fetchActionDetails]);
 
   const handleApproveAction = async (actionId: string) => {
     setIsApprovingAction(true);
@@ -1246,13 +1247,22 @@ function AiInsightsContent() {
     }
   }, [isTenantLoading, tenantScopeId]);
 
+  const prevTenantScopeRef = React.useRef<string | null>(null);
+
   useEffect(() => {
     if (repoAbortControllerRef.current) {
       repoAbortControllerRef.current.abort();
       repoAbortControllerRef.current = null;
     }
     latestRepoReqRef.current += 1;
-    setSelectedRepoId("");
+    const scopeChanged =
+      prevTenantScopeRef.current !== null && prevTenantScopeRef.current !== tenantScopeId;
+    prevTenantScopeRef.current = tenantScopeId;
+
+    if (scopeChanged) {
+      setSelectedRepoId("");
+      setSelectedPrNumber("");
+    }
     setRepositories([]);
     setRepoLoadError(null);
     setRepoLoadStatus("loading");
@@ -1268,9 +1278,8 @@ function AiInsightsContent() {
     setPrAnalysisResult(null);
     setPrChangeSet(null);
     setPullRequests([]);
-    setSelectedPrNumber("");
     fetchRepositories();
-  }, [currentOrg?.id, activeWorkspace?.id, fetchRepositories]);
+  }, [currentOrg?.id, activeWorkspace?.id, tenantScopeId, fetchRepositories]);
 
   // Fetch repository sync status
   const fetchSyncStatus = useCallback(async () => {
@@ -1336,7 +1345,7 @@ function AiInsightsContent() {
     } finally {
       setIsLoadingBranches(false);
     }
-  }, [selectedRepoId, selectedRepo?.defaultBranch, syncStatus?.latestObservedSha]);
+  }, [selectedRepoId, selectedRepo?.defaultBranch]);
 
   useEffect(() => {
     fetchBranches();
@@ -1443,18 +1452,15 @@ function AiInsightsContent() {
     }
   }, [selectedRepoId]);
 
+  // Fetch tab-specific documents or commit reports lazily when active tab needs them
   useEffect(() => {
-    fetchDocuments();
-    fetchCommitReports();
-  }, [selectedRepoId, fetchDocuments, fetchCommitReports]);
-
-  useEffect(() => {
+    if (!selectedRepoId) return;
     if (activeTab === "autodocs") {
       fetchDocuments();
     } else if (activeTab === "commitguard") {
       fetchCommitReports();
     }
-  }, [activeTab, fetchDocuments, fetchCommitReports]);
+  }, [selectedRepoId, activeTab, fetchDocuments, fetchCommitReports]);
 
   const handleGenerateDocuments = async () => {
     if (!selectedRepoId) return;
@@ -1602,36 +1608,42 @@ function AiInsightsContent() {
     }
   };
 
-  // Auto-poll interval (every 15s) for live repository synchronization, documents, and commit reports
+  // Fallback background poll (every 30s) ONLY when live SSE telemetry is disconnected
   useEffect(() => {
-    if (!selectedRepoId) return;
+    if (!selectedRepoId || sseConnected) return;
 
     const intervalId = setInterval(async () => {
       try {
-        const [syncRes, docsRes, reportsRes] = await Promise.allSettled([
+        const requests: Promise<any>[] = [
           apiClient.get<RepositorySyncStatus>(`/api/v1/repositories/${selectedRepoId}/sync-status`),
-          apiClient.get<GeneratedDocumentItem[]>(`/api/v1/ai/repositories/${selectedRepoId}/documents`),
-          apiClient.get<{ repository_id: string; reports: CommitAnalysisReportItem[] }>(
-            `/api/v1/ai/repositories/${selectedRepoId}/commit-reports?limit=30`
-          ),
-        ]);
+        ];
+        if (activeTab === "autodocs") {
+          requests.push(apiClient.get<GeneratedDocumentItem[]>(`/api/v1/ai/repositories/${selectedRepoId}/documents`));
+        } else if (activeTab === "commitguard") {
+          requests.push(
+            apiClient.get<{ repository_id: string; reports: CommitAnalysisReportItem[] }>(
+              `/api/v1/ai/repositories/${selectedRepoId}/commit-reports?limit=30`
+            )
+          );
+        }
 
-        if (syncRes.status === "fulfilled" && syncRes.value) {
-          setSyncStatus(syncRes.value);
+        const results = await Promise.allSettled(requests);
+        if (results[0]?.status === "fulfilled" && results[0].value) {
+          setSyncStatus(results[0].value);
         }
-        if (docsRes.status === "fulfilled" && Array.isArray(docsRes.value)) {
-          setDocuments(docsRes.value);
+        if (activeTab === "autodocs" && results[1]?.status === "fulfilled" && Array.isArray(results[1].value)) {
+          setDocuments(results[1].value);
         }
-        if (reportsRes.status === "fulfilled" && reportsRes.value?.reports) {
-          setCommitReports(reportsRes.value.reports);
+        if (activeTab === "commitguard" && results[1]?.status === "fulfilled" && results[1].value?.reports) {
+          setCommitReports(results[1].value.reports);
         }
       } catch (pollErr) {
         console.warn("Silent background poll error:", pollErr);
       }
-    }, 15000);
+    }, 30000);
 
     return () => clearInterval(intervalId);
-  }, [selectedRepoId]);
+  }, [selectedRepoId, sseConnected, activeTab]);
 
   // Server-Sent Events (SSE) live telemetry stream
   useEffect(() => {
@@ -1756,23 +1768,20 @@ function AiInsightsContent() {
     const fetchPrs = async () => {
       setIsLoadingPrs(true);
       try {
-        let prs = await apiClient.get<any[]>(`/api/v1/pull-requests?repositoryId=${selectedRepoId}`);
-        if (!Array.isArray(prs) || prs.length === 0) {
-          try {
-            const synced = await apiClient.post<any[]>(`/api/v1/repositories/${selectedRepoId}/sync/pull-requests`, {});
-            if (Array.isArray(synced) && synced.length > 0) {
-              prs = synced;
-            }
-          } catch (syncErr: any) {
-            console.warn("Pull requests auto-sync fallback failed:", syncErr);
-          }
-        }
+        const prs = await apiClient.get<any[]>(`/api/v1/pull-requests?repositoryId=${selectedRepoId}`);
         if (Array.isArray(prs)) {
           setPullRequests(prs);
           if (prs.length > 0) {
-            const first = prs[0];
-            const num = first.prNumber || first.number || 1;
-            setSelectedPrNumber(num);
+            setSelectedPrNumber((prevPr) => {
+              if (
+                prevPr &&
+                prs.some((p) => String(p.prNumber || p.number) === String(prevPr))
+              ) {
+                return prevPr;
+              }
+              const first = prs[0];
+              return first.prNumber || first.number || 1;
+            });
           } else {
             setSelectedPrNumber("");
             setPrChangeSet(null);
@@ -2143,11 +2152,12 @@ function AiInsightsContent() {
     }
   }, []);
 
+  // Fetch dependency security only when dependencies / security view needs it
   useEffect(() => {
-    if (selectedRepoId) {
+    if (selectedRepoId && (activeTab === "dependencies" || activeHealthSection === "dependencies")) {
       fetchDependencySecurity(selectedRepoId);
     }
-  }, [selectedRepoId, fetchDependencySecurity]);
+  }, [selectedRepoId, activeTab, activeHealthSection, fetchDependencySecurity]);
 
   // Fetch Analysis History Timeline (Phase 27)
   const fetchAnalysisHistory = useCallback(async (prNum: number | string) => {

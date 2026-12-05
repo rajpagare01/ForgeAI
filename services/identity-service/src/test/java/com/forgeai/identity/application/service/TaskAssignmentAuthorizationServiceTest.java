@@ -221,12 +221,15 @@ class TaskAssignmentAuthorizationServiceTest {
         assertThat(noTeam.teamScopeValid()).isTrue();
         assertThat(noTeam.actor().canAssignTasks()).isFalse();
 
-        // Project in teamA: TEAM_LEAD grants assignment permission strictly within teamA
+        // Project in teamA: TEAM_LEAD grants assignment permission strictly within teamA;
+        // teammates in teamA can receive tasks while non-team members cannot.
         OrganizationAssignmentContextResponse inTeamA = organizationService.getOrganizationAssignmentContext(orgId, leadUserId, devId, teamAId);
         assertThat(inTeamA.teamScopeValid()).isTrue();
         assertThat(inTeamA.actor().canAssignTasks()).isTrue();
         assertThat(inTeamA.actor().orgAssignAuthority()).isFalse();
         assertThat(inTeamA.actor().teamRoleName()).isEqualTo("TEAM_LEAD");
+        assertThat(inTeamA.assignee().teamMember()).isFalse();
+        assertThat(inTeamA.assignee().canReceiveTasks()).isTrue(); // Eligible at org level (e.g. for PM), but blocked for TEAM_LEAD because teamMember=false
 
         Role teamMemberRole = buildRole(UUID.randomUUID(), null, "TEAM_MEMBER", RoleScope.TEAM, true,
                 "PROJECT_READ", "PROJECT_UPDATE");
@@ -244,8 +247,14 @@ class TaskAssignmentAuthorizationServiceTest {
         devOnTeamA.setStatus(MembershipStatus.ACTIVE);
 
         when(teamMembershipRepository.findByTeamId(teamAId)).thenReturn(List.of(leadOnTeamA, devOnTeamA));
+        lenient().when(teamMembershipRepository.findByTeamIdAndUserId(teamAId, teamADevId)).thenReturn(Optional.of(devOnTeamA));
         when(membershipRepository.findByOrganizationId(orgId)).thenReturn(List.of(leadOrgMem, teamADevOrgMem, devOrgMem));
         when(userRepository.findAllById(anyList())).thenReturn(List.of(lead, teamADev, dev));
+
+        OrganizationAssignmentContextResponse inTeamATeammate = organizationService.getOrganizationAssignmentContext(orgId, leadUserId, teamADevId, teamAId);
+        assertThat(inTeamATeammate.actor().canAssignTasks()).isTrue();
+        assertThat(inTeamATeammate.assignee().teamMember()).isTrue();
+        assertThat(inTeamATeammate.assignee().canReceiveTasks()).isTrue();
 
         OrganizationAssignmentMembersResponse teamScopedMembers = organizationService.getOrganizationAssignmentMembers(orgId, leadUserId, teamAId);
         assertThat(teamScopedMembers.canAssign()).isTrue();

@@ -12,8 +12,11 @@ import com.forgeai.project.domain.model.Requirement;
 import com.forgeai.project.domain.model.Task;
 import com.forgeai.project.domain.model.TaskPriority;
 import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.client.SourceControlClient;
 import com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto;
 import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto;
+import com.forgeai.project.infrastructure.client.dto.RemoteRepositoryDto;
+import com.forgeai.project.presentation.dto.CreateProjectRepositoryLinkRequest;
 import com.forgeai.project.infrastructure.persistence.entity.OutboxEventEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataOutboxEventRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,8 +50,33 @@ public class TraceabilityFlowIT {
     @MockBean
     private IdentityServiceClient identityServiceClient;
 
+    @MockBean
+    private SourceControlClient sourceControlClient;
+
     @BeforeEach
     void stubIdentityAuthorization() {
+        when(sourceControlClient.getRepository(any(), any(), any()))
+                .thenAnswer(inv -> {
+                    UUID orgOrWs = inv.getArgument(1) != null ? inv.getArgument(1) : inv.getArgument(0);
+                    UUID repoIdArg = inv.getArgument(2);
+                    return java.util.Optional.of(RemoteRepositoryDto.builder()
+                            .id(repoIdArg)
+                            .organizationId(orgOrWs)
+                            .name("ForgeAI")
+                            .fullName("forgeai/forgeai")
+                            .build());
+                });
+        when(sourceControlClient.getRepository(any(), any()))
+                .thenAnswer(inv -> {
+                    UUID orgIdArg = inv.getArgument(0);
+                    UUID repoIdArg = inv.getArgument(1);
+                    return java.util.Optional.of(RemoteRepositoryDto.builder()
+                            .id(repoIdArg)
+                            .organizationId(orgIdArg)
+                            .name("ForgeAI")
+                            .fullName("forgeai/forgeai")
+                            .build());
+                });
         when(identityServiceClient.getOrganizationAssignmentContext(any(), any(), any(), any()))
                 .thenAnswer(inv -> {
                     UUID orgId = inv.getArgument(0);
@@ -89,6 +117,14 @@ public class TraceabilityFlowIT {
                 .andReturn().getResponse().getContentAsString();
         Project project = objectMapper.readValue(projResp, Project.class);
         UUID projectId = project.getId();
+
+        // 1b. Link authorized repository to project
+        mockMvc.perform(post("/api/v1/projects/" + projectId + "/repositories")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-User-Id", reporterId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateProjectRepositoryLinkRequest(repoId, "forgeai/forgeai"))))
+                .andExpect(status().isCreated());
 
         // 2. Create Requirement: REQ-001
         CreateRequirementCommand reqCmd = new CreateRequirementCommand(

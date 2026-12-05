@@ -8,6 +8,7 @@ import com.forgeai.project.infrastructure.persistence.repository.SpringDataRequi
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -53,6 +54,22 @@ public class RequirementRepositoryAdapter implements RequirementRepository {
     @Override
     public List<Requirement> findAllByOrganizationIdAndProjectId(UUID organizationId, UUID projectId) {
         return springDataRepository.findAllByOrganizationIdAndProjectId(organizationId, projectId).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<Requirement> findAllByProjectIdIn(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return List.of();
+        return springDataRepository.findAllByProjectIdIn(projectIds).stream()
+                .map(EntityDomainMapper::toDomain)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<Requirement> findAllByOrganizationIdAndProjectIdIn(UUID organizationId, Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return List.of();
+        return springDataRepository.findAllByOrganizationIdAndProjectIdIn(organizationId, projectIds).stream()
                 .map(EntityDomainMapper::toDomain)
                 .collect(Collectors.toList());
     }

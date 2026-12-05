@@ -47,10 +47,16 @@ public class ProjectController {
     private TaskRepository taskRepository;
     private com.forgeai.project.domain.repository.CodeLinkRepository codeLinkRepository;
     private IdempotencyService idempotencyService;
+    private com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setIdempotencyService(IdempotencyService idempotencyService) {
         this.idempotencyService = idempotencyService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSourceControlClient(com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient) {
+        this.sourceControlClient = sourceControlClient;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -115,10 +121,8 @@ public class ProjectController {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
         UUID effectiveWsId = workspaceId != null ? workspaceId : TenantContext.getWorkspaceId();
-        List<ProjectResponse> list = projectApplicationService.listProjects(effectiveWsId, orgId, userId).stream()
-                .map(p -> enrichProjectResponse(p, orgId))
-                .collect(Collectors.toList());
-        return ResponseEntity.ok(list);
+        List<Project> projects = projectApplicationService.listProjects(effectiveWsId, orgId, userId);
+        return ResponseEntity.ok(enrichProjectResponses(projects, orgId));
     }
 
     // Requirements sub-resource
@@ -220,38 +224,55 @@ public class ProjectController {
             }
         }
 
+        Map<UUID, List<CodeLink>> codeLinksByTaskId = new HashMap<>();
+        if (codeLinkRepository != null && !tasks.isEmpty()) {
+            try {
+                List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
+                List<CodeLink> allLinks = orgId != null
+                        ? codeLinkRepository.findAllByOrganizationIdAndTaskIdIn(orgId, taskIds)
+                        : codeLinkRepository.findAllByTaskIdIn(taskIds);
+                if (allLinks != null) {
+                    for (CodeLink link : allLinks) {
+                        codeLinksByTaskId
+                                .computeIfAbsent(link.getTaskId(), ignored -> new java.util.ArrayList<>())
+                                .add(link);
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("Optional batched code link lookup skipped: {}", ex.getMessage());
+            }
+        }
+
+        List<UUID> assigneeIds = tasks.stream()
+                .map(Task::getAssigneeId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, String> assigneeNamesById = taskApplicationService.resolveAssigneeDisplayNames(assigneeIds);
+
         List<TaskResponse> list = tasks.stream()
                 .map(t -> {
                     String reqKey = t.getRequirementId() != null ? reqKeyMap.get(t.getRequirementId()) : null;
                     String branchName = null;
                     Integer linkedPrNumber = null;
 
-                    if (codeLinkRepository != null) {
-                        try {
-                            List<CodeLink> links = orgId != null
-                                    ? codeLinkRepository.findAllByOrganizationIdAndTaskId(orgId, t.getId())
-                                    : codeLinkRepository.findAllByTaskId(t.getId());
-                            if (links != null) {
-                                for (CodeLink link : links) {
-                                    if (link.getLinkType() == CodeLinkType.BRANCH && link.getExternalRef() != null) {
-                                        branchName = link.getExternalRef();
-                                    } else if (link.getLinkType() == CodeLinkType.PULL_REQUEST && link.getExternalRef() != null) {
-                                        String ref = link.getExternalRef();
-                                        String digits = ref.replaceAll("[^0-9]", "");
-                                        if (!digits.isBlank()) {
-                                            try {
-                                                linkedPrNumber = Integer.parseInt(digits);
-                                            } catch (NumberFormatException ignored) {}
-                                        }
-                                    }
-                                }
+                    List<CodeLink> links = codeLinksByTaskId.getOrDefault(t.getId(), List.of());
+                    for (CodeLink link : links) {
+                        if (link.getLinkType() == CodeLinkType.BRANCH && link.getExternalRef() != null) {
+                            branchName = link.getExternalRef();
+                        } else if (link.getLinkType() == CodeLinkType.PULL_REQUEST && link.getExternalRef() != null) {
+                            String ref = link.getExternalRef();
+                            String digits = ref.replaceAll("[^0-9]", "");
+                            if (!digits.isBlank()) {
+                                try {
+                                    linkedPrNumber = Integer.parseInt(digits);
+                                } catch (NumberFormatException ignored) {}
                             }
-                        } catch (Exception ex) {
-                            log.debug("Optional code link lookup skipped for task {}: {}", t.getId(), ex.getMessage());
                         }
                     }
 
-                    return taskApplicationService.toTaskResponse(t, reqKey, linkedPrNumber, branchName);
+                    String assigneeName = t.getAssigneeId() != null ? assigneeNamesById.get(t.getAssigneeId()) : null;
+                    return taskApplicationService.toTaskResponse(t, reqKey, linkedPrNumber, branchName, assigneeName);
                 })
                 .collect(Collectors.toList());
         return ResponseEntity.ok(list);
@@ -280,6 +301,37 @@ public class ProjectController {
         if (project == null) {
             return ResponseEntity.notFound().build();
         }
+        taskApplicationService.verifyProjectWriteAccess(project, userId);
+
+        List<GitActivityItem> items = (request != null && request.activities() != null)
+                ? request.activities()
+                : List.of();
+
+        // Verify every submitted repositoryId is linked to this project and belongs to the active workspace/org
+        java.util.Set<UUID> verifiedRepoIds = new java.util.HashSet<>();
+        for (GitActivityItem act : items) {
+            if (act.repositoryId() == null) {
+                throw new IllegalArgumentException("repositoryId is required for every synced activity item");
+            }
+            if (verifiedRepoIds.add(act.repositoryId())) {
+                if (projectRepositoryLinkRepository != null) {
+                    boolean linked = project.getOrganizationId() != null
+                            ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(project.getOrganizationId(), projectId, act.repositoryId())
+                            : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(projectId, act.repositoryId());
+                    if (!linked) {
+                        throw new AccessDeniedException("Repository is not linked to this project.");
+                    }
+                }
+                if (sourceControlClient != null) {
+                    var repoOpt = project.getOrganizationId() != null
+                            ? sourceControlClient.getRepository(project.getOrganizationId(), act.repositoryId())
+                            : sourceControlClient.getRepository(project.getWorkspaceId(), null, act.repositoryId());
+                    if (repoOpt.isEmpty()) {
+                        throw new AccessDeniedException("Repository is unavailable or outside the active workspace.");
+                    }
+                }
+            }
+        }
 
         List<Task> tasks = taskApplicationService.listTasks(orgId, projectId, userId, null);
         int linkedCount = 0;
@@ -287,10 +339,6 @@ public class ProjectController {
 
         java.util.regex.Pattern fixPattern = java.util.regex.Pattern.compile(
                 "(?i)\\b(fix|fixes|fixed|close|closes|closed|complete|completed|done)\\b");
-
-        List<GitActivityItem> items = (request != null && request.activities() != null)
-                ? request.activities()
-                : List.of();
 
         for (Task task : tasks) {
             String key = task.getTaskKey();
@@ -368,76 +416,100 @@ public class ProjectController {
 
     private ProjectResponse enrichProjectResponse(Project project, UUID orgId) {
         if (project == null) return null;
-        String repoName = null;
+        return enrichProjectResponses(List.of(project), orgId).get(0);
+    }
+
+    private List<ProjectResponse> enrichProjectResponses(List<Project> projects, UUID orgId) {
+        if (projects == null || projects.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> projectIds = projects.stream().map(Project::getId).toList();
+
+        Map<UUID, String> repoNameByProject = new HashMap<>();
         if (projectRepositoryLinkRepository != null) {
             try {
-                List<ProjectRepositoryLink> links = orgId != null
-                        ? projectRepositoryLinkRepository.findByProjectId(orgId, project.getId())
-                        : projectRepositoryLinkRepository.findByProjectId(project.getId());
-                if (links != null && !links.isEmpty()) {
-                    repoName = links.get(0).getRepositoryName();
+                List<ProjectRepositoryLink> allLinks = orgId != null
+                        ? projectRepositoryLinkRepository.findByProjectIdIn(orgId, projectIds)
+                        : projectRepositoryLinkRepository.findByProjectIdIn(projectIds);
+                if (allLinks != null) {
+                    for (ProjectRepositoryLink link : allLinks) {
+                        repoNameByProject.putIfAbsent(link.getProjectId(), link.getRepositoryName());
+                    }
                 }
             } catch (Exception ex) {
-                log.debug("Optional lookup skipped: {}", ex.getMessage());
+                log.debug("Optional batched repo link lookup skipped: {}", ex.getMessage());
             }
         }
 
-        List<Requirement> projectReqs = List.of();
+        Map<UUID, Integer> reqCountByProject = new HashMap<>();
         if (requirementRepository != null) {
             try {
-                List<Requirement> fetchedReqs = orgId != null
-                        ? requirementRepository.findAllByOrganizationIdAndProjectId(orgId, project.getId())
-                        : requirementRepository.findAllByProjectId(project.getId());
-                if (fetchedReqs != null) projectReqs = fetchedReqs;
+                List<Requirement> allReqs = orgId != null
+                        ? requirementRepository.findAllByOrganizationIdAndProjectIdIn(orgId, projectIds)
+                        : requirementRepository.findAllByProjectIdIn(projectIds);
+                if (allReqs != null) {
+                    for (Requirement r : allReqs) {
+                        reqCountByProject.merge(r.getProjectId(), 1, Integer::sum);
+                    }
+                }
             } catch (Exception ex) {
-                log.debug("Optional lookup skipped: {}", ex.getMessage());
+                log.debug("Optional batched requirement lookup skipped: {}", ex.getMessage());
             }
         }
-        int reqCount = projectReqs.size();
 
-        List<Task> projectTasks = List.of();
+        Map<UUID, List<Task>> tasksByProject = new HashMap<>();
         if (taskRepository != null) {
             try {
-                List<Task> fetchedTasks = orgId != null
-                        ? taskRepository.findAllByOrganizationIdAndProjectId(orgId, project.getId())
-                        : taskRepository.findAllByProjectId(project.getId());
-                if (fetchedTasks != null) projectTasks = fetchedTasks;
-            } catch (Exception ex) {
-                log.debug("Optional lookup skipped: {}", ex.getMessage());
-            }
-        }
-        int tCount = projectTasks.size();
-
-        double health;
-        if (reqCount == 0 && tCount == 0) {
-            health = (repoName != null && !repoName.isBlank()) ? 80.0 : 60.0;
-        } else {
-            double taskScore = 1.0;
-            if (tCount > 0) {
-                double weightedSum = 0.0;
-                for (Task t : projectTasks) {
-                    if (t.getStatus() == TaskStatus.DONE) weightedSum += 1.0;
-                    else if (t.getStatus() == TaskStatus.IN_REVIEW) weightedSum += 0.8;
-                    else if (t.getStatus() == TaskStatus.IN_PROGRESS) weightedSum += 0.5;
-                    else if (t.getStatus() == TaskStatus.TODO) weightedSum += 0.25;
-                    else weightedSum += 0.0; // BLOCKED
+                List<Task> allTasks = orgId != null
+                        ? taskRepository.findAllByOrganizationIdAndProjectIdIn(orgId, projectIds)
+                        : taskRepository.findAllByProjectIdIn(projectIds);
+                if (allTasks != null) {
+                    for (Task t : allTasks) {
+                        tasksByProject.computeIfAbsent(t.getProjectId(), ignored -> new java.util.ArrayList<>()).add(t);
+                    }
                 }
-                taskScore = weightedSum / tCount;
+            } catch (Exception ex) {
+                log.debug("Optional batched task lookup skipped: {}", ex.getMessage());
             }
-            double reqCoverage = 1.0;
-            if (reqCount > 0 && tCount > 0) {
-                java.util.Set<UUID> coveredReqIds = projectTasks.stream()
-                        .map(Task::getRequirementId)
-                        .filter(java.util.Objects::nonNull)
-                        .collect(Collectors.toSet());
-                reqCoverage = (double) coveredReqIds.size() / reqCount;
-            } else if (reqCount > 0) {
-                reqCoverage = 0.3;
-            }
-            double repoBonus = (repoName != null && !repoName.isBlank()) ? 20.0 : 5.0;
-            health = Math.min(100.0, Math.round((45.0 * taskScore + 35.0 * reqCoverage + repoBonus) * 10.0) / 10.0);
         }
-        return ProjectResponse.from(project, repoName, reqCount, tCount, health);
+
+        return projects.stream().map(project -> {
+            String repoName = repoNameByProject.get(project.getId());
+            int reqCount = reqCountByProject.getOrDefault(project.getId(), 0);
+            List<Task> projectTasks = tasksByProject.getOrDefault(project.getId(), List.of());
+            int tCount = projectTasks.size();
+
+            double health;
+            if (reqCount == 0 && tCount == 0) {
+                health = (repoName != null && !repoName.isBlank()) ? 80.0 : 60.0;
+            } else {
+                double taskScore = 1.0;
+                if (tCount > 0) {
+                    double weightedSum = 0.0;
+                    for (Task t : projectTasks) {
+                        if (t.getStatus() == TaskStatus.DONE) weightedSum += 1.0;
+                        else if (t.getStatus() == TaskStatus.IN_REVIEW) weightedSum += 0.8;
+                        else if (t.getStatus() == TaskStatus.IN_PROGRESS) weightedSum += 0.5;
+                        else if (t.getStatus() == TaskStatus.TODO) weightedSum += 0.25;
+                        else weightedSum += 0.0; // BLOCKED
+                    }
+                    taskScore = weightedSum / tCount;
+                }
+                double reqCoverage = 1.0;
+                if (reqCount > 0 && tCount > 0) {
+                    java.util.Set<UUID> coveredReqIds = projectTasks.stream()
+                            .map(Task::getRequirementId)
+                            .filter(java.util.Objects::nonNull)
+                            .collect(Collectors.toSet());
+                    reqCoverage = (double) coveredReqIds.size() / reqCount;
+                } else if (reqCount > 0) {
+                    reqCoverage = 0.3;
+                }
+                double repoBonus = (repoName != null && !repoName.isBlank()) ? 20.0 : 5.0;
+                health = Math.min(100.0, Math.round((45.0 * taskScore + 35.0 * reqCoverage + repoBonus) * 10.0) / 10.0);
+            }
+            return ProjectResponse.from(project, repoName, reqCount, tCount, health);
+        }).collect(Collectors.toList());
     }
 
     private UUID getRequiredOrgId() {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   Repository,
@@ -12,7 +12,10 @@ import {
   RepositorySyncStatusDto,
 } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
+import { useAuth } from "@/lib/auth-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { workspaceCache } from "@/lib/workspace-cache";
+import { buildTenantScope, executeRepositoriesSplitLoad } from "@/lib/workspace-data-loaders";
 import {
   classifyRepositoryConnectOutcome,
   executeRepositoryBatchImport,
@@ -73,6 +76,7 @@ import { formatDate } from "@/lib/utils";
 
 export default function RepositoriesPage() {
   const { currentOrg, isLoading: isTenantLoading, activeWorkspace, isPersonalWorkspace } = useTenant();
+  const { user } = useAuth();
   
   // Core unified state
   const [connection, setConnection] = useState<GitHubConnectionResponse | null>(null);
@@ -83,6 +87,8 @@ export default function RepositoriesPage() {
 
   // Operation flags
   const [isLoading, setIsLoading] = useState(true);
+  const [isCheckingGitHub, setIsCheckingGitHub] = useState(false);
+  const [backgroundDiscoveryError, setBackgroundDiscoveryError] = useState<string | null>(null);
   const [isLoadingAvailable, setIsLoadingAvailable] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
@@ -94,6 +100,12 @@ export default function RepositoriesPage() {
   const [warning, setWarning] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  // Stale-response & workspace-switch guards
+  const fetchSeqRef = useRef(0);
+  const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
+  const hasRepositoriesRef = useRef(false);
+  hasRepositoriesRef.current = repositories.length > 0;
+
   // Modal & Selection state
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [selectedRepoNames, setSelectedRepoNames] = useState<string[]>([]);
@@ -102,112 +114,131 @@ export default function RepositoriesPage() {
     ? "Personal Workspace"
     : currentOrg?.name || "Organization Workspace";
 
-  // Fetch unified connection status and repositories
-  const fetchData = useCallback(async (options?: { preserveAlerts?: boolean }) => {
+  useEffect(() => {
+    const nextWsId = activeWorkspace?.id ?? null;
+    if (activeWorkspaceIdRef.current !== nextWsId) {
+      activeWorkspaceIdRef.current = nextWsId;
+      fetchSeqRef.current += 1;
+      setRepositories([]);
+      setAvailableRepos([]);
+      setConnection(null);
+      setGithubHealth(null);
+      setBackgroundDiscoveryError(null);
+      setIsCheckingGitHub(false);
+      setError(null);
+      setWarning(null);
+      setSuccess(null);
+      setIsLoading(true);
+    }
+  }, [activeWorkspace?.id]);
+
+  // Decoupled split-loading: render saved workspace repos immediately while GitHub health/connection/discovery resolve asynchronously
+  const fetchData = useCallback(async (options?: { preserveAlerts?: boolean; forceRefresh?: boolean }) => {
     const preserveAlerts = Boolean(options?.preserveAlerts);
+    const forceRefresh = Boolean(options?.forceRefresh);
     if (isTenantLoading) return;
     if (!activeWorkspace?.id) {
       setIsLoading(false);
       return;
     }
-    setIsLoading(true);
+
+    const wsId = activeWorkspace.id;
+    const seq = ++fetchSeqRef.current;
+    const scope = buildTenantScope({
+      userId: user?.id ?? null,
+      organizationId: activeWorkspace.type === "ORGANIZATION" ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null) : null,
+      workspaceId: wsId,
+    });
+
+    if (!hasRepositoriesRef.current) {
+      setIsLoading(true);
+    }
+    setIsCheckingGitHub(true);
+    setBackgroundDiscoveryError(null);
     if (!preserveAlerts) {
       setError(null);
       setWarning(null);
     }
 
-    try {
-      // 1. Fetch GitHub Health diagnostic
-      try {
-        const health = await apiClient.get<GitHubHealth>("/api/v1/github/health");
-        setGithubHealth(health);
-      } catch (e: any) {
-        setGithubHealth({
-          configured: false,
-          status: "UNREACHABLE",
-          httpStatus: e?.status || undefined,
-          message: e?.message || "GitHub health endpoint unreachable",
-        });
-      }
+    const isCurrent = () =>
+      fetchSeqRef.current === seq && activeWorkspaceIdRef.current === wsId;
 
-      // 2. Fetch unified GitHub connection orchestration endpoint
-      const conn = await apiClient.get<GitHubConnectionResponse>(
-        `/api/v1/github/connection?workspaceId=${activeWorkspace.id}`
-      );
-      setConnection(conn);
-      if (conn?.connectionState) {
-        setConnectionState(conn.connectionState);
-      }
-
-      // 3. Fetch connected repositories
-      const repoList = await apiClient.get<any[]>(
-        `/api/v1/repositories?workspaceId=${activeWorkspace.id}`
-      );
-      if (Array.isArray(repoList)) {
-        const mapped: Repository[] = repoList.map((r) => ({
-          id: r.id,
-          organizationId: r.organizationId,
-          workspaceId: r.workspaceId,
-          scope: r.scope,
-          name: r.name,
-          fullName: r.fullName,
-          defaultBranch: r.defaultBranch || "Unknown",
-          isPrivate: r.isPrivate ?? false,
-          webhookInstalled: r.webhookInstalled ?? true,
-          openPullRequestsCount: r.openPullRequestsCount ?? 0,
-          lastSyncAt: r.lastSyncedAt || "",
-          lastSyncedAt: r.lastSyncedAt || null,
-          syncStatus: r.syncStatus,
-          syncOutcome: r.syncOutcome,
-          latestObservedSha: r.latestObservedSha || null,
-          latestIndexedSha: r.latestIndexedSha || null,
-          lastError: r.lastError || null,
-        }));
-        setRepositories(mapped);
-      } else {
-        setRepositories([]);
-      }
-
-      // 4. If GitHub App is active, fetch accessible repositories live from GitHub
-      if (conn?.installationStatus === "ACTIVE") {
-        try {
-          const avail = await apiClient.get<AvailableRepository[]>(
-            `/api/v1/repositories/available?workspaceId=${activeWorkspace.id}`
-          );
-          setAvailableRepos(Array.isArray(avail) ? avail : []);
-        } catch {
+    const { savedPromise, backgroundPromise } = await executeRepositoriesSplitLoad({
+      client: apiClient,
+      scope,
+      forceRefresh,
+      callbacks: {
+        isCurrent,
+        onSavedRepositoriesReady: (mapped) => {
+          setRepositories(mapped);
+          setIsLoading(false);
+        },
+        onSavedRepositoriesError: (err) => {
+          setIsLoading(false);
+          if (preserveAlerts) {
+            return;
+          }
+          const status = err?.status;
+          if (status === 401 || status === 403) {
+            setError("Authorization error: Access denied to repositories for this workspace.");
+          } else {
+            setError(formatUserError(err, "Failed to load saved repositories for this workspace."));
+          }
+        },
+        onHealthReady: (health) => {
+          setGithubHealth(health);
+        },
+        onConnectionReady: (conn) => {
+          setConnection(conn);
+          if (conn?.connectionState) {
+            setConnectionState(conn.connectionState);
+          }
+        },
+        onConnectionError: (err) => {
+          const status = err?.status;
+          if (status === 401 || status === 403) {
+            setConnectionState("INSTALLATION_NOT_AUTHORIZED");
+            setBackgroundDiscoveryError("GitHub App installation authorization check failed for this workspace.");
+          } else if (status === 503 || err?.isNetworkError) {
+            setConnectionState("GITHUB_UNAVAILABLE");
+            setBackgroundDiscoveryError("GitHub service unreachable during background verification. Saved repositories remain available.");
+          } else {
+            setBackgroundDiscoveryError(formatUserError(err, "Background GitHub verification failed."));
+          }
+        },
+        onDiscoveryReady: (avail) => {
+          setAvailableRepos(avail);
+        },
+        onDiscoveryError: (err) => {
           setAvailableRepos([]);
-        }
-      } else {
-        setAvailableRepos([]);
-      }
-    } catch (err: any) {
-      console.warn("Failed to load GitHub connection or repositories:", err);
-      if (preserveAlerts) {
-        throw err;
-      } else {
-        const status = err?.status;
-        if (status === 401 || status === 403) {
-          setConnectionState("INSTALLATION_NOT_AUTHORIZED");
-          setError("Authorization error: Access denied to repositories for this workspace.");
-        } else if (status === 503 || err?.isNetworkError) {
-          setConnectionState("GITHUB_UNAVAILABLE");
-          setError("Service unavailable: Unable to connect to GitHub service.");
-        } else {
-          setError(formatUserError(err, "Failed to load GitHub connection."));
-        }
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeWorkspace?.id, isTenantLoading]);
+          setBackgroundDiscoveryError(formatUserError(err, "Live GitHub repository discovery failed. Retry in background."));
+        },
+      },
+    });
 
-  // Initial load
-  useEffect(() => {
-    if (!isTenantLoading) {
-      fetchData();
+    const waitSaved = savedPromise;
+    backgroundPromise.finally(() => {
+      if (isCurrent()) {
+        setIsCheckingGitHub(false);
+      }
+    });
+    await waitSaved;
+    if (preserveAlerts) {
+      await backgroundPromise.catch(() => undefined);
     }
-  }, [fetchData, isTenantLoading]);
+  }, [activeWorkspace?.id, activeWorkspace?.type, activeWorkspace?.organizationId, currentOrg?.id, isTenantLoading, user?.id]);
+
+  // Initial load (skip duplicate initial load if OAuth setup callback is executing right now)
+  useEffect(() => {
+    if (isTenantLoading || !activeWorkspace?.id) return;
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("installed") === "true" || params.get("installation_id")) {
+        return;
+      }
+    }
+    void fetchData();
+  }, [fetchData, isTenantLoading, activeWorkspace?.id]);
 
   // Auto-detect GitHub App Setup Callback from URL
   useEffect(() => {
@@ -341,8 +372,9 @@ export default function RepositoriesPage() {
         workspaceId: activeWorkspace.id,
       });
       setConnection(updatedConn);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
       setSuccess("Repository access reconciled and synchronized with GitHub.");
-      await fetchData();
+      await fetchData({ forceRefresh: true });
     } catch (err: any) {
       console.error("Reconciliation failed:", err);
       setError(err?.message || "Failed to reconcile repository access.");
@@ -351,13 +383,14 @@ export default function RepositoriesPage() {
     }
   };
 
-  // Open multi-select repository import dialog
-  const handleOpenConnectModal = async () => {
+  // Open multi-select repository import dialog (reuses already discovered repos when present)
+  const handleOpenConnectModal = async (forceReloadAvailable: unknown = false) => {
+    const shouldReloadAvailable = forceReloadAvailable === true;
     setShowConnectModal(true);
     setSelectedRepoNames([]);
     setError(null);
 
-    if (activeWorkspace?.id) {
+    if (activeWorkspace?.id && (shouldReloadAvailable || availableRepos.length === 0)) {
       setIsLoadingAvailable(true);
       try {
         const repos = await apiClient.get<AvailableRepository[]>(
@@ -404,12 +437,13 @@ export default function RepositoriesPage() {
 
     setIsImporting(true);
     try {
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
       const summary = await executeRepositoryBatchImport({
         repositoryNames: selectedRepoNames,
         workspaceId: activeWorkspace.id,
         batchConnectFn: (endpoint, payload) =>
           apiClient.post<BatchConnectRepositoryResult[]>(endpoint, payload),
-        refreshFn: () => fetchData({ preserveAlerts: true }),
+        refreshFn: () => fetchData({ preserveAlerts: true, forceRefresh: true }),
         formatErrorFn: (err, fallback) => formatUserError(err, fallback),
         setSuccess,
         setWarning,
@@ -438,8 +472,9 @@ export default function RepositoriesPage() {
         fullName,
         workspaceId: activeWorkspace.id,
       });
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
       const outcome = classifyRepositoryConnectOutcome(fullName, connectedRepo);
-      await fetchData({ preserveAlerts: true });
+      await fetchData({ preserveAlerts: true, forceRefresh: true });
       if (outcome.kind === "FAILED") {
         setError(outcome.message);
       } else if (outcome.kind === "PENDING") {
@@ -470,7 +505,8 @@ export default function RepositoriesPage() {
     setDisconnectingRepoId(repoId);
     try {
       await apiClient.delete(`/api/v1/repositories/${repoId}?workspaceId=${activeWorkspace.id}`);
-      await fetchData({ preserveAlerts: true });
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
+      await fetchData({ preserveAlerts: true, forceRefresh: true });
       setSuccess(`Repository '${fullName}' disconnected successfully.`);
     } catch (err: any) {
       console.error("Disconnect repository failed:", err);
@@ -490,7 +526,10 @@ export default function RepositoriesPage() {
         fullName,
         workspaceId: activeWorkspace.id,
         reconcileFn: (endpoint) => apiClient.post<RepositorySyncStatusDto>(endpoint),
-        refreshFn: () => fetchData({ preserveAlerts: true }),
+        refreshFn: async () => {
+          workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
+          await fetchData({ preserveAlerts: true, forceRefresh: true });
+        },
         formatErrorFn: (err, fallback) => formatUserError(err, fallback),
         setSuccess,
         setWarning,
@@ -611,7 +650,7 @@ export default function RepositoriesPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void fetchData()}
+              onClick={() => void fetchData({ forceRefresh: true })}
               disabled={isLoading || isReconciling}
               className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
             >
@@ -667,6 +706,33 @@ export default function RepositoriesPage() {
         <div className="flex items-center gap-2 rounded-md border border-emerald-900/60 bg-emerald-950/20 p-3 text-xs text-emerald-300">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>{success}</span>
+        </div>
+      )}
+
+      {/* Background GitHub Discovery / Verification Notice (never blocks saved repo rows) */}
+      {isCheckingGitHub && !shouldShowLoading && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-[#26262C] bg-[#141418] px-3 py-2 text-xs text-zinc-400">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+            <span>Checking GitHub App connection and discovering repositories in background...</span>
+          </div>
+        </div>
+      )}
+
+      {backgroundDiscoveryError && !shouldShowLoading && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-3 text-xs text-amber-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{backgroundDiscoveryError}</span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void fetchData({ preserveAlerts: true, forceRefresh: true })}
+            className="text-xs text-amber-300 hover:text-white h-7 px-2"
+          >
+            Retry Discovery
+          </Button>
         </div>
       )}
 

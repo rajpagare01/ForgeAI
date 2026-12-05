@@ -53,6 +53,8 @@ export interface DraftTaskItem {
 }
 
 export interface BacklogImportDraft {
+  workspaceId?: string | null;
+  projectId?: string | null;
   projectKey: string;
   requirements: DraftRequirementItem[];
   tasks: DraftTaskItem[];
@@ -70,10 +72,13 @@ export interface BacklogImportCounts {
 }
 
 export interface BacklogImportOutcome {
+  workspaceId?: string | null;
+  projectId?: string | null;
   draft: BacklogImportDraft;
   counts: BacklogImportCounts;
   allConfirmedSaved: boolean;
   anySaved: boolean;
+  cancelled?: boolean;
   summaryMessage: string;
   bannerTone: "success" | "warning" | "error";
   shouldCloseModal: boolean;
@@ -101,7 +106,8 @@ function normalizePriority(raw?: string | null): TaskPriority {
 export function initializeBacklogImportDraft(
   rawDraft: GeneratedBacklogRawDraft,
   keyGenerator: (prefix: string, index: number) => string = (prefix, idx) =>
-    generateClientIdempotencyKey(`${prefix}-${idx}`)
+    generateClientIdempotencyKey(`${prefix}-${idx}`),
+  scope?: { workspaceId?: string | null; projectId?: string | null }
 ): BacklogImportDraft {
   const rawReqs = Array.isArray(rawDraft?.requirements) ? rawDraft.requirements : [];
   const rawTasks = Array.isArray(rawDraft?.tasks) ? rawDraft.tasks : [];
@@ -149,6 +155,8 @@ export function initializeBacklogImportDraft(
   });
 
   return {
+    workspaceId: scope?.workspaceId ?? null,
+    projectId: scope?.projectId ?? null,
     projectKey: normalizeIdentifier(rawDraft?.project_key || "TASK"),
     requirements,
     tasks,
@@ -210,16 +218,17 @@ export function resolveTargetRequirementForTask(
     };
   }
 
-  const draftMatches = draftRequirements.filter((r) => {
+  const currentOrSavedMatches = draftRequirements.filter((r) => {
     const candidates = new Set(
-      [
-        normalizeIdentifier(r.originalIdentifier),
-        normalizeIdentifier(r.identifier),
-        normalizeIdentifier(r.savedIdentifier),
-      ].filter(Boolean)
+      [normalizeIdentifier(r.identifier), normalizeIdentifier(r.savedIdentifier)].filter(Boolean)
     );
     return candidates.has(ref);
   });
+
+  const draftMatches =
+    currentOrSavedMatches.length > 0
+      ? currentOrSavedMatches
+      : draftRequirements.filter((r) => normalizeIdentifier(r.originalIdentifier) === ref);
 
   if (draftMatches.length > 1) {
     return {
@@ -332,9 +341,11 @@ export function updateDraftTaskFields(
 export async function executeBacklogImport(params: {
   projectId: string;
   projectKey?: string;
+  expectedWorkspaceId?: string | null;
   draft: BacklogImportDraft;
   existingBoardRequirements: Array<{ id: string; identifier: string; title?: string }>;
   existingBoardTasks: Array<{ id?: string; taskKey: string }>;
+  shouldContinue?: () => boolean;
   createRequirement: (
     projectId: string,
     payload: { identifier: string; title: string; description: string },
@@ -356,14 +367,43 @@ export async function executeBacklogImport(params: {
   const {
     projectId,
     projectKey,
+    expectedWorkspaceId,
     draft,
     existingBoardRequirements,
     existingBoardTasks,
+    shouldContinue,
     createRequirement,
     createTask,
     formatError,
   } = params;
   const errFmt = formatError || ((e: unknown, fb: string) => (e instanceof Error && e.message ? e.message : fb));
+
+  const scopeMismatch =
+    (Boolean(draft.projectId) && draft.projectId !== projectId) ||
+    (Boolean(expectedWorkspaceId) && Boolean(draft.workspaceId) && draft.workspaceId !== expectedWorkspaceId);
+
+  if (scopeMismatch) {
+    return {
+      workspaceId: draft.workspaceId ?? null,
+      projectId: draft.projectId ?? null,
+      draft,
+      counts: {
+        requirementsTotal: draft.requirements.length,
+        requirementsSaved: draft.requirements.filter((r) => r.status === "saved").length,
+        requirementsFailed: draft.requirements.filter((r) => r.status === "failed").length,
+        tasksTotal: draft.tasks.length,
+        tasksSaved: draft.tasks.filter((t) => t.status === "saved").length,
+        tasksFailed: draft.tasks.filter((t) => t.status === "failed").length,
+        tasksSkipped: draft.tasks.filter((t) => t.status === "skipped").length,
+      },
+      allConfirmedSaved: false,
+      anySaved: false,
+      cancelled: true,
+      summaryMessage: "Sprint Planner draft belongs to another project or workspace. Generate or reopen inside the originating project before importing.",
+      bannerTone: "error",
+      shouldCloseModal: false,
+    };
+  }
 
   const occupiedReqIdentifiers = new Set<string>(
     (existingBoardRequirements || []).map((er) => normalizeIdentifier(er?.identifier)).filter(Boolean)
@@ -377,8 +417,14 @@ export async function executeBacklogImport(params: {
 
   let nextReqNum = (existingBoardRequirements?.length || 0) + 1;
   const nextRequirements: DraftRequirementItem[] = [];
+  let cancelled = false;
 
   for (const r of draft.requirements) {
+    if (shouldContinue && !shouldContinue()) {
+      cancelled = true;
+      nextRequirements.push(r);
+      continue;
+    }
     if (r.status === "saved" && r.savedId) {
       nextRequirements.push(r);
       continue;
@@ -444,6 +490,11 @@ export async function executeBacklogImport(params: {
   const nextTasks: DraftTaskItem[] = [];
 
   for (const t of draft.tasks) {
+    if (cancelled || (shouldContinue && !shouldContinue())) {
+      cancelled = true;
+      nextTasks.push(t);
+      continue;
+    }
     if (t.status === "saved" && t.savedId) {
       nextTasks.push(t);
       continue;
@@ -533,12 +584,15 @@ export async function executeBacklogImport(params: {
   const totalItems = counts.requirementsTotal + counts.tasksTotal;
   const totalSaved = counts.requirementsSaved + counts.tasksSaved;
   const totalUnresolved = counts.requirementsFailed + counts.tasksFailed + counts.tasksSkipped;
-  const allConfirmedSaved = totalItems > 0 && totalUnresolved === 0 && totalSaved === totalItems;
+  const allConfirmedSaved = !cancelled && totalItems > 0 && totalUnresolved === 0 && totalSaved === totalItems;
   const anySaved = totalSaved > 0;
 
   let bannerTone: "success" | "warning" | "error";
   let summaryMessage: string;
-  if (allConfirmedSaved) {
+  if (cancelled) {
+    bannerTone = "warning";
+    summaryMessage = `Backlog import paused after workspace or project change. Saved items (${counts.requirementsSaved} requirement(s), ${counts.tasksSaved} task(s)) and retry keys are preserved on the original project.`;
+  } else if (allConfirmedSaved) {
     bannerTone = "success";
     summaryMessage = `Imported ${counts.requirementsSaved} requirement(s) and ${counts.tasksSaved} task(s).`;
   } else if (anySaved) {
@@ -550,6 +604,8 @@ export async function executeBacklogImport(params: {
   }
 
   return {
+    workspaceId: draft.workspaceId ?? expectedWorkspaceId ?? null,
+    projectId: draft.projectId ?? projectId,
     draft: {
       ...draft,
       requirements: nextRequirements,
@@ -558,6 +614,7 @@ export async function executeBacklogImport(params: {
     counts,
     allConfirmedSaved,
     anySaved,
+    cancelled,
     summaryMessage,
     bannerTone,
     shouldCloseModal: allConfirmedSaved,

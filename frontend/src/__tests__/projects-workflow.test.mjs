@@ -24,6 +24,10 @@ const {
   updateDraftTaskFields,
 } = await import("../lib/sprint-planner-helpers.ts");
 
+const {
+  resolveProjectRepositoryTarget,
+} = await import("../lib/project-repo-resolution.ts");
+
 // ---------------------------------------------------------------------------
 // Issue 4: Unified member picker, stale workspace guard, and persisted assignee display
 // ---------------------------------------------------------------------------
@@ -593,4 +597,201 @@ test("Bug 3: explicit Standalone ('') requirement selection persists across boar
   assert.match(projectsPage, /Retry Tasks/);
   assert.match(projectsPage, /Retry Requirements/);
   assert.match(projectsPage, /executeBacklogImport/);
+});
+
+// ---------------------------------------------------------------------------
+// Project repository resolution, Sprint Planner scoping, and Team selection
+// ---------------------------------------------------------------------------
+
+test("resolveProjectRepositoryTarget never falls back to availableRepositories[0] when unlinked or ambiguous", () => {
+  const workspaceRepos = [
+    { id: "repo-devcmd", fullName: "rajpagare01/devcommand", defaultBranch: "main" },
+    { id: "repo-forgeai", fullName: "rajpagare01/ForgeAI", defaultBranch: "last-update" },
+  ];
+
+  // Linked to ForgeAI -> resolves ForgeAI even though devcommand appears first
+  const linked = resolveProjectRepositoryTarget({
+    projectId: "proj-1",
+    projectLinks: [{ projectId: "proj-1", repositoryId: "repo-forgeai", repositoryName: "rajpagare01/ForgeAI" }],
+    projectLinksStatus: "ready",
+    workspaceRepos,
+  });
+  assert.equal(linked.status, "RESOLVED");
+  if (linked.status === "RESOLVED") {
+    assert.equal(linked.repository.id, "repo-forgeai");
+  }
+
+  // Missing project link -> never returns repo-devcmd
+  const unlinked = resolveProjectRepositoryTarget({
+    projectId: "proj-2",
+    projectLinks: [],
+    projectLinksStatus: "ready",
+    workspaceRepos,
+  });
+  assert.equal(unlinked.status, "MISSING_LINK");
+  assert.match(unlinked.errorMessage, /no linked repository/i);
+
+  // Multiple linked repos without explicit choice -> AMBIGUOUS
+  const ambiguous = resolveProjectRepositoryTarget({
+    projectId: "proj-3",
+    projectLinks: [
+      { projectId: "proj-3", repositoryId: "repo-devcmd", repositoryName: "rajpagare01/devcommand" },
+      { projectId: "proj-3", repositoryId: "repo-forgeai", repositoryName: "rajpagare01/ForgeAI" },
+    ],
+    projectLinksStatus: "ready",
+    workspaceRepos,
+  });
+  assert.equal(ambiguous.status, "AMBIGUOUS");
+
+  const chosen = resolveProjectRepositoryTarget({
+    projectId: "proj-3",
+    projectLinks: [
+      { projectId: "proj-3", repositoryId: "repo-devcmd", repositoryName: "rajpagare01/devcommand" },
+      { projectId: "proj-3", repositoryId: "repo-forgeai", repositoryName: "rajpagare01/ForgeAI" },
+    ],
+    projectLinksStatus: "ready",
+    workspaceRepos,
+    preferredRepoId: "repo-forgeai",
+  });
+  assert.equal(chosen.status, "RESOLVED");
+  if (chosen.status === "RESOLVED") {
+    assert.equal(chosen.repository.id, "repo-forgeai");
+  }
+});
+
+test("Sprint Planner drafts bind to (workspaceId, projectId), cancel on switch, and preserve saved IDs for retry", async () => {
+  const scopedDraft = initializeBacklogImportDraft(
+    {
+      project_key: "CORE",
+      requirements: [
+        { identifier: "REQ-001", title: "Auth Hardening", description: "Strict scope checks" },
+        { identifier: "REQ-002", title: "Repo Linking", description: "Exact repo match" },
+      ],
+      tasks: [
+        {
+          task_key: "CORE-101",
+          requirement_identifier: "REQ-002",
+          title: "Verify project repo resolution",
+          description: "Reject wrong repo",
+          priority: "HIGH",
+        },
+      ],
+      used_fallback: false,
+    },
+    (prefix, idx) => `${prefix}-idem-${idx}`,
+    { workspaceId: "ws-core", projectId: "proj-a" }
+  );
+
+  assert.equal(scopedDraft.workspaceId, "ws-core");
+  assert.equal(scopedDraft.projectId, "proj-a");
+
+  // Running proj-a draft inside proj-b or ws-other must fail closed without mutating backend
+  let writesOnWrongScope = 0;
+  const wrongProjectOutcome = await executeBacklogImport({
+    projectId: "proj-b",
+    expectedWorkspaceId: "ws-core",
+    draft: scopedDraft,
+    existingBoardRequirements: [],
+    existingBoardTasks: [],
+    createRequirement: async () => {
+      writesOnWrongScope += 1;
+      return { id: "bad", identifier: "BAD" };
+    },
+    createTask: async () => {
+      writesOnWrongScope += 1;
+      return { id: "bad-task", taskKey: "BAD-1" };
+    },
+  });
+  assert.equal(wrongProjectOutcome.cancelled, true);
+  assert.equal(writesOnWrongScope, 0);
+
+  // Mid-import project switch after REQ-001 saves cancels before REQ-002 & CORE-101 while keeping savedId
+  let activeProj = "proj-a";
+  const reqCalls = [];
+  const taskCalls = [];
+  const partialCancel = await executeBacklogImport({
+    projectId: "proj-a",
+    expectedWorkspaceId: "ws-core",
+    draft: scopedDraft,
+    existingBoardRequirements: [],
+    existingBoardTasks: [],
+    shouldContinue: () => activeProj === "proj-a",
+    createRequirement: async (_projId, body, idempotencyKey) => {
+      reqCalls.push({ body, idempotencyKey });
+      activeProj = "proj-b"; // Simulate user switching project immediately after REQ-001 finishes
+      return { id: "saved-req-1", identifier: body.identifier };
+    },
+    createTask: async (_projId, body, idempotencyKey) => {
+      taskCalls.push({ body, idempotencyKey });
+      return { id: "saved-task-1", taskKey: body.taskKey, requirementId: body.requirementId };
+    },
+  });
+
+  assert.equal(partialCancel.cancelled, true);
+  assert.equal(reqCalls.length, 1);
+  assert.equal(taskCalls.length, 0);
+  assert.equal(partialCancel.draft.requirements[0].status, "saved");
+  assert.equal(partialCancel.draft.requirements[0].savedId, "saved-req-1");
+  assert.equal(partialCancel.draft.requirements[0].idempotencyKey, "req-idem-0");
+  assert.equal(partialCancel.draft.requirements[1].status, "pending");
+
+  // Retry back on proj-a reuses saved REQ-001 without re-POSTing it, creates REQ-002 once, and links CORE-101 to REQ-002
+  const retryOutcome = await executeBacklogImport({
+    projectId: "proj-a",
+    expectedWorkspaceId: "ws-core",
+    draft: partialCancel.draft,
+    existingBoardRequirements: [{ id: "saved-req-1", identifier: "REQ-001" }],
+    existingBoardTasks: [],
+    createRequirement: async (_projId, body, idempotencyKey) => {
+      reqCalls.push({ body, idempotencyKey });
+      return { id: "saved-req-2", identifier: body.identifier };
+    },
+    createTask: async (_projId, body, idempotencyKey) => {
+      taskCalls.push({ body, idempotencyKey });
+      return { id: "saved-task-1", taskKey: body.taskKey, requirementId: body.requirementId };
+    },
+  });
+
+  assert.equal(retryOutcome.allConfirmedSaved, true);
+  assert.equal(reqCalls.length, 2); // Only REQ-001 (earlier) + REQ-002 (now)
+  assert.equal(taskCalls.length, 1);
+  assert.equal(taskCalls[0].body.requirementId, "saved-req-2");
+});
+
+test("Projects page eliminates availableRepositories[0] & hardcoded main branch and wires Team selector", async () => {
+  const createdBodies = [];
+  const createOutcome = await executeProjectCreateWithOptionalLink({
+    createPayload: {
+      name: "Core Platform",
+      key: "CORE",
+      workspaceId: "ws-org-1",
+      teamId: "team-platform-1",
+    },
+    selectedRepo: null,
+    createIdempotencyKey: "proj-team-idem-1",
+    createProject: async (body) => {
+      createdBodies.push(body);
+      return { id: "proj-team-1", ...body };
+    },
+    linkRepository: async () => ({ id: "unused" }),
+  });
+
+  assert.equal(createOutcome.stage, "completed");
+  assert.equal(createdBodies[0].teamId, "team-platform-1");
+
+  const projectsPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/projects/page.tsx"),
+    "utf8"
+  );
+  const projectBoardPage = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/(dashboard)/projects/[projectId]/page.tsx"),
+    "utf8"
+  );
+
+  assert.doesNotMatch(projectsPage, /availableRepositories\[0\]/);
+  assert.doesNotMatch(projectsPage, /branch:\s*"main"/);
+  assert.match(projectsPage, /resolveProjectRepositoryTarget/);
+  assert.match(projectsPage, /listOrganizationTeams|Project Team/);
+  assert.match(projectBoardPage, /listOrganizationTeams/);
+  assert.match(projectBoardPage, /project\.teamId/);
 });

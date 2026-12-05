@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { OrgSwitcher } from "./OrgSwitcher";
 import { apiClient } from "@/lib/api-client";
+import { subscribeGatewayHealth } from "@/lib/gateway-health";
 
 interface NavItem {
   name: string;
@@ -40,22 +41,10 @@ export const Sidebar: React.FC = () => {
   const [gatewayStatus, setGatewayStatus] = useState<"ok" | "degraded" | "down">("ok");
 
   useEffect(() => {
-    let mounted = true;
-    const checkHealth = async () => {
-      try {
-        const gatewayBase = apiClient.getBaseUrl();
-        const res = await fetch(`${gatewayBase}/actuator/health`, { cache: "no-store" });
-        if (mounted) setGatewayStatus(res.ok ? "ok" : "degraded");
-      } catch {
-        if (mounted) setGatewayStatus("down");
-      }
-    };
-    checkHealth();
-    const interval = setInterval(checkHealth, 20000);
-    return () => {
-      mounted = false;
-      clearInterval(interval);
-    };
+    const gatewayBase = apiClient.getBaseUrl();
+    return subscribeGatewayHealth(gatewayBase, (online) => {
+      setGatewayStatus(online ? "ok" : "down");
+    });
   }, []);
 
   return (

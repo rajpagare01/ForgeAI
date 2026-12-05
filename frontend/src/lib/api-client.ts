@@ -168,6 +168,18 @@ class ApiClient {
     return localStorage.getItem("forgeai_org_id");
   }
 
+  public getCurrentUserId(): string | null {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = localStorage.getItem("forgeai_user");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
   public setActiveOrgId(orgId: string | null): void {
     if (typeof window === "undefined") return;
     if (orgId) {
@@ -527,6 +539,14 @@ class ApiClient {
 
   public getTaskTraceability<T = unknown>(taskId: string): Promise<T> {
     return this.get<T>(`/api/v1/tasks/${taskId}/traceability`);
+  }
+
+  public listOrganizationTeams<T = unknown>(organizationId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/teams`);
+  }
+
+  public listOrganizationRoles<T = unknown>(organizationId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/roles`);
   }
 
   public getBaseUrl(): string {

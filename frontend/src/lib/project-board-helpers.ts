@@ -275,12 +275,12 @@ export interface CreateProjectOutcome {
 }
 
 export async function executeProjectCreateWithOptionalLink(params: {
-  createPayload: { name: string; key: string; description?: string; workspaceId?: string };
+  createPayload: { name: string; key: string; description?: string; workspaceId?: string; teamId?: string | null };
   selectedRepo?: { id: string; fullName?: string; name?: string } | null;
   createIdempotencyKey?: string;
   linkIdempotencyKey?: string;
   createProject: (
-    payload: { name: string; key: string; description?: string; workspaceId?: string },
+    payload: { name: string; key: string; description?: string; workspaceId?: string; teamId?: string | null },
     idempotencyKey?: string
   ) => Promise<any>;
   linkRepository: (

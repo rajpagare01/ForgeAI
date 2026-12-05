@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { User, AuthResponse, GitHubStatusResponse, GitHubIdentityDto } from "@/types";
 import { apiClient } from "./api-client";
+import { workspaceCache } from "./workspace-cache";
 
 interface AuthContextType {
   user: User | null;
@@ -219,6 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     apiClient.setAccessToken(null);
     apiClient.setRefreshToken(null);
+    workspaceCache.clearAll();
     apiClient.clearTenantAndAnalysisCaches();
     localStorage.removeItem("forgeai_user");
     setUser(null);

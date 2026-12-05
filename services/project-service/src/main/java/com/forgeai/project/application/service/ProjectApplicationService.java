@@ -89,11 +89,16 @@ public class ProjectApplicationService {
                 throw new IllegalArgumentException("Organization mismatch for workspace " + workspace.getId());
             }
             if (command.teamId() != null && identityServiceClient != null) {
-                UUID verifyActor = callerUserId != null ? callerUserId : UUID.randomUUID();
+                if (callerUserId == null) {
+                    throw new AccessDeniedException("Authenticated user context is required to create a team-scoped project");
+                }
                 RemoteOrganizationAssignmentContextDto teamCtx = identityServiceClient.getOrganizationAssignmentContext(
-                        effectiveOrgId, verifyActor, null, command.teamId());
-                if (teamCtx != null && !teamCtx.teamScopeValid()) {
+                        effectiveOrgId, callerUserId, null, command.teamId());
+                if (teamCtx == null || !teamCtx.teamScopeValid()) {
                     throw new IllegalArgumentException("Project team does not belong to this organization");
+                }
+                if (teamCtx.actor() != null && !teamCtx.actor().activeOrgMember()) {
+                    throw new AccessDeniedException("You must be an active member of this organization to create a project");
                 }
             }
         }

@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,6 +46,16 @@ public class TestCaseRepositoryAdapter implements TestCaseRepository {
     @Override
     public Optional<TestCase> findByIdAndWorkspaceId(UUID id, UUID workspaceId) {
         return jpaRepository.findByIdAndWorkspaceId(id, workspaceId).map(mapper::toDomain);
+    }
+
+    @Override
+    public List<TestCase> findAllByIdInAndWorkspaceId(Collection<UUID> ids, UUID workspaceId) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return jpaRepository.findAllByIdInAndWorkspaceId(ids, workspaceId).stream()
+                .map(mapper::toDomain)
+                .toList();
     }
 
     @Override

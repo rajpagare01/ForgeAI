@@ -45,6 +45,14 @@ public class GitHubConnectionService {
             UUID callerUserId,
             UUID workspaceId,
             UUID organizationId) {
+        return getConnectionStatus(callerUserId, workspaceId, organizationId, true);
+    }
+
+    public GitHubConnectionResponse getConnectionStatus(
+            UUID callerUserId,
+            UUID workspaceId,
+            UUID organizationId,
+            boolean includeAvailableCount) {
 
         UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId);
         boolean isPersonal = (organizationId == null);
@@ -159,11 +167,13 @@ public class GitHubConnectionService {
                     : (organizationId != null ? repositoryRepository.findAllByOrganizationId(organizationId).size() : 0);
 
             int availableCount = connectedCount;
-            try {
-                List<GitHubRepositoryMetadata> liveRepos = gitHubAppClient.listInstallationRepositories(activeInst.getInstallationId());
-                availableCount = liveRepos.size();
-            } catch (Exception e) {
-                log.debug("[GitHub Connection] Live repository count fallback to connected: {}", e.getMessage());
+            if (includeAvailableCount) {
+                try {
+                    List<GitHubRepositoryMetadata> liveRepos = gitHubAppClient.listInstallationRepositories(activeInst.getInstallationId());
+                    availableCount = liveRepos.size();
+                } catch (Exception e) {
+                    log.debug("[GitHub Connection] Live repository count fallback to connected: {}", e.getMessage());
+                }
             }
 
             return new GitHubConnectionResponse(

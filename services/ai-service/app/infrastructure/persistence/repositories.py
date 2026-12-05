@@ -242,6 +242,35 @@ class AsyncpgCodeChunkRepository(CodeChunkRepository):
                 )
             return chunks
 
+    async def get_files_by_repository(self, org_id: UUID, repo_id: UUID) -> List[CodeChunk]:
+        """Lightweight metadata+content fetch without serializing 768-float embeddings."""
+        query = """
+            SELECT id, organization_id, repository_id, commit_sha, file_path,
+                   symbol_name, symbol_type, content, content_hash, is_current, created_at
+            FROM code_chunks
+            WHERE organization_id = $1 AND repository_id = $2 AND is_current = TRUE
+            ORDER BY file_path ASC;
+        """
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(query, org_id, repo_id)
+            return [
+                CodeChunk(
+                    id=r["id"],
+                    organization_id=r["organization_id"],
+                    repository_id=r["repository_id"],
+                    commit_sha=r["commit_sha"],
+                    file_path=r["file_path"],
+                    symbol_name=r["symbol_name"],
+                    symbol_type=r["symbol_type"],
+                    content=r["content"],
+                    content_hash=r["content_hash"],
+                    embedding=None,
+                    is_current=r.get("is_current", True),
+                    created_at=r["created_at"],
+                )
+                for r in rows
+            ]
+
     @staticmethod
     def _extract_query_tokens(query_text: Optional[str]) -> List[str]:
         if not query_text:

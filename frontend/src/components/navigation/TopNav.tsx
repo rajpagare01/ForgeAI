@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient } from "@/lib/api-client";
+import { subscribeGatewayHealth } from "@/lib/gateway-health";
 import {
   Bell,
   Search,
@@ -89,25 +90,10 @@ export const TopNav: React.FC = () => {
   }, [notificationsOpen, userMenuOpen]);
 
   useEffect(() => {
-    let isMounted = true;
-    const checkGateway = async () => {
-      try {
-        const gatewayBase = apiClient.getBaseUrl();
-        const res = await fetch(`${gatewayBase}/actuator/health`, {
-          cache: "no-store",
-        });
-        if (isMounted) setGatewayOnline(res.ok);
-      } catch {
-        if (isMounted) setGatewayOnline(false);
-      }
-    };
-
-    checkGateway();
-    const interval = setInterval(checkGateway, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
+    const gatewayBase = apiClient.getBaseUrl();
+    return subscribeGatewayHealth(gatewayBase, (online) => {
+      setGatewayOnline(online);
+    });
   }, []);
 
   const handleConnectGitHub = async () => {

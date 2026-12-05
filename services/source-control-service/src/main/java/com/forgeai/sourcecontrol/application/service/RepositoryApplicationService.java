@@ -156,7 +156,7 @@ public class RepositoryApplicationService {
                 com.forgeai.sourcecontrol.infrastructure.security.TenantContext.getUserId());
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<com.forgeai.sourcecontrol.domain.model.PullRequest> listPullRequests(
             UUID organizationId, UUID workspaceId, UUID repositoryId, UUID callerUserId) {
         UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);
@@ -165,13 +165,6 @@ public class RepositoryApplicationService {
             getRepository(organizationId, effectiveWsId, repositoryId, callerUserId);
             List<com.forgeai.sourcecontrol.domain.model.PullRequest> prs = pullRequestRepository
                     .findAllByRepositoryId(repositoryId);
-            if (prs.isEmpty() && gitHubAppConfig != null && gitHubAppConfig.isConfigured()) {
-                try {
-                    prs = syncPullRequests(organizationId, effectiveWsId, repositoryId);
-                } catch (Exception e) {
-                    log.warn("Automatic PR sync failed for repository {}: {}", repositoryId, e.getMessage());
-                }
-            }
             return prs != null ? prs : java.util.Collections.emptyList();
         }
         if (organizationId != null && !isPersonalWorkspace(effectiveWsId)) {
@@ -181,11 +174,22 @@ public class RepositoryApplicationService {
                 return orgPrs;
             }
         }
-        List<Repository> repos = repositoryRepository.findAllByWorkspaceId(effectiveWsId);
-        return repos.stream()
+        List<UUID> personalRepoIds = repositoryRepository.findAllByWorkspaceId(effectiveWsId).stream()
                 .filter(r -> r.getOrganizationId() == null && "PERSONAL".equalsIgnoreCase(r.getScope()))
-                .flatMap(r -> pullRequestRepository.findAllByRepositoryId(r.getId()).stream())
+                .map(Repository::getId)
+                .filter(java.util.Objects::nonNull)
                 .toList();
+        if (personalRepoIds.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        if (personalRepoIds.size() == 1) {
+            List<com.forgeai.sourcecontrol.domain.model.PullRequest> singleRepoPrs =
+                    pullRequestRepository.findAllByRepositoryId(personalRepoIds.get(0));
+            return singleRepoPrs != null ? singleRepoPrs : java.util.Collections.emptyList();
+        }
+        List<com.forgeai.sourcecontrol.domain.model.PullRequest> batchedPrs =
+                pullRequestRepository.findAllByRepositoryIdIn(personalRepoIds);
+        return batchedPrs != null ? batchedPrs : java.util.Collections.emptyList();
     }
 
     @Transactional(readOnly = true)
@@ -361,19 +365,19 @@ public class RepositoryApplicationService {
                 com.forgeai.sourcecontrol.domain.model.Commit savedCommit = commitRepository.save(c);
                 savedList.add(savedCommit);
                 if (outboxService != null) {
-                    com.forgeai.sourcecontrol.domain.event.CommitCreatedEvent commitEvent =
-                            com.forgeai.sourcecontrol.domain.event.CommitCreatedEvent.builder()
-                                    .commitId(savedCommit.getId())
-                                    .organizationId(repo.getOrganizationId())
-                                    .workspaceId(repo.getWorkspaceId())
-                                    .repositoryId(repo.getId())
-                                    .sha(savedCommit.getSha())
-                                    .message(savedCommit.getMessage())
-                                    .authorName(savedCommit.getAuthorName())
-                                    .authorEmail(savedCommit.getAuthorEmail())
-                                    .committedAt(savedCommit.getCommittedAt())
-                                    .timestamp(Instant.now())
-                                    .build();
+                    com.forgeai.sourcecontrol.domain.event.CommitCreatedEvent commitEvent = com.forgeai.sourcecontrol.domain.event.CommitCreatedEvent
+                            .builder()
+                            .commitId(savedCommit.getId())
+                            .organizationId(repo.getOrganizationId())
+                            .workspaceId(repo.getWorkspaceId())
+                            .repositoryId(repo.getId())
+                            .sha(savedCommit.getSha())
+                            .message(savedCommit.getMessage())
+                            .authorName(savedCommit.getAuthorName())
+                            .authorEmail(savedCommit.getAuthorEmail())
+                            .committedAt(savedCommit.getCommittedAt())
+                            .timestamp(Instant.now())
+                            .build();
                     outboxService.publish(commitEvent, "sync-commit-" + savedCommit.getSha(), "Commit",
                             savedCommit.getId() != null ? savedCommit.getId().toString() : savedCommit.getSha());
                 }
@@ -427,19 +431,19 @@ public class RepositoryApplicationService {
                 savedList.add(savedPr);
                 if (outboxService != null && status == com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED
                         && oldStatus != com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED) {
-                    com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent mergedEvent =
-                            com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent.builder()
-                                    .pullRequestId(savedPr.getId())
-                                    .organizationId(repo.getOrganizationId())
-                                    .workspaceId(repo.getWorkspaceId())
-                                    .repositoryId(repo.getId())
-                                    .githubPrId(savedPr.getGithubPrId())
-                                    .number(savedPr.getNumber())
-                                    .title(savedPr.getTitle())
-                                    .mergedBy(ghPr.authorLogin())
-                                    .mergedAt(ghPr.mergedAt() != null ? ghPr.mergedAt() : Instant.now())
-                                    .timestamp(Instant.now())
-                                    .build();
+                    com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent mergedEvent = com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent
+                            .builder()
+                            .pullRequestId(savedPr.getId())
+                            .organizationId(repo.getOrganizationId())
+                            .workspaceId(repo.getWorkspaceId())
+                            .repositoryId(repo.getId())
+                            .githubPrId(savedPr.getGithubPrId())
+                            .number(savedPr.getNumber())
+                            .title(savedPr.getTitle())
+                            .mergedBy(ghPr.authorLogin())
+                            .mergedAt(ghPr.mergedAt() != null ? ghPr.mergedAt() : Instant.now())
+                            .timestamp(Instant.now())
+                            .build();
                     outboxService.publish(mergedEvent, "sync-pr-merged-" + savedPr.getId(), "PullRequest",
                             savedPr.getId() != null ? savedPr.getId().toString() : String.valueOf(savedPr.getNumber()));
                 }
@@ -464,39 +468,41 @@ public class RepositoryApplicationService {
                 savedList.add(savedPr);
                 if (outboxService != null) {
                     if (status == com.forgeai.sourcecontrol.domain.model.PullRequestStatus.OPEN) {
-                        com.forgeai.sourcecontrol.domain.event.PullRequestOpenedEvent prEvent =
-                                com.forgeai.sourcecontrol.domain.event.PullRequestOpenedEvent.builder()
-                                        .pullRequestId(savedPr.getId())
-                                        .organizationId(repo.getOrganizationId())
-                                        .workspaceId(repo.getWorkspaceId())
-                                        .repositoryId(repo.getId())
-                                        .githubPrId(savedPr.getGithubPrId())
-                                        .number(savedPr.getNumber())
-                                        .title(savedPr.getTitle())
-                                        .body(savedPr.getBody())
-                                        .sourceBranch(savedPr.getSourceBranch())
-                                        .targetBranch(savedPr.getTargetBranch())
-                                        .authorGithubId(savedPr.getAuthorGithubId())
-                                        .timestamp(Instant.now())
-                                        .build();
+                        com.forgeai.sourcecontrol.domain.event.PullRequestOpenedEvent prEvent = com.forgeai.sourcecontrol.domain.event.PullRequestOpenedEvent
+                                .builder()
+                                .pullRequestId(savedPr.getId())
+                                .organizationId(repo.getOrganizationId())
+                                .workspaceId(repo.getWorkspaceId())
+                                .repositoryId(repo.getId())
+                                .githubPrId(savedPr.getGithubPrId())
+                                .number(savedPr.getNumber())
+                                .title(savedPr.getTitle())
+                                .body(savedPr.getBody())
+                                .sourceBranch(savedPr.getSourceBranch())
+                                .targetBranch(savedPr.getTargetBranch())
+                                .authorGithubId(savedPr.getAuthorGithubId())
+                                .timestamp(Instant.now())
+                                .build();
                         outboxService.publish(prEvent, "sync-pr-" + savedPr.getId(), "PullRequest",
-                                savedPr.getId() != null ? savedPr.getId().toString() : String.valueOf(savedPr.getNumber()));
+                                savedPr.getId() != null ? savedPr.getId().toString()
+                                        : String.valueOf(savedPr.getNumber()));
                     } else if (status == com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED) {
-                        com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent mergedEvent =
-                                com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent.builder()
-                                        .pullRequestId(savedPr.getId())
-                                        .organizationId(repo.getOrganizationId())
-                                        .workspaceId(repo.getWorkspaceId())
-                                        .repositoryId(repo.getId())
-                                        .githubPrId(savedPr.getGithubPrId())
-                                        .number(savedPr.getNumber())
-                                        .title(savedPr.getTitle())
-                                        .mergedBy(ghPr.authorLogin())
-                                        .mergedAt(ghPr.mergedAt() != null ? ghPr.mergedAt() : Instant.now())
-                                        .timestamp(Instant.now())
-                                        .build();
+                        com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent mergedEvent = com.forgeai.sourcecontrol.domain.event.PullRequestMergedEvent
+                                .builder()
+                                .pullRequestId(savedPr.getId())
+                                .organizationId(repo.getOrganizationId())
+                                .workspaceId(repo.getWorkspaceId())
+                                .repositoryId(repo.getId())
+                                .githubPrId(savedPr.getGithubPrId())
+                                .number(savedPr.getNumber())
+                                .title(savedPr.getTitle())
+                                .mergedBy(ghPr.authorLogin())
+                                .mergedAt(ghPr.mergedAt() != null ? ghPr.mergedAt() : Instant.now())
+                                .timestamp(Instant.now())
+                                .build();
                         outboxService.publish(mergedEvent, "sync-pr-merged-" + savedPr.getId(), "PullRequest",
-                                savedPr.getId() != null ? savedPr.getId().toString() : String.valueOf(savedPr.getNumber()));
+                                savedPr.getId() != null ? savedPr.getId().toString()
+                                        : String.valueOf(savedPr.getNumber()));
                     }
                 }
             }
@@ -546,7 +552,8 @@ public class RepositoryApplicationService {
                 Optional<com.forgeai.sourcecontrol.domain.model.PullRequest> existing = pullRequestRepository
                         .findByRepositoryIdAndNumber(repo.getId(), prNumber);
                 com.forgeai.sourcecontrol.domain.model.PullRequestStatus status;
-                if (existing.isPresent() && existing.get().getStatus() == com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED) {
+                if (existing.isPresent() && existing.get()
+                        .getStatus() == com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED) {
                     status = com.forgeai.sourcecontrol.domain.model.PullRequestStatus.MERGED;
                 } else {
                     status = "closed".equalsIgnoreCase(detail.state())
@@ -974,9 +981,10 @@ public class RepositoryApplicationService {
             return executeInNewTransaction(() -> {
                 syncCommits(resolved.organizationId(), resolved.workspaceId(), saved.getId(), saved.getDefaultBranch());
                 syncPullRequests(resolved.organizationId(), resolved.workspaceId(), saved.getId());
-                com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO syncResult =
-                        reconcileRepository(resolved.organizationId(), resolved.workspaceId(), saved.getId(), saved.getDefaultBranch());
-                Repository latest = getRepository(resolved.organizationId(), resolved.workspaceId(), saved.getId(), callerUserId);
+                com.forgeai.sourcecontrol.domain.model.RepositorySyncStatusDTO syncResult = reconcileRepository(
+                        resolved.organizationId(), resolved.workspaceId(), saved.getId(), saved.getDefaultBranch());
+                Repository latest = getRepository(resolved.organizationId(), resolved.workspaceId(), saved.getId(),
+                        callerUserId);
                 if (syncResult != null && syncResult.getSyncStatus() != null) {
                     latest.setSyncStatus(syncResult.getSyncStatus());
                     latest.setLastError(syncResult.getLastError());
@@ -987,7 +995,8 @@ public class RepositoryApplicationService {
                 return latest;
             });
         } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
-            log.warn("[GitHub] Initial sync deferred (rate limited) for repo {}: {}", saved.getFullName(), rateEx.getMessage());
+            log.warn("[GitHub] Initial sync deferred (rate limited) for repo {}: {}", saved.getFullName(),
+                    rateEx.getMessage());
             return persistInitialSyncOutcome(
                     saved,
                     com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.PENDING,
@@ -997,7 +1006,8 @@ public class RepositoryApplicationService {
             return persistInitialSyncOutcome(
                     saved,
                     com.forgeai.sourcecontrol.domain.model.RepositorySyncStatus.FAILED,
-                    truncateSyncError(syncEx.getMessage() != null ? syncEx.getMessage() : "Initial synchronization failed"));
+                    truncateSyncError(
+                            syncEx.getMessage() != null ? syncEx.getMessage() : "Initial synchronization failed"));
         }
     }
 
@@ -1068,7 +1078,8 @@ public class RepositoryApplicationService {
                     .filter(i -> !QUARANTINE_ORG_ID.equals(i.getOrganizationId()))
                     .filter(i -> callerUserId != null && callerUserId.equals(i.getClaimedByUserId()))
                     .findFirst();
-            if (opt.isPresent() && (organizationId == null || personalWs) && !"PERSONAL".equalsIgnoreCase(opt.get().getScope())) {
+            if (opt.isPresent() && (organizationId == null || personalWs)
+                    && !"PERSONAL".equalsIgnoreCase(opt.get().getScope())) {
                 GitHubInstallation inst = opt.get();
                 inst.setWorkspaceId(effectiveWsId);
                 inst.setOrganizationId(null);
@@ -1250,7 +1261,8 @@ public class RepositoryApplicationService {
                     "Synchronization unverified: repository is not linked to an active GitHub App installation.");
         }
 
-        // Refresh authoritative repository metadata & visibility from GitHub before checking HEAD.
+        // Refresh authoritative repository metadata & visibility from GitHub before
+        // checking HEAD.
         try {
             GitHubRepositoryMetadata verifiedMeta = fetchAuthoritativeMetadataForReconcile(repo);
             if (verifiedMeta == null) {
@@ -1408,7 +1420,8 @@ public class RepositoryApplicationService {
                                 if (!"removed".equalsIgnoreCase(status)) {
                                     try {
                                         content = gitHubAppClient
-                                                .getFileContent(repo.getInstallationId(), repo.getFullName(), file.filename(),
+                                                .getFileContent(repo.getInstallationId(), repo.getFullName(),
+                                                        file.filename(),
                                                         finalHead)
                                                 .orElse(file.patch() != null ? file.patch() : "");
                                     } catch (com.forgeai.sourcecontrol.infrastructure.github.GitHubRateLimitException rateEx) {
@@ -1422,11 +1435,14 @@ public class RepositoryApplicationService {
                                                 toResetInstant(rateEx.getResetTimestamp()),
                                                 "File content fetch deferred (GitHub rate limit): " + reason);
                                     } catch (Exception ex) {
-                                        log.debug("[Reconcile] Could not fetch raw content for file {}, using patch fallback: {}", file.filename(), ex.getMessage());
+                                        log.debug(
+                                                "[Reconcile] Could not fetch raw content for file {}, using patch fallback: {}",
+                                                file.filename(), ex.getMessage());
                                         content = file.patch() != null ? file.patch() : "";
                                     }
                                 }
-                                changedFiles.add(new AiServiceClient.ChangedFilePayload(file.filename(), status, content));
+                                changedFiles
+                                        .add(new AiServiceClient.ChangedFilePayload(file.filename(), status, content));
                                 count++;
                             }
 
@@ -1448,7 +1464,8 @@ public class RepositoryApplicationService {
                                     java.util.List.of());
                         }
                     } catch (Exception aiEx) {
-                        log.warn("[Reconcile] AI sync failed for {}@{}: {}", repo.getFullName(), finalHead, aiEx.getMessage());
+                        log.warn("[Reconcile] AI sync failed for {}@{}: {}", repo.getFullName(), finalHead,
+                                aiEx.getMessage());
                         syncSuccess = false;
                         syncFailureDetail = aiEx.getMessage();
                     }
@@ -1629,7 +1646,8 @@ public class RepositoryApplicationService {
         try {
             var branches = gitHubAppClient.listBranches(repo.getInstallationId(), repo.getFullName());
             if (branches == null) {
-                return RemoteHeadLookupResult.failed("GitHub branch lookup returned no response for " + repo.getFullName());
+                return RemoteHeadLookupResult
+                        .failed("GitHub branch lookup returned no response for " + repo.getFullName());
             }
             for (var b : branches) {
                 if (effectiveBranch.equals(b.name()) && b.commitSha() != null && !b.commitSha().isBlank()) {
@@ -1637,9 +1655,11 @@ public class RepositoryApplicationService {
                 }
             }
             try {
-                var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(), effectiveBranch, 1);
+                var commits = gitHubAppClient.listCommits(repo.getInstallationId(), repo.getFullName(), effectiveBranch,
+                        1);
                 if (commits == null) {
-                    return RemoteHeadLookupResult.failed("GitHub commit lookup returned no response for " + repo.getFullName());
+                    return RemoteHeadLookupResult
+                            .failed("GitHub commit lookup returned no response for " + repo.getFullName());
                 }
                 if (!commits.isEmpty() && commits.get(0).sha() != null && !commits.get(0).sha().isBlank()) {
                     return RemoteHeadLookupResult.resolved(commits.get(0).sha());
@@ -1685,7 +1705,8 @@ public class RepositoryApplicationService {
             UUID organizationId,
             UUID workspaceId,
             String scope,
-            boolean organizationScoped) {}
+            boolean organizationScoped) {
+    }
 
     private ResolvedRepositoryScope resolveRepositoryScope(UUID organizationId, UUID workspaceId, UUID callerUserId) {
         UUID effectiveWsId = resolveEffectiveWorkspaceId(organizationId, workspaceId, callerUserId);

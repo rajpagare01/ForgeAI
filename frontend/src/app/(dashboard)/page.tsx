@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useTenant } from "@/lib/tenant-context";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
+import { subscribeGatewayHealth } from "@/lib/gateway-health";
+import { buildTenantScope, executeOverviewSplitLoad } from "@/lib/workspace-data-loaders";
 import {
   FolderGit2,
   GitPullRequest,
@@ -30,8 +32,9 @@ interface InsightItem {
 }
 
 export default function OverviewDashboardPage() {
-  const { currentOrg, activeWorkspace } = useTenant();
+  const { currentOrg, activeWorkspace, isLoading: isTenantLoading } = useTenant();
   const { user } = useAuth();
+  const overviewSeqRef = React.useRef(0);
 
   const [projectCount, setProjectCount] = useState<number>(0);
   const [repoCount, setRepoCount] = useState<number>(0);
@@ -56,110 +59,64 @@ export default function OverviewDashboardPage() {
   });
 
   useEffect(() => {
+    const gatewayBase = apiClient.getBaseUrl();
+    return subscribeGatewayHealth(gatewayBase, (online) => {
+      setServiceHealth((prev) => ({
+        ...prev,
+        gateway: online,
+        identity: online,
+      }));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isTenantLoading || !activeWorkspace?.id) return;
     let isMounted = true;
-    async function loadStats() {
-      try {
-        const gatewayBase = apiClient.getBaseUrl();
-        const probeHealth = async (url: string, checkUpStatus = false): Promise<boolean> => {
-          const res = await fetch(url, { cache: "no-store" });
-          if (!res.ok) return false;
-          if (!checkUpStatus) return true;
-          try {
-            const body = await res.json();
-            return body?.status ? ["UP", "OK", "HEALTHY"].includes(String(body.status).toUpperCase()) : true;
-          } catch {
-            return true;
-          }
-        };
+    const seq = ++overviewSeqRef.current;
+    const scope = buildTenantScope({
+      userId: user?.id ?? null,
+      organizationId: activeWorkspace.type === "ORGANIZATION" ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null) : null,
+      workspaceId: activeWorkspace.id,
+    });
 
-        const [projects, repos, testRuns, gatewayProbe, aiProbe] = await Promise.allSettled([
-          apiClient.get<any[]>("/api/v1/projects"),
-          apiClient.get<any[]>("/api/v1/repositories"),
-          apiClient.get<any[]>("/api/v1/test-runs"),
-          probeHealth(`${gatewayBase}/actuator/health`),
-          probeHealth(`${gatewayBase}/api/v1/ai/health`, true),
-        ]);
-
-        if (!isMounted) return;
-
-        const gatewayOk = gatewayProbe.status === "fulfilled" && gatewayProbe.value === true;
-        const aiOk = aiProbe.status === "fulfilled" && aiProbe.value === true;
-        const projectOk = projects.status === "fulfilled";
-        const sourceControlOk = repos.status === "fulfilled";
-        const testingOk = testRuns.status === "fulfilled";
-
-        setServiceHealth({
-          gateway: gatewayOk,
-          identity: gatewayOk,
-          sourceControl: sourceControlOk,
-          testing: testingOk,
-          ai: aiOk,
-          project: projectOk,
-        });
-
-        if (projects.status === "fulfilled" && Array.isArray(projects.value)) {
-          setProjectCount(projects.value.length);
+    executeOverviewSplitLoad({
+      client: apiClient,
+      scope,
+      isCurrent: () => isMounted && overviewSeqRef.current === seq,
+      onCoreReady: ({ projects, repositories, testRuns, aiHealthy }) => {
+        setServiceHealth((prev) => ({
+          ...prev,
+          sourceControl: repositories.ok,
+          testing: testRuns.ok,
+          ai: aiHealthy,
+          project: projects.ok,
+        }));
+        if (projects.ok) {
+          setProjectCount(projects.items.length);
         }
-        if (repos.status === "fulfilled" && Array.isArray(repos.value)) {
-          setConnectedRepos(repos.value);
-          setRepoCount(repos.value.length);
-          let totalOpenPrs = 0;
-          const insightsList: InsightItem[] = [];
-          for (const r of repos.value) {
-            try {
-              const prs = await apiClient.get<any[]>(`/api/v1/repositories/${r.id}/pull-requests`);
-              if (Array.isArray(prs)) {
-                totalOpenPrs += prs.filter((p) => p.status === "OPEN" || p.state === "open").length;
-                for (const p of prs.slice(0, 3)) {
-                  insightsList.push({
-                    pr: `#${p.number || p.prNumber}`,
-                    title: p.title || `PR #${p.number || p.prNumber}`,
-                    risk: p.riskLevel || "LOW",
-                    score: p.riskScore ? Math.round(p.riskScore) : 15,
-                    symbols: p.changedFilesCount || p.changedFiles || 1,
-                  });
-                }
-              }
-            } catch (prErr) {
-              console.debug("Could not load PRs for repository:", r.id, prErr);
-            }
-
-            try {
-              const reportRes = await apiClient.get<any>(`/api/v1/ai/repositories/${r.id}/commit-reports?limit=5`);
-              const reportList = Array.isArray(reportRes) ? reportRes : (reportRes?.reports || []);
-              if (Array.isArray(reportList)) {
-                for (const cr of reportList) {
-                  const totalIssues = (cr.security_issues || 0) + (cr.reliability_issues || 0);
-                  const findingsCount = Array.isArray(cr.findings) ? cr.findings.length : 0;
-                  insightsList.push({
-                    pr: `Commit ${cr.commit_sha?.substring(0, 7) || "HEAD"}`,
-                    title: cr.commit_message || `Push on ${cr.ref || "branch"}`,
-                    risk: (cr.secrets_detected || 0) > 0 ? "CRITICAL" : (totalIssues > 0 ? "HIGH" : "LOW"),
-                    score: cr.risk_score ? Math.round(cr.risk_score) : ((cr.secrets_detected || 0) > 0 ? 95 : (totalIssues > 0 ? 65 : 10)),
-                    symbols: findingsCount || 1,
-                  });
-                }
-              }
-            } catch (reportErr) {
-              console.debug("Could not load commit reports for repository:", r.id, reportErr);
-            }
-          }
-          setPrCount(totalOpenPrs);
-          setRecentInsights(insightsList.slice(0, 5));
+        if (repositories.ok) {
+          setConnectedRepos(repositories.items);
+          setRepoCount(repositories.items.length);
+        } else {
+          setConnectedRepos([]);
+          setRepoCount(0);
         }
-        if (testRuns.status === "fulfilled" && Array.isArray(testRuns.value)) {
-          setTestRunCount(testRuns.value.length);
+        if (testRuns.ok) {
+          setTestRunCount(testRuns.items.length);
         }
-      } catch (err) {
-        console.warn("Failed to load dashboard statistics:", err);
-      }
-    }
+      },
+      onInsightsReady: ({ openPrCount, insights }) => {
+        setPrCount(openPrCount);
+        setRecentInsights(insights);
+      },
+    }).catch((err) => {
+      console.warn("Failed to load dashboard statistics:", err);
+    });
 
-    loadStats();
     return () => {
       isMounted = false;
     };
-  }, [currentOrg?.id, activeWorkspace?.id]);
+  }, [isTenantLoading, currentOrg?.id, activeWorkspace?.id, activeWorkspace?.type, activeWorkspace?.organizationId, user?.id]);
 
   const metrics = [
     {

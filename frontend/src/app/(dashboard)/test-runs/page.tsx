@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { TestRun } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
+import { useAuth } from "@/lib/auth-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { workspaceCache } from "@/lib/workspace-cache";
+import { buildTenantScope } from "@/lib/workspace-data-loaders";
 import {
   CheckCircle2,
   XCircle,
@@ -118,7 +121,9 @@ interface GeneratedTestSuite {
 }
 
 export default function TestRunsPage() {
-  const { currentOrg, activeWorkspace, isPersonalWorkspace } = useTenant();
+  const { currentOrg, activeWorkspace, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
+  const { user } = useAuth();
+  const testRunsSeqRef = React.useRef(0);
   const [runs, setRuns] = useState<TestRun[]>([]);
   const [repositories, setRepositories] = useState<{ id: string; fullName: string; name: string; latestObservedSha?: string }[]>([]);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string>(() => {
@@ -175,37 +180,59 @@ export default function TestRunsPage() {
     setTimeout(() => setSuccessToast(null), 5000);
   };
 
-  const fetchRuns = useCallback(async () => {
+  const fetchRuns = useCallback(async (forceRefresh: unknown = false) => {
+    if (isTenantLoading || !activeWorkspace?.id) return;
+    const shouldForceRefresh = forceRefresh === true;
+    const seq = ++testRunsSeqRef.current;
+    const wsId = activeWorkspace.id;
+    const orgId = activeWorkspace.type === "ORGANIZATION" ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null) : null;
+    const scope = buildTenantScope({ userId: user?.id ?? null, organizationId: orgId, workspaceId: wsId });
+
     setIsLoading(true);
     setError(null);
     try {
+      const [repoSettled, runsSettled] = await Promise.allSettled([
+        workspaceCache.getOrFetch<any[]>(
+          scope,
+          "repositories:list",
+          () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
+          { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
+        ),
+        workspaceCache.getOrFetch<any[]>(
+          scope,
+          "test-runs:list",
+          () => apiClient.get<any[]>("/api/v1/test-runs"),
+          { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
+        ),
+      ]);
+      if (testRunsSeqRef.current !== seq) return;
+
       let repoMap: Record<string, string> = {};
-      try {
-        const repoData = await apiClient.get<any[]>("/api/v1/repositories");
-        if (Array.isArray(repoData)) {
-          const list = repoData.map((r) => ({
-            id: r.id,
-            fullName: r.fullName || r.name,
-            name: r.name,
-            latestObservedSha: r.latestObservedSha || r.defaultBranchSha || r.latestCommitSha,
-          }));
-          setRepositories(list);
-          if (list.length > 0) {
-            setRecordRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
-            setGenRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
-          } else {
-            setRecordRepoId("");
-            setGenRepoId("");
-          }
-          repoData.forEach((r) => {
-            if (r.id) repoMap[r.id] = r.fullName || r.name;
-          });
+      if (repoSettled.status === "fulfilled" && Array.isArray(repoSettled.value.data)) {
+        const repoData = repoSettled.value.data;
+        const list = repoData.map((r) => ({
+          id: r.id,
+          fullName: r.fullName || r.name,
+          name: r.name,
+          latestObservedSha: r.latestObservedSha || r.defaultBranchSha || r.latestCommitSha,
+        }));
+        setRepositories(list);
+        if (list.length > 0) {
+          setRecordRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
+          setGenRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
+        } else {
+          setRecordRepoId("");
+          setGenRepoId("");
         }
-      } catch (rErr) {
-        console.warn("Could not load repositories for test runs name mapping:", rErr);
+        repoData.forEach((r) => {
+          if (r.id) repoMap[r.id] = r.fullName || r.name;
+        });
       }
 
-      const data = await apiClient.get<any[]>("/api/v1/test-runs");
+      if (runsSettled.status === "rejected") {
+        throw runsSettled.reason;
+      }
+      const data = runsSettled.value.data;
       if (Array.isArray(data)) {
         const mapped: TestRun[] = data.map((r) => {
           let passed = r.passedTests ?? r.passedCount ?? 0;
@@ -267,12 +294,16 @@ export default function TestRunsPage() {
         setRuns(orderAndFilterTestRuns(mapped, "ALL"));
       }
     } catch (err: any) {
-      console.warn("Failed to load test runs from Gateway:", err);
-      setError("Could not load test runs for the active organization.");
+      if (testRunsSeqRef.current === seq) {
+        console.warn("Failed to load test runs from Gateway:", err);
+        setError("Could not load test runs for the active organization.");
+      }
     } finally {
-      setIsLoading(false);
+      if (testRunsSeqRef.current === seq) {
+        setIsLoading(false);
+      }
     }
-  }, [currentOrg?.id, activeWorkspace?.id]);
+  }, [isTenantLoading, currentOrg?.id, activeWorkspace?.id, activeWorkspace?.type, activeWorkspace?.organizationId, user?.id]);
 
   useEffect(() => {
     fetchRuns();
@@ -318,7 +349,8 @@ export default function TestRunsPage() {
       } else {
         showNotification("No GitHub Actions workflow runs found for this repository on GitHub yet.");
       }
-      await fetchRuns();
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, resourcePrefixes: ["test-runs:"] });
+      await fetchRuns(true);
     } catch (err: any) {
       console.error("Failed to sync GitHub Actions workflow runs:", err);
       setError(formatUserError(err, "Unable to sync GitHub Actions runs right now. Please try again."));
@@ -430,7 +462,8 @@ export default function TestRunsPage() {
 
       setShowRecordRunModal(false);
       showNotification("✓ Test run and JUnit results successfully ingested into Testing Service!");
-      await fetchRuns();
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, resourcePrefixes: ["test-runs:"] });
+      await fetchRuns(true);
     } catch (err: any) {
       console.error("Failed to record run:", err);
       setError(formatUserError(err, "Failed to record run on Testing Service."));
@@ -505,7 +538,8 @@ export default function TestRunsPage() {
           });
           await apiClient.post(`/api/v1/test-runs/${runId}/complete`);
         }
-        await fetchRuns();
+        workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, resourcePrefixes: ["test-runs:"] });
+        await fetchRuns(true);
       } catch (recErr) {
         console.warn("Failed recording to testing-service:", recErr);
       }
@@ -668,7 +702,7 @@ export default function TestRunsPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={fetchRuns}
+              onClick={() => fetchRuns(true)}
               disabled={isLoading}
               className="h-8 text-xs gap-1 border-[#26262C]"
             >
