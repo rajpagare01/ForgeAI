@@ -35,7 +35,6 @@ public class RepositoryJpaEntity {
     @Column(name = "github_repo_id", nullable = false, unique = true)
     private Long githubRepoId;
 
-
     @Column(name = "installation_id", nullable = false)
     private Long installationId;
 
@@ -80,8 +79,10 @@ public class RepositoryJpaEntity {
     @PrePersist
     public void prePersist() {
         Instant now = Instant.now();
-        if (createdAt == null) createdAt = now;
-        if (updatedAt == null) updatedAt = now;
+        if (createdAt == null)
+            createdAt = now;
+        if (updatedAt == null)
+            updatedAt = now;
         enforceScopeIntegrity();
     }
 
