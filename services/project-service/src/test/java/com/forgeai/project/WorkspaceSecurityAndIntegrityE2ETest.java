@@ -9,6 +9,9 @@ import com.forgeai.project.domain.model.*;
 import com.forgeai.project.domain.repository.ProjectRepository;
 import com.forgeai.project.domain.repository.RequirementRepository;
 import com.forgeai.project.domain.repository.TaskRepository;
+import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.client.dto.RemoteMemberAssignmentContextDto;
+import com.forgeai.project.infrastructure.client.dto.RemoteOrganizationAssignmentContextDto;
 import com.forgeai.project.infrastructure.persistence.entity.ProjectJpaEntity;
 import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataProjectRepository;
@@ -19,16 +22,20 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,6 +65,9 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
 
     @Autowired
     private TaskRepository taskRepository;
+
+    @MockBean
+    private IdentityServiceClient identityServiceClient;
 
     private UUID userA;
     private UUID userB;
@@ -119,6 +129,19 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build());
+
+        when(identityServiceClient.getOrganizationAssignmentContext(any(), any(), any(), any()))
+                .thenAnswer(inv -> {
+                    UUID orgIdArg = inv.getArgument(0);
+                    UUID actorId = inv.getArgument(1);
+                    UUID teamId = inv.getArgument(3);
+                    RemoteMemberAssignmentContextDto actor = new RemoteMemberAssignmentContextDto(
+                            actorId, "member", "member@forge.ai", "Org", "Member", "Org Member",
+                            "ACTIVE", true, "ACTIVE", "ADMIN", null, false,
+                            Set.of("PROJECT_READ", "PROJECT_CREATE", "PROJECT_UPDATE", "TASK_ASSIGN"),
+                            true, true, true, true);
+                    return new RemoteOrganizationAssignmentContextDto(orgIdArg, teamId, true, actor, null);
+                });
     }
 
     @Test

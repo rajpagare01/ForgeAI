@@ -1,13 +1,16 @@
 package com.forgeai.project.infrastructure.messaging;
 
+import com.forgeai.project.application.service.GitTaskReferenceMatcher;
 import com.forgeai.project.domain.event.BranchCreatedEvent;
 import com.forgeai.project.domain.event.CodeLinkedEvent;
 import com.forgeai.project.domain.event.CommitCreatedEvent;
 import com.forgeai.project.domain.event.EventEnvelope;
 import com.forgeai.project.domain.event.PullRequestOpenedEvent;
+import com.forgeai.project.domain.event.TaskStatusChangedEvent;
 import com.forgeai.project.domain.model.CodeLink;
 import com.forgeai.project.domain.model.CodeLinkType;
 import com.forgeai.project.domain.model.Task;
+import com.forgeai.project.domain.model.TaskStatus;
 import com.forgeai.project.domain.repository.CodeLinkRepository;
 import com.forgeai.project.domain.repository.TaskRepository;
 import com.forgeai.project.infrastructure.outbox.OutboxService;
@@ -19,22 +22,16 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class SourceControlEventConsumer {
-
-    private static final Pattern TASK_KEY_PATTERN = Pattern.compile("\\b([A-Z][A-Z0-9]{1,9}-\\d+)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern FIX_KEYWORD_PATTERN = Pattern.compile("(?i)\\b(fix|fixes|fixed|close|closes|closed|complete|completed|done)\\b");
 
     private final TaskRepository taskRepository;
     private final CodeLinkRepository codeLinkRepository;
@@ -82,32 +79,26 @@ public class SourceControlEventConsumer {
         }
 
         Set<String> matchedTaskKeys = extractTaskKeys(event.getMessage());
-        boolean hasFixKeyword = FIX_KEYWORD_PATTERN.matcher(event.getMessage()).find();
 
         for (String taskKey : matchedTaskKeys) {
             Optional<Task> taskOpt = resolveTask(event.getOrganizationId(), event.getWorkspaceId(), taskKey);
             if (taskOpt.isPresent()) {
                 Task task = taskOpt.get();
-                linkArtifact(task, CodeLinkType.COMMIT, event.getSha(), event.getRepositoryId(), "GIT_COMMIT_AUTO_LINK");
+                linkArtifact(task, CodeLinkType.COMMIT, event.getSha(), event.getRepositoryId(),
+                        "GIT_COMMIT_AUTO_LINK");
 
-                boolean changed = false;
-                if (hasFixKeyword) {
-                    if (task.getStatus() != com.forgeai.project.domain.model.TaskStatus.DONE) {
-                        task.setStatus(com.forgeai.project.domain.model.TaskStatus.DONE);
-                        task.setUpdatedAt(Instant.now());
-                        changed = true;
-                    }
-                } else if (task.getStatus() == com.forgeai.project.domain.model.TaskStatus.TODO) {
-                    task.setStatus(com.forgeai.project.domain.model.TaskStatus.IN_PROGRESS);
-                    task.setUpdatedAt(Instant.now());
-                    changed = true;
+                boolean hasScopedCompletion = GitTaskReferenceMatcher.isTaskCompletedInText(event.getMessage(),
+                        taskKey);
+                TaskStatus targetStatus = null;
+                if (hasScopedCompletion && task.getStatus() != TaskStatus.DONE) {
+                    targetStatus = TaskStatus.DONE;
+                } else if (task.getStatus() == TaskStatus.TODO) {
+                    targetStatus = TaskStatus.IN_PROGRESS;
                 }
-                if (changed) {
-                    taskRepository.save(task);
-                    log.info("Auto-progressed task {} to status {}", taskKey, task.getStatus());
-                }
+                transitionTaskStatus(task, targetStatus);
             } else {
-                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(), event.getWorkspaceId());
+                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(),
+                        event.getWorkspaceId());
             }
         }
     }
@@ -119,12 +110,12 @@ public class SourceControlEventConsumer {
             return;
         }
 
-        String combinedText = (event.getTitle() != null ? event.getTitle() : "") + " " +
-                (event.getBody() != null ? event.getBody() : "") + " " +
+        String titleAndBody = (event.getTitle() != null ? event.getTitle() : "") + " " +
+                (event.getBody() != null ? event.getBody() : "");
+        String combinedText = titleAndBody + " " +
                 (event.getSourceBranch() != null ? event.getSourceBranch() : "");
 
         Set<String> matchedTaskKeys = extractTaskKeys(combinedText);
-        boolean hasFixKeyword = FIX_KEYWORD_PATTERN.matcher(combinedText).find();
         String externalRef = "PR-#" + event.getNumber();
 
         for (String taskKey : matchedTaskKeys) {
@@ -133,25 +124,18 @@ public class SourceControlEventConsumer {
                 Task task = taskOpt.get();
                 linkArtifact(task, CodeLinkType.PULL_REQUEST, externalRef, event.getRepositoryId(), "GIT_PR_AUTO_LINK");
 
-                boolean changed = false;
-                if (hasFixKeyword) {
-                    if (task.getStatus() != com.forgeai.project.domain.model.TaskStatus.DONE) {
-                        task.setStatus(com.forgeai.project.domain.model.TaskStatus.DONE);
-                        task.setUpdatedAt(Instant.now());
-                        changed = true;
-                    }
-                } else if (task.getStatus() == com.forgeai.project.domain.model.TaskStatus.TODO ||
-                           task.getStatus() == com.forgeai.project.domain.model.TaskStatus.IN_PROGRESS) {
-                    task.setStatus(com.forgeai.project.domain.model.TaskStatus.IN_REVIEW);
-                    task.setUpdatedAt(Instant.now());
-                    changed = true;
+                boolean hasScopedCompletion = GitTaskReferenceMatcher.isTaskCompletedInText(titleAndBody, taskKey);
+                TaskStatus targetStatus = null;
+                if (hasScopedCompletion && task.getStatus() != TaskStatus.DONE) {
+                    targetStatus = TaskStatus.DONE;
+                } else if (task.getStatus() == TaskStatus.TODO ||
+                        task.getStatus() == TaskStatus.IN_PROGRESS) {
+                    targetStatus = TaskStatus.IN_REVIEW;
                 }
-                if (changed) {
-                    taskRepository.save(task);
-                    log.info("Auto-progressed task {} to status {}", taskKey, task.getStatus());
-                }
+                transitionTaskStatus(task, targetStatus);
             } else {
-                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(), event.getWorkspaceId());
+                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(),
+                        event.getWorkspaceId());
             }
         }
     }
@@ -163,7 +147,9 @@ public class SourceControlEventConsumer {
         }
 
         String title = eventPayload.get("title") != null ? String.valueOf(eventPayload.get("title")) : "";
-        String sourceBranch = eventPayload.get("sourceBranch") != null ? String.valueOf(eventPayload.get("sourceBranch")) : "";
+        String sourceBranch = eventPayload.get("sourceBranch") != null
+                ? String.valueOf(eventPayload.get("sourceBranch"))
+                : "";
         String body = eventPayload.get("body") != null ? String.valueOf(eventPayload.get("body")) : "";
         String combinedText = title + " " + sourceBranch + " " + body;
 
@@ -189,15 +175,19 @@ public class SourceControlEventConsumer {
         Object prNumber = eventPayload.get("number");
         if (prNumber != null) {
             String externalRef = "PR-#" + prNumber;
-            List<CodeLink> links = codeLinkRepository.findAllByLinkTypeAndExternalRef(CodeLinkType.PULL_REQUEST, externalRef);
+            List<CodeLink> links = codeLinkRepository.findAllByLinkTypeAndExternalRef(CodeLinkType.PULL_REQUEST,
+                    externalRef);
             for (CodeLink link : links) {
-                if (repositoryId != null && link.getRepositoryId() != null && !repositoryId.equals(link.getRepositoryId())) {
+                if (repositoryId != null && link.getRepositoryId() != null
+                        && !repositoryId.equals(link.getRepositoryId())) {
                     continue;
                 }
-                if (effectiveWsId != null && link.getWorkspaceId() != null && !effectiveWsId.equals(link.getWorkspaceId())) {
+                if (effectiveWsId != null && link.getWorkspaceId() != null
+                        && !effectiveWsId.equals(link.getWorkspaceId())) {
                     continue;
                 }
-                if (organizationId != null && link.getOrganizationId() != null && !organizationId.equals(link.getOrganizationId())) {
+                if (organizationId != null && link.getOrganizationId() != null
+                        && !organizationId.equals(link.getOrganizationId())) {
                     continue;
                 }
                 taskRepository.findById(link.getTaskId()).ifPresent(task -> {
@@ -205,7 +195,8 @@ public class SourceControlEventConsumer {
                         task.setStatus(com.forgeai.project.domain.model.TaskStatus.DONE);
                         task.setUpdatedAt(Instant.now());
                         taskRepository.save(task);
-                        log.info("Auto-progressed task {} ({}) to DONE via linked PR {}", task.getTaskKey(), task.getId(), externalRef);
+                        log.info("Auto-progressed task {} ({}) to DONE via linked PR {}", task.getTaskKey(),
+                                task.getId(), externalRef);
                     }
                 });
             }
@@ -213,7 +204,8 @@ public class SourceControlEventConsumer {
     }
 
     private UUID parseUuid(Object raw) {
-        if (raw == null) return null;
+        if (raw == null)
+            return null;
         try {
             return UUID.fromString(String.valueOf(raw));
         } catch (Exception e) {
@@ -233,15 +225,14 @@ public class SourceControlEventConsumer {
             Optional<Task> taskOpt = resolveTask(event.getOrganizationId(), event.getWorkspaceId(), taskKey);
             if (taskOpt.isPresent()) {
                 Task task = taskOpt.get();
-                linkArtifact(task, CodeLinkType.BRANCH, event.getBranchName(), event.getRepositoryId(), "GIT_BRANCH_AUTO_LINK");
-                if (task.getStatus() == com.forgeai.project.domain.model.TaskStatus.TODO) {
-                    task.setStatus(com.forgeai.project.domain.model.TaskStatus.IN_PROGRESS);
-                    task.setUpdatedAt(Instant.now());
-                    taskRepository.save(task);
-                    log.info("Auto-progressed task {} to status IN_PROGRESS from branch creation", taskKey);
+                linkArtifact(task, CodeLinkType.BRANCH, event.getBranchName(), event.getRepositoryId(),
+                        "GIT_BRANCH_AUTO_LINK");
+                if (task.getStatus() == TaskStatus.TODO) {
+                    transitionTaskStatus(task, TaskStatus.IN_PROGRESS);
                 }
             } else {
-                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(), event.getWorkspaceId());
+                log.debug("No matching task found for key {} in org {} ws {}", taskKey, event.getOrganizationId(),
+                        event.getWorkspaceId());
             }
         }
     }
@@ -272,16 +263,50 @@ public class SourceControlEventConsumer {
 
         if (organizationId == null) {
             return taskRepository.findAllByTaskKeyIgnoreCase(key).stream()
-                    .filter(t -> t.getOrganizationId() == null && (workspaceId == null || workspaceId.equals(t.getWorkspaceId())))
+                    .filter(t -> t.getOrganizationId() == null
+                            && (workspaceId == null || workspaceId.equals(t.getWorkspaceId())))
                     .findFirst();
         }
 
         return Optional.empty();
     }
 
-    private void linkArtifact(Task task, CodeLinkType linkType, String externalRef, java.util.UUID repositoryId, String createdBy) {
-        if (codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(task.getId(), linkType, externalRef)) {
-            log.debug("Code link already exists: task={}, type={}, ref={}", task.getId(), linkType, externalRef);
+    private void transitionTaskStatus(Task task, TaskStatus targetStatus) {
+        if (task == null || targetStatus == null || task.getStatus() == targetStatus) {
+            return;
+        }
+        TaskStatus previousStatus = task.getStatus();
+        if (!previousStatus.canTransitionTo(targetStatus)) {
+            return;
+        }
+        Instant now = Instant.now();
+        task.setStatus(targetStatus);
+        task.setUpdatedAt(now);
+        taskRepository.save(task);
+        String currentTraceId = MDC.get("traceId");
+        outboxService.publish(TaskStatusChangedEvent.builder()
+                .taskId(task.getId())
+                .projectId(task.getProjectId())
+                .workspaceId(task.getWorkspaceId())
+                .organizationId(task.getOrganizationId() != null ? task.getOrganizationId()
+                        : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .taskKey(task.getTaskKey())
+                .oldStatus(previousStatus)
+                .newStatus(targetStatus)
+                .timestamp(now)
+                .build(), currentTraceId != null ? currentTraceId : ("trace-task-status-" + task.getId()));
+        log.info("Auto-progressed task {} from {} to {}", task.getTaskKey(), previousStatus, targetStatus);
+    }
+
+    private void linkArtifact(Task task, CodeLinkType linkType, String externalRef, java.util.UUID repositoryId,
+            String createdBy) {
+        boolean alreadyExists = repositoryId != null
+                ? codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+                        task.getId(), linkType, externalRef, repositoryId)
+                : codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(task.getId(), linkType, externalRef);
+        if (alreadyExists) {
+            log.debug("Code link already exists: task={}, type={}, ref={}, repo={}", task.getId(), linkType,
+                    externalRef, repositoryId);
             return;
         }
 
@@ -317,15 +342,6 @@ public class SourceControlEventConsumer {
     }
 
     private Set<String> extractTaskKeys(String text) {
-        Set<String> keys = new HashSet<>();
-        if (text == null) {
-            return keys;
-        }
-
-        Matcher matcher = TASK_KEY_PATTERN.matcher(text);
-        while (matcher.find()) {
-            keys.add(matcher.group().toUpperCase());
-        }
-        return keys;
+        return GitTaskReferenceMatcher.extractTaskKeys(text);
     }
 }

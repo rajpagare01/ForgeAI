@@ -80,10 +80,12 @@ function TraceabilityMatrixContent() {
       });
 
     // Secondary tabs (snapshots & linked repository details) load in parallel without blocking main spine
+    const wsQuery = activeWorkspace?.id ? `?workspaceId=${activeWorkspace.id}` : "";
     const secondaryPromise = Promise.allSettled([
       apiClient.listTraceabilitySnapshots<TraceabilitySnapshot[]>(projectId),
       apiClient.listProjectRepositories<any[]>(projectId),
-    ]).then(([snapResp, repoResp]) => {
+      apiClient.get<Repository[]>(`/api/v1/repositories${wsQuery}`),
+    ]).then(([snapResp, repoResp, wsReposResp]) => {
       if (snapResp.status === "fulfilled" && Array.isArray(snapResp.value)) {
         setSnapshots(snapResp.value);
       } else {
@@ -93,6 +95,13 @@ function TraceabilityMatrixContent() {
         setRepositories(repoResp.value);
       } else {
         setRepositories([]);
+      }
+      if (wsReposResp.status === "fulfilled" && Array.isArray(wsReposResp.value)) {
+        const byId: Record<string, Repository> = {};
+        for (const r of wsReposResp.value) {
+          if (r?.id) byId[r.id] = r;
+        }
+        setAuthoritativeRepos(byId);
       }
     });
 
@@ -623,9 +632,8 @@ function TraceabilityMatrixContent() {
                     </div>
                     {syncInfo.lastError && (syncInfo.tone === "rose" || syncInfo.tone === "amber") && (
                       <div
-                        className={`text-[11px] font-mono truncate ${
-                          syncInfo.tone === "rose" ? "text-rose-400/90" : "text-amber-300/90"
-                        }`}
+                        className={`text-[11px] font-mono truncate ${syncInfo.tone === "rose" ? "text-rose-400/90" : "text-amber-300/90"
+                          }`}
                         title={syncInfo.lastError}
                       >
                         {syncInfo.lastError}

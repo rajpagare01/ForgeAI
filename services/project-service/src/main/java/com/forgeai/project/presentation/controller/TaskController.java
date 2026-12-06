@@ -4,6 +4,7 @@ import com.forgeai.project.application.command.LinkCodeArtifactCommand;
 import com.forgeai.project.application.command.AssignTaskCommand;
 import com.forgeai.project.application.command.UpdateTaskStatusCommand;
 import com.forgeai.project.application.service.TaskApplicationService;
+import com.forgeai.project.domain.exception.AccessDeniedException;
 import com.forgeai.project.domain.model.CodeLink;
 import com.forgeai.project.domain.model.Task;
 import com.forgeai.project.infrastructure.security.TenantContext;
@@ -42,6 +43,9 @@ public class TaskController {
             @Valid @RequestBody UpdateTaskStatusCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update task status");
+        }
         Task task = taskApplicationService.updateTaskStatus(orgId, taskId, userId, command);
         return ResponseEntity.ok(taskApplicationService.toTaskResponse(task));
     }
@@ -52,6 +56,9 @@ public class TaskController {
             @RequestBody(required = false) AssignTaskCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to assign tasks");
+        }
         AssignTaskCommand effectiveCommand = command != null ? command : new AssignTaskCommand(null, null);
         Task task = taskApplicationService.assignTask(orgId, taskId, userId, effectiveCommand);
         return ResponseEntity.ok(taskApplicationService.toTaskResponse(task));
@@ -63,6 +70,9 @@ public class TaskController {
             @Valid @RequestBody LinkCodeArtifactCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to link code artifacts");
+        }
         CodeLink link = taskApplicationService.linkCodeArtifact(orgId, taskId, userId, command);
         return ResponseEntity.status(HttpStatus.CREATED).body(CodeLinkResponse.from(link));
     }

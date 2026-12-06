@@ -192,7 +192,7 @@ export interface Repository {
   name: string;
   fullName: string; // e.g. forgeai/governance-core
   defaultBranch: string;
-  isPrivate: boolean;
+  isPrivate: boolean | null;
   webhookInstalled: boolean;
   openPullRequestsCount: number;
   lastSyncAt: string;
@@ -290,7 +290,9 @@ export interface TestRun {
   prNumber?: number;
   runNumber?: number | null;
   workflowRunId?: number | null;
-  status: "PASSED" | "FAILED" | "RUNNING" | "QUEUED";
+  status: "PASSED" | "FAILED" | "RUNNING" | "QUEUED" | "CANCELLED" | "SKIPPED" | "NEUTRAL" | "UNVERIFIED";
+  conclusion?: string | null;
+  githubRunStatus?: string | null;
   passedCount: number;
   failedCount: number;
   skippedCount: number;
@@ -355,7 +357,8 @@ export interface TraceabilityNode {
   };
   verification: {
     testRunId: string;
-    status: "PASSED" | "FAILED" | "RUNNING";
+    status: "PASSED" | "FAILED" | "RUNNING" | "QUEUED" | "CANCELLED" | "SKIPPED" | "NEUTRAL" | "UNVERIFIED";
+    conclusion?: string | null;
     passedTests: number;
     totalTests: number;
   };
@@ -435,7 +438,7 @@ export interface AvailableRepository {
   installationId: number;
   name: string;
   fullName: string;
-  isPrivate: boolean;
+  isPrivate: boolean | null;
   defaultBranch: string;
   ownerLogin: string;
 }

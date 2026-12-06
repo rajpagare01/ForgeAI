@@ -17,5 +17,6 @@ public interface SpringDataCodeLinkRepository extends JpaRepository<CodeLinkJpaE
     List<CodeLinkJpaEntity> findAllByTaskIdIn(Collection<UUID> taskIds);
     List<CodeLinkJpaEntity> findAllByLinkTypeAndExternalRef(CodeLinkType linkType, String externalRef);
     boolean existsByTaskIdAndLinkTypeAndExternalRef(UUID taskId, CodeLinkType linkType, String externalRef);
+    boolean existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(UUID taskId, CodeLinkType linkType, String externalRef, UUID repositoryId);
 }
 

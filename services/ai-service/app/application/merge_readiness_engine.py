@@ -162,42 +162,81 @@ class MergeReadinessEngine:
         # ----------------------------------------------------------------------
         ci_status = "NOT_FOUND"
         ci_conclusion = "NOT_FOUND"
+        raw_conclusion = ""
         ci_jobs: List[Dict[str, Any]] = []
         ci_test_cases: List[Dict[str, Any]] = []
         workflow_id = None
 
         if actual_ci_results and isinstance(actual_ci_results, dict):
-            ci_status = (actual_ci_results.get("status") or "NOT_FOUND").upper()
-            ci_conclusion = (actual_ci_results.get("conclusion") or actual_ci_results.get("status") or "NOT_FOUND").upper()
+            ci_status = (actual_ci_results.get("status") or "NOT_FOUND").strip().upper()
+            raw_conclusion = (actual_ci_results.get("conclusion") or "").strip().upper()
+            ci_conclusion = raw_conclusion or ci_status or "NOT_FOUND"
             ci_jobs = actual_ci_results.get("jobs", [])
             ci_test_cases = actual_ci_results.get("executed_tests", []) or actual_ci_results.get("test_cases", [])
-            workflow_id = actual_ci_results.get("workflow_run_id") or actual_ci_results.get("id")
+            workflow_id = (
+                actual_ci_results.get("run_number")
+                or actual_ci_results.get("runNumber")
+                or actual_ci_results.get("workflow_run_id")
+                or actual_ci_results.get("id")
+            )
 
-        ci_failed_jobs = [j.get("name") for j in ci_jobs if (j.get("conclusion") or j.get("status") or "").upper() in ("FAILURE", "FAILED")]
-        
-        if ci_conclusion in ("SUCCESS", "COMPLETED", "PASSED") and not ci_failed_jobs:
-            ci_check_status = "PASSED"
-            ci_conf = "HIGH"
-            ci_ev = f"CI workflow run #{workflow_id or 'latest'} completed successfully."
-        elif ci_conclusion in ("FAILURE", "FAILED") or ci_failed_jobs:
+        ci_failed_jobs = [
+            j.get("name")
+            for j in ci_jobs
+            if (j.get("conclusion") or j.get("status") or "").strip().upper()
+            in ("FAILURE", "FAILED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")
+        ]
+
+        is_explicit_pass = (
+            raw_conclusion in ("SUCCESS", "PASSED")
+            or (ci_status == "PASSED" and raw_conclusion in ("", "SUCCESS", "PASSED"))
+        )
+        is_failed = (
+            raw_conclusion in ("FAILURE", "FAILED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")
+            or ci_status in ("FAILURE", "FAILED")
+            or bool(ci_failed_jobs)
+        )
+        is_cancelled = raw_conclusion in ("CANCELLED", "CANCELED", "ABORTED") or ci_status in ("CANCELLED", "CANCELED", "ABORTED")
+        is_pending = not is_failed and not is_cancelled and ci_status in ("IN_PROGRESS", "QUEUED", "RUNNING", "PENDING", "WAITING")
+        is_unverified_outcome = (
+            raw_conclusion in ("SKIPPED", "NEUTRAL", "UNVERIFIED", "STALE", "UNKNOWN")
+            or ci_status in ("SKIPPED", "NEUTRAL", "UNVERIFIED")
+            or (ci_status == "COMPLETED" and raw_conclusion not in ("SUCCESS", "PASSED"))
+        )
+
+        if is_failed:
             ci_check_status = "FAILED"
             ci_conf = "HIGH"
             failed_jobs_str = ", ".join(ci_failed_jobs) if ci_failed_jobs else "failed jobs detected"
             ci_ev = f"CI workflow run #{workflow_id or 'latest'} failed ({failed_jobs_str})."
             blocking_reasons.append(f"CI workflow failed: {failed_jobs_str}.")
             required_actions.append("Fix failing CI workflow steps and re-run pipeline.")
-        elif ci_status in ("IN_PROGRESS", "QUEUED", "RUNNING"):
-            ci_check_status = "MISSING"
-            ci_conf = "HIGH"
-            ci_ev = f"CI workflow run #{workflow_id or 'latest'} is currently running ({ci_status})."
-            blocking_reasons.append("CI workflow run is still in progress.")
-            required_actions.append("Wait for CI workflow execution to finish.")
-        elif ci_conclusion in ("CANCELLED", "ABORTED"):
+        elif is_cancelled:
             ci_check_status = "FAILED"
             ci_conf = "HIGH"
             ci_ev = f"CI workflow run #{workflow_id or 'latest'} was cancelled."
             blocking_reasons.append("CI workflow run was cancelled before completion.")
             required_actions.append("Trigger a clean re-run of the CI workflow.")
+        elif is_pending:
+            ci_check_status = "MISSING"
+            ci_conf = "HIGH"
+            ci_ev = f"CI workflow run #{workflow_id or 'latest'} is currently running ({ci_status})."
+            blocking_reasons.append("CI workflow run is still in progress.")
+            required_actions.append("Wait for CI workflow execution to finish.")
+        elif is_unverified_outcome:
+            outcome_label = raw_conclusion or ci_status or "UNVERIFIED"
+            ci_check_status = "MISSING"
+            ci_conf = "MEDIUM"
+            ci_ev = f"CI workflow run #{workflow_id or 'latest'} ended as {outcome_label} without verified test pass confirmation."
+            if policy.require_ci_workflow_success:
+                blocking_reasons.append(f"CI workflow ended as {outcome_label} rather than a verified passing run.")
+                required_actions.append("Run and pass the required CI workflow checks before merge.")
+            else:
+                warnings.append(f"CI workflow ended as {outcome_label} without verified passing results.")
+        elif is_explicit_pass:
+            ci_check_status = "PASSED"
+            ci_conf = "HIGH"
+            ci_ev = f"CI workflow run #{workflow_id or 'latest'} completed successfully."
         else:
             # CI results not found or unknown
             ci_check_status = "MISSING"

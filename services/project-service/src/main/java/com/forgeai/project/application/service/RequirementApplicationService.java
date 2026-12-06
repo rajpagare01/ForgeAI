@@ -9,10 +9,12 @@ import com.forgeai.project.domain.model.Requirement;
 import com.forgeai.project.domain.model.RequirementStatus;
 import com.forgeai.project.domain.repository.ProjectRepository;
 import com.forgeai.project.domain.repository.RequirementRepository;
+import com.forgeai.project.infrastructure.client.IdentityServiceClient;
 import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataWorkspaceRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +31,22 @@ public class RequirementApplicationService {
     private final RequirementRepository requirementRepository;
     private final SpringDataWorkspaceRepository workspaceRepository;
 
+    @Autowired(required = false)
+    private IdentityServiceClient identityServiceClient;
+
+    public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
+        this.identityServiceClient = identityServiceClient;
+    }
+
+    @Transactional(readOnly = true)
+    public void authorizeRequirementCreation(UUID organizationId, UUID projectId, UUID userId) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to create requirements");
+        }
+        Project project = resolveProject(organizationId, projectId, userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
+    }
+
     @Transactional
     public Requirement createRequirement(UUID organizationId, UUID projectId, CreateRequirementCommand command) {
         return createRequirement(organizationId, projectId, null, command);
@@ -36,7 +54,11 @@ public class RequirementApplicationService {
 
     @Transactional
     public Requirement createRequirement(UUID organizationId, UUID projectId, UUID userId, CreateRequirementCommand command) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to create requirements");
+        }
         Project project = resolveProject(organizationId, projectId, userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
         UUID effectiveOrgId = project.getOrganizationId();
 
         String effectiveIdentifier = command.identifier().trim().toUpperCase();

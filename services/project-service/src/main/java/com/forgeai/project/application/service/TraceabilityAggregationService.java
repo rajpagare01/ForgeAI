@@ -27,9 +27,11 @@ import java.util.stream.Collectors;
  * TraceabilityAggregationService
  * <p>
  * Aggregates the authoritative cross-service continuous delivery spine:
- * Requirement -> Task -> Code Artifact -> Commit -> Pull Request -> Test Run -> AI Analysis -> Risk -> Merge Readiness -> Remediation.
+ * Requirement -> Task -> Code Artifact -> Commit -> Pull Request -> Test Run ->
+ * AI Analysis -> Risk -> Merge Readiness -> Remediation.
  * <p>
- * Formulates deterministic gap detection and reproducible project health scores without LLM hallucinations.
+ * Formulates deterministic gap detection and reproducible project health scores
+ * without LLM hallucinations.
  */
 @Slf4j
 @Service
@@ -59,8 +61,12 @@ public class TraceabilityAggregationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.forgeai.project.infrastructure.logging.StructuredLogger structuredLogger;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.forgeai.project.infrastructure.client.IdentityServiceClient identityServiceClient;
+
     /**
-     * Request-scoped cache container to eliminate N+1 duplicate downstream HTTP queries.
+     * Request-scoped cache container to eliminate N+1 duplicate downstream HTTP
+     * queries.
      */
     private static class RequestAggregationCache {
         final Map<UUID, Optional<RemoteRepositoryDto>> repoCache = new ConcurrentHashMap<>();
@@ -130,8 +136,7 @@ public class TraceabilityAggregationService {
                     rl.getRepositoryId(),
                     rId -> effectiveOrgId != null
                             ? sourceControlClient.getRepository(effectiveOrgId, rId)
-                            : sourceControlClient.getRepository(wsId, null, rId)
-            );
+                            : sourceControlClient.getRepository(wsId, null, rId));
             repoOpt.ifPresent(r -> repoDetails.put(rl.getRepositoryId(), r));
 
             List<RemotePullRequestDto> prs = cache.prsByRepoCache.computeIfAbsent(
@@ -145,8 +150,7 @@ public class TraceabilityAggregationService {
                             log.warn("Failed to fetch PRs for repo {}: {}", rId, e.getMessage());
                             return Collections.emptyList();
                         }
-                    }
-            );
+                    });
             allPrs.addAll(prs);
 
             List<RemoteCommitDto> commits = cache.commitsByRepoCache.computeIfAbsent(
@@ -160,8 +164,7 @@ public class TraceabilityAggregationService {
                             log.warn("Failed to fetch commits for repo {}: {}", rId, e.getMessage());
                             return Collections.emptyList();
                         }
-                    }
-            );
+                    });
             allCommits.addAll(commits);
         }
 
@@ -172,8 +175,7 @@ public class TraceabilityAggregationService {
                     r.getIdentifier(),
                     rKey -> effectiveOrgId != null
                             ? testingServiceClient.getTraceabilityForRequirement(effectiveOrgId, rKey)
-                            : testingServiceClient.getTraceabilityForRequirement(wsId, null, rKey)
-            );
+                            : testingServiceClient.getTraceabilityForRequirement(wsId, null, rKey));
             traceOpt.ifPresent(t -> reqTestsByKey.put(r.getIdentifier(), t));
         }
 
@@ -184,8 +186,7 @@ public class TraceabilityAggregationService {
                         pr.getHeadSha(),
                         sha -> effectiveOrgId != null
                                 ? testingServiceClient.listTestRuns(effectiveOrgId, pr.getRepositoryId(), sha)
-                                : testingServiceClient.listTestRuns(wsId, null, pr.getRepositoryId(), sha)
-                );
+                                : testingServiceClient.listTestRuns(wsId, null, pr.getRepositoryId(), sha));
                 testRunsBySha.put(pr.getHeadSha(), runs);
             }
         }
@@ -205,8 +206,7 @@ public class TraceabilityAggregationService {
                     prKey,
                     k -> effectiveOrgId != null
                             ? aiServiceClient.getAnalysesForPullRequest(effectiveOrgId, pr.getRepositoryId(), prNum)
-                            : aiServiceClient.getAnalysesForPullRequest(wsId, null, pr.getRepositoryId(), prNum)
-            );
+                            : aiServiceClient.getAnalysesForPullRequest(wsId, null, pr.getRepositoryId(), prNum));
             aiAnalysesByPrKey.put(prKey, analyses);
             allAnalyses.addAll(analyses);
 
@@ -216,8 +216,7 @@ public class TraceabilityAggregationService {
                             analysis.getId(),
                             aId -> effectiveOrgId != null
                                     ? aiServiceClient.getEngineeringActions(effectiveOrgId, aId)
-                                    : aiServiceClient.getEngineeringActions(wsId, null, aId)
-                    );
+                                    : aiServiceClient.getEngineeringActions(wsId, null, aId));
                     actionsByAnalysisId.put(analysis.getId(), actions);
                 }
             }
@@ -250,7 +249,8 @@ public class TraceabilityAggregationService {
                 if (!prMatches) {
                     for (Task t : reqTasks) {
                         String tKey = t.getTaskKey().toLowerCase();
-                        if (matchesText(pr.getTitle(), tKey) || matchesText(pr.getBody(), tKey) || matchesText(pr.getHeadBranch(), tKey)) {
+                        if (matchesText(pr.getTitle(), tKey) || matchesText(pr.getBody(), tKey)
+                                || matchesText(pr.getHeadBranch(), tKey)) {
                             prMatches = true;
                             break;
                         }
@@ -267,7 +267,8 @@ public class TraceabilityAggregationService {
                                 break;
                             }
                         }
-                        if (prMatches) break;
+                        if (prMatches)
+                            break;
                     }
                 }
 
@@ -301,12 +302,14 @@ public class TraceabilityAggregationService {
                     for (Task t : reqTasks) {
                         List<CodeLink> clList = codeLinksByTaskId.getOrDefault(t.getId(), Collections.emptyList());
                         for (CodeLink cl : clList) {
-                            if (cl.getLinkType() == CodeLinkType.COMMIT && cl.getExternalRef().equalsIgnoreCase(commit.getCommitSha())) {
+                            if (cl.getLinkType() == CodeLinkType.COMMIT
+                                    && cl.getExternalRef().equalsIgnoreCase(commit.getCommitSha())) {
                                 commitMatches = true;
                                 break;
                             }
                         }
-                        if (commitMatches) break;
+                        if (commitMatches)
+                            break;
                     }
                 }
                 if (commitMatches) {
@@ -315,9 +318,9 @@ public class TraceabilityAggregationService {
                         List<RemoteTestRunDto> runs = cache.testRunsByShaCache.computeIfAbsent(
                                 commit.getCommitSha(),
                                 sha -> effectiveOrgId != null
-                                        ? testingServiceClient.listTestRuns(effectiveOrgId, commit.getRepositoryId(), sha)
-                                        : testingServiceClient.listTestRuns(wsId, null, commit.getRepositoryId(), sha)
-                        );
+                                        ? testingServiceClient.listTestRuns(effectiveOrgId, commit.getRepositoryId(),
+                                                sha)
+                                        : testingServiceClient.listTestRuns(wsId, null, commit.getRepositoryId(), sha));
                         testRunsBySha.put(commit.getCommitSha(), runs);
                     }
                     if (testRunsBySha.containsKey(commit.getCommitSha())) {
@@ -328,11 +331,9 @@ public class TraceabilityAggregationService {
 
             // Compute requirement health and gaps
             RequirementHealth reqHealth = computeRequirementHealth(
-                    req, reqTasks, chainCommits, chainPrs, chainTestRuns, chainTestCases, chainAnalyses, chainActions
-            );
+                    req, reqTasks, chainCommits, chainPrs, chainTestRuns, chainTestCases, chainAnalyses, chainActions);
             List<TraceabilityGap> reqGaps = detectRequirementGaps(
-                    req, reqTasks, chainCommits, chainPrs, chainTestRuns, chainTestCases, chainAnalyses, chainActions
-            );
+                    req, reqTasks, chainCommits, chainPrs, chainTestRuns, chainTestCases, chainAnalyses, chainActions);
             allGaps.addAll(reqGaps);
 
             chains.add(new TraceabilitySpineChainDto(
@@ -345,18 +346,20 @@ public class TraceabilityAggregationService {
                     new ArrayList<>(chainAnalyses),
                     new ArrayList<>(chainActions),
                     reqHealth,
-                    reqGaps
-            ));
+                    reqGaps));
         }
 
         // 6. Detect project-level gaps (including CODE_WITHOUT_PR and PR_WITHOUT_TASK)
         List<TraceabilityGap> projectGaps = detectProjectGaps(tasks, allPrs, allCommits, codeLinksByTaskId, chains);
         allGaps.addAll(projectGaps);
 
-        // 7. Compute deterministic ProjectHealth from authoritative downstream intelligence
-        ProjectHealth projectHealth = computeProjectHealth(requirements, tasks, chains, allGaps, allPrs, allAnalyses, testRunsBySha);
+        // 7. Compute deterministic ProjectHealth from authoritative downstream
+        // intelligence
+        ProjectHealth projectHealth = computeProjectHealth(requirements, tasks, chains, allGaps, allPrs, allAnalyses,
+                testRunsBySha);
 
-        // 8. Map repositories and links (enriching with authoritative source-control sync status when available)
+        // 8. Map repositories and links (enriching with authoritative source-control
+        // sync status when available)
         List<ProjectRepositoryLinkDto> repoDtos = repoLinks.stream()
                 .map(rl -> ProjectRepositoryLinkDto.from(rl, repoDetails.get(rl.getRepositoryId())))
                 .collect(Collectors.toList());
@@ -373,8 +376,7 @@ public class TraceabilityAggregationService {
                 chains,
                 repoDtos,
                 linkDtos,
-                Instant.now()
-        );
+                Instant.now());
     }
 
     @Transactional(readOnly = true)
@@ -413,7 +415,8 @@ public class TraceabilityAggregationService {
         return full.chains().stream()
                 .filter(c -> c.requirement().id().equals(requirementId))
                 .findFirst()
-                .orElseThrow(() -> new ResourceNotFoundException("Traceability chain not found for requirement: " + requirementId));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Traceability chain not found for requirement: " + requirementId));
     }
 
     @Transactional(readOnly = true)
@@ -459,8 +462,10 @@ public class TraceabilityAggregationService {
         String taskKeyLower = task.getTaskKey() != null ? task.getTaskKey().toLowerCase() : "";
         List<TraceabilityLinkDto> taskLinks = full.links().stream()
                 .filter(l -> taskIdStr.equals(l.sourceId()) || taskIdStr.equals(l.targetId()) ||
-                        (l.externalReference() != null && (!taskKeyLower.isEmpty() && matchesText(l.externalReference(), taskKeyLower) ||
-                                codeLinks.stream().anyMatch(cl -> cl.externalRef().equalsIgnoreCase(l.externalReference())))))
+                        (l.externalReference() != null
+                                && (!taskKeyLower.isEmpty() && matchesText(l.externalReference(), taskKeyLower) ||
+                                        codeLinks.stream().anyMatch(
+                                                cl -> cl.externalRef().equalsIgnoreCase(l.externalReference())))))
                 .collect(Collectors.toList());
 
         // Related Commits
@@ -487,27 +492,36 @@ public class TraceabilityAggregationService {
         }
 
         // Related Pull Requests
-        Set<Integer> prNumbers = new HashSet<>();
+        Set<String> repoScopedPrKeys = new HashSet<>();
+        Set<Integer> unscopedPrNumbers = new HashSet<>();
         for (CodeLinkResponse cl : codeLinks) {
             if (cl.linkType() == CodeLinkType.PULL_REQUEST && cl.externalRef() != null) {
                 Integer parsedPr = parsePrNumberFromRef(cl.externalRef());
                 if (parsedPr != null) {
-                    prNumbers.add(parsedPr);
+                    if (cl.repositoryId() != null) {
+                        repoScopedPrKeys.add(cl.repositoryId() + "#" + parsedPr);
+                    } else {
+                        unscopedPrNumbers.add(parsedPr);
+                    }
                 }
             }
         }
         for (TraceabilityLinkDto l : taskLinks) {
             if ("PULL_REQUEST".equalsIgnoreCase(l.targetType()) && l.targetId() != null) {
                 try {
-                    prNumbers.add(Integer.parseInt(l.targetId()));
-                } catch (NumberFormatException ignored) {}
+                    unscopedPrNumbers.add(Integer.parseInt(l.targetId()));
+                } catch (NumberFormatException ignored) {
+                }
             }
         }
 
         List<RemotePullRequestDto> relatedPrs = new ArrayList<>();
         if (parentChain != null && parentChain.pullRequests() != null) {
             for (RemotePullRequestDto pr : parentChain.pullRequests()) {
-                if (pr.getPrNumber() != null && (prNumbers.contains(pr.getPrNumber()) ||
+                boolean linkedPrMatch = pr.getPrNumber() != null && ((pr.getRepositoryId() != null
+                        && repoScopedPrKeys.contains(pr.getRepositoryId() + "#" + pr.getPrNumber()))
+                        || unscopedPrNumbers.contains(pr.getPrNumber()));
+                if (pr.getPrNumber() != null && (linkedPrMatch ||
                         (!taskKeyLower.isEmpty() && (matchesText(pr.getTitle(), taskKeyLower) ||
                                 matchesText(pr.getBody(), taskKeyLower) ||
                                 matchesText(pr.getHeadBranch(), taskKeyLower))))) {
@@ -537,8 +551,8 @@ public class TraceabilityAggregationService {
         }
 
         // Test cases from parent requirement
-        List<RemoteRequirementTestTraceDto.RemoteTestCaseTraceSummary> testCases =
-                parentChain != null && parentChain.testCases() != null ? parentChain.testCases() : Collections.emptyList();
+        List<RemoteRequirementTestTraceDto.RemoteTestCaseTraceSummary> testCases = parentChain != null
+                && parentChain.testCases() != null ? parentChain.testCases() : Collections.emptyList();
 
         // AI Analyses for related PRs
         List<RemoteAiAnalysisDto> relatedAnalyses = new ArrayList<>();
@@ -558,19 +572,23 @@ public class TraceabilityAggregationService {
                 .map(RemoteAiAnalysisDto::getId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        List<RemoteEngineeringActionDto> relatedActions = parentChain != null && parentChain.remediationActions() != null
-                ? parentChain.remediationActions().stream()
-                        .filter(act -> act.getAnalysisId() != null && analysisIds.contains(act.getAnalysisId()))
-                        .collect(Collectors.toList())
-                : Collections.emptyList();
+        List<RemoteEngineeringActionDto> relatedActions = parentChain != null
+                && parentChain.remediationActions() != null
+                        ? parentChain.remediationActions().stream()
+                                .filter(act -> act.getAnalysisId() != null && analysisIds.contains(act.getAnalysisId()))
+                                .collect(Collectors.toList())
+                        : Collections.emptyList();
 
         // Gaps applicable to this task
         List<TraceabilityGap> applicableGaps = full.gaps().stream()
                 .filter(g -> taskIdStr.equals(g.getArtifactId()) ||
                         (g.getArtifactId() != null && g.getArtifactId().startsWith(taskIdStr)) ||
                         (!taskKeyLower.isEmpty() && task.getTaskKey().equalsIgnoreCase(g.getArtifactName())) ||
-                        (!taskKeyLower.isEmpty() && g.getArtifactName() != null && g.getArtifactName().toLowerCase().contains(taskKeyLower)) ||
-                        (task.getRequirementId() != null && task.getRequirementId().toString().equals(g.getArtifactId())))
+                        (!taskKeyLower.isEmpty() && g.getArtifactName() != null
+                                && g.getArtifactName().toLowerCase().contains(taskKeyLower))
+                        ||
+                        (task.getRequirementId() != null
+                                && task.getRequirementId().toString().equals(g.getArtifactId())))
                 .collect(Collectors.toList());
 
         String evidenceStatus = full.health() != null ? full.health().getEvidenceStatus() : "AVAILABLE";
@@ -593,8 +611,7 @@ public class TraceabilityAggregationService {
                 taskLinks,
                 evidenceStatus,
                 health,
-                Instant.now()
-        );
+                Instant.now());
     }
 
     @Transactional
@@ -629,8 +646,7 @@ public class TraceabilityAggregationService {
                         wsId, effectiveOrgId, projectId,
                         TraceabilityType.REQUIREMENT, task.getRequirementId().toString(),
                         TraceabilityType.TASK, task.getId().toString(),
-                        LinkOrigin.REQUIREMENT_TASK_RELATION.name()
-                );
+                        LinkOrigin.REQUIREMENT_TASK_RELATION.name());
                 if (!exists) {
                     TraceabilityLink link = TraceabilityLink.builder()
                             .id(UUID.randomUUID())
@@ -666,8 +682,7 @@ public class TraceabilityAggregationService {
                         wsId, effectiveOrgId, projectId,
                         TraceabilityType.TASK, task.getId().toString(),
                         targetType, cl.getExternalRef(),
-                        LinkOrigin.EXPLICIT_USER_LINK.name()
-                );
+                        LinkOrigin.EXPLICIT_USER_LINK.name());
                 if (!exists) {
                     TraceabilityLink link = TraceabilityLink.builder()
                             .id(UUID.randomUUID())
@@ -715,8 +730,7 @@ public class TraceabilityAggregationService {
                                 wsId, effectiveOrgId, projectId,
                                 TraceabilityType.TASK, task.getId().toString(),
                                 TraceabilityType.PULL_REQUEST, String.valueOf(pr.getPrNumber()),
-                                origin.name()
-                        );
+                                origin.name());
                         if (!exists) {
                             TraceabilityLink link = TraceabilityLink.builder()
                                     .id(UUID.randomUUID())
@@ -752,8 +766,7 @@ public class TraceabilityAggregationService {
                                 wsId, effectiveOrgId, projectId,
                                 TraceabilityType.TASK, task.getId().toString(),
                                 TraceabilityType.COMMIT, commit.getCommitSha(),
-                                LinkOrigin.COMMIT_MESSAGE.name()
-                        );
+                                LinkOrigin.COMMIT_MESSAGE.name());
                         if (!exists) {
                             TraceabilityLink link = TraceabilityLink.builder()
                                     .id(UUID.randomUUID())
@@ -768,7 +781,8 @@ public class TraceabilityAggregationService {
                                     .externalReference(commit.getCommitSha())
                                     .linkOrigin(LinkOrigin.COMMIT_MESSAGE)
                                     .confidence(ConfidenceLevel.HIGH)
-                                    .evidence("commit_message_match=" + commit.getCommitSha().substring(0, Math.min(7, commit.getCommitSha().length())))
+                                    .evidence("commit_message_match=" + commit.getCommitSha().substring(0,
+                                            Math.min(7, commit.getCommitSha().length())))
                                     .active(true)
                                     .createdAt(Instant.now())
                                     .build();
@@ -787,8 +801,7 @@ public class TraceabilityAggregationService {
         if (structuredLogger != null) {
             structuredLogger.info("traceability.sync.completed", Map.of(
                     "projectId", projectId.toString(),
-                    "syncedLinks", createdCount
-            ));
+                    "syncedLinks", createdCount));
         }
         return createdCount;
     }
@@ -799,7 +812,8 @@ public class TraceabilityAggregationService {
     }
 
     @Transactional
-    public TraceabilityLink createLink(UUID organizationId, UUID projectId, UUID userId, CreateTraceabilityLinkRequest request) {
+    public TraceabilityLink createLink(UUID organizationId, UUID projectId, UUID userId,
+            CreateTraceabilityLinkRequest request) {
         validateTenant(organizationId);
         Project project = resolveProject(organizationId, projectId, userId);
 
@@ -823,7 +837,8 @@ public class TraceabilityAggregationService {
 
         TraceabilityLink saved = traceabilityLinkRepository.save(link);
         if (auditService != null) {
-            UUID actor = userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId();
+            UUID actor = userId != null ? userId
+                    : com.forgeai.project.infrastructure.security.TenantContext.getUserId();
             String actorStr = actor != null ? actor.toString() : "system";
             auditService.recordEvent(
                     organizationId,
@@ -834,8 +849,8 @@ public class TraceabilityAggregationService {
                     saved.getId().toString(),
                     "CREATE",
                     "SUCCESS",
-                    Map.of("sourceType", request.sourceType(), "targetType", request.targetType(), "projectId", projectId.toString())
-            );
+                    Map.of("sourceType", request.sourceType(), "targetType", request.targetType(), "projectId",
+                            projectId.toString()));
         }
         return saved;
     }
@@ -858,7 +873,8 @@ public class TraceabilityAggregationService {
             traceabilityLinkRepository.deleteById(project.getWorkspaceId(), null, linkId);
         }
         if (auditService != null) {
-            UUID actor = userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId();
+            UUID actor = userId != null ? userId
+                    : com.forgeai.project.infrastructure.security.TenantContext.getUserId();
             String actorStr = actor != null ? actor.toString() : "system";
             auditService.recordEvent(
                     organizationId,
@@ -869,30 +885,47 @@ public class TraceabilityAggregationService {
                     linkId.toString(),
                     "DELETE",
                     "SUCCESS",
-                    null
-            );
+                    null);
         }
     }
 
+    @Transactional(readOnly = true)
+    public void authorizeRepositoryWriteAccess(UUID organizationId, UUID projectId, UUID userId) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required");
+        }
+        Project project = resolveProject(organizationId, projectId, userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
+    }
+
     @Transactional
-    public ProjectRepositoryLink linkRepository(UUID organizationId, UUID projectId, UUID repositoryId, String repositoryName) {
+    public ProjectRepositoryLink linkRepository(UUID organizationId, UUID projectId, UUID repositoryId,
+            String repositoryName) {
         return linkRepository(organizationId, projectId, null, repositoryId, repositoryName);
     }
 
     @Transactional
-    public ProjectRepositoryLink linkRepository(UUID organizationId, UUID projectId, UUID userId, UUID repositoryId, String repositoryName) {
+    public ProjectRepositoryLink linkRepository(UUID organizationId, UUID projectId, UUID userId, UUID repositoryId,
+            String repositoryName) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required");
+        }
         Project project = resolveProject(organizationId, projectId, userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
         UUID effectiveOrgId = project.getOrganizationId();
 
         // 2. Prevent duplicate repository bindings & support idempotent re-link
         boolean alreadyLinked = effectiveOrgId != null
-                ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(effectiveOrgId, projectId, repositoryId)
+                ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(effectiveOrgId, projectId,
+                        repositoryId)
                 : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(projectId, repositoryId);
         if (alreadyLinked) {
-            throw new DuplicateResourceException("Repository " + repositoryId + " is already linked to project " + projectId);
+            throw new DuplicateResourceException(
+                    "Repository " + repositoryId + " is already linked to project " + projectId);
         }
 
-        // 3. Strictly resolve & authorize repository metadata within caller's workspace/organization
+        // 3. Strictly resolve & authorize repository metadata within caller's
+        // workspace/organization
         Optional<RemoteRepositoryDto> repoDtoOpt = effectiveOrgId != null
                 ? sourceControlClient.getRepository(effectiveOrgId, repositoryId)
                 : sourceControlClient.getRepository(project.getWorkspaceId(), null, repositoryId);
@@ -901,7 +934,8 @@ public class TraceabilityAggregationService {
             throw new ResourceNotFoundException("Repository not found or inaccessible in active workspace");
         }
         RemoteRepositoryDto repoDto = repoDtoOpt.get();
-        if (effectiveOrgId != null && repoDto.getOrganizationId() != null && !effectiveOrgId.equals(repoDto.getOrganizationId())) {
+        if (effectiveOrgId != null && repoDto.getOrganizationId() != null
+                && !effectiveOrgId.equals(repoDto.getOrganizationId())) {
             throw new AccessDeniedException("Repository belongs to a different organization workspace.");
         }
         if (effectiveOrgId == null && repoDto.getWorkspaceId() != null && project.getWorkspaceId() != null
@@ -937,7 +971,11 @@ public class TraceabilityAggregationService {
 
     @Transactional
     public void unlinkRepository(UUID organizationId, UUID projectId, UUID userId, UUID repositoryId) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required");
+        }
         Project project = resolveProject(organizationId, projectId, userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
         UUID effectiveOrgId = project.getOrganizationId();
         if (effectiveOrgId != null) {
             projectRepositoryLinkRepository.deleteByProjectIdAndRepositoryId(effectiveOrgId, projectId, repositoryId);
@@ -971,7 +1009,8 @@ public class TraceabilityAggregationService {
                     .map(rl -> ProjectRepositoryLinkDto.from(rl, remoteById.get(rl.getRepositoryId())))
                     .collect(Collectors.toList());
         }
-        verifyPersonalProjectOwnership(project, userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
+        verifyPersonalProjectOwnership(project,
+                userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
         Map<UUID, RemoteRepositoryDto> remoteById = fetchAuthoritativeRepositoriesMap(
                 project.getWorkspaceId(), null);
         return projectRepositoryLinkRepository.findByProjectId(projectId).stream()
@@ -1019,7 +1058,8 @@ public class TraceabilityAggregationService {
             if (organizationId != null) {
                 throw new ResourceNotFoundException("Project not found: id=" + projectId + " in org=" + organizationId);
             }
-            verifyPersonalProjectOwnership(project, userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
+            verifyPersonalProjectOwnership(project,
+                    userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
         }
         return project;
     }
@@ -1027,7 +1067,8 @@ public class TraceabilityAggregationService {
     private void verifyPersonalProjectOwnership(Project project, UUID userId) {
         if (project.getOrganizationId() == null) {
             WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+                    .orElseThrow(
+                            () -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
             if (userId == null || !userId.equals(ws.getOwnerUserId())) {
                 throw new AccessDeniedException("Access denied to personal project: " + project.getId());
             }
@@ -1035,12 +1076,14 @@ public class TraceabilityAggregationService {
     }
 
     @Transactional
-    public TraceabilitySnapshot createSnapshot(UUID organizationId, UUID projectId, String snapshotName, Integer prNumber, String commitSha, UUID repositoryId) {
+    public TraceabilitySnapshot createSnapshot(UUID organizationId, UUID projectId, String snapshotName,
+            Integer prNumber, String commitSha, UUID repositoryId) {
         return createSnapshot(organizationId, projectId, null, snapshotName, prNumber, commitSha, repositoryId);
     }
 
     @Transactional
-    public TraceabilitySnapshot createSnapshot(UUID organizationId, UUID projectId, UUID userId, String snapshotName, Integer prNumber, String commitSha, UUID repositoryId) {
+    public TraceabilitySnapshot createSnapshot(UUID organizationId, UUID projectId, UUID userId, String snapshotName,
+            Integer prNumber, String commitSha, UUID repositoryId) {
         validateTenant(organizationId);
         Project project = resolveProject(organizationId, projectId, userId);
 
@@ -1087,15 +1130,13 @@ public class TraceabilityAggregationService {
                     saved.getId().toString(),
                     "CREATE",
                     "SUCCESS",
-                    Map.of("snapshotName", name, "projectId", projectId.toString())
-            );
+                    Map.of("snapshotName", name, "projectId", projectId.toString()));
         }
         if (structuredLogger != null) {
             structuredLogger.info("traceability.snapshot.created", Map.of(
                     "snapshotId", saved.getId().toString(),
                     "projectId", projectId.toString(),
-                    "snapshotName", name
-            ));
+                    "snapshotName", name));
         }
         return saved;
     }
@@ -1160,8 +1201,7 @@ public class TraceabilityAggregationService {
             Set<RemoteTestRunDto> testRuns,
             List<RemoteRequirementTestTraceDto.RemoteTestCaseTraceSummary> testCases,
             Set<RemoteAiAnalysisDto> analyses,
-            Set<RemoteEngineeringActionDto> actions
-    ) {
+            Set<RemoteEngineeringActionDto> actions) {
         List<TraceabilityGap> gaps = new ArrayList<>();
 
         if (tasks.isEmpty()) {
@@ -1176,7 +1216,8 @@ public class TraceabilityAggregationService {
         }
 
         for (Task t : tasks) {
-            if (t.getStatus() == TaskStatus.IN_PROGRESS || t.getStatus() == TaskStatus.IN_REVIEW || t.getStatus() == TaskStatus.DONE) {
+            if (t.getStatus() == TaskStatus.IN_PROGRESS || t.getStatus() == TaskStatus.IN_REVIEW
+                    || t.getStatus() == TaskStatus.DONE) {
                 if (prs.isEmpty() && commits.isEmpty()) {
                     gaps.add(TraceabilityGap.builder()
                             .gapType(GapType.TASK_WITHOUT_CODE)
@@ -1199,7 +1240,8 @@ public class TraceabilityAggregationService {
                     .artifactName(req.getIdentifier())
                     .evidence("0 test cases or test runs linked")
                     .severity("HIGH")
-                    .recommendation("Add test cases tagged with @" + req.getIdentifier() + " to satisfy automated verification.")
+                    .recommendation("Add test cases tagged with @" + req.getIdentifier()
+                            + " to satisfy automated verification.")
                     .build());
         }
 
@@ -1218,7 +1260,8 @@ public class TraceabilityAggregationService {
         }
 
         for (RemoteAiAnalysisDto analysis : analyses) {
-            if (analysis.getRiskScore() != null && (analysis.getRiskScore() >= 70.0 || (analysis.getRiskScore() <= 1.0 && analysis.getRiskScore() >= 0.70))) {
+            if (analysis.getRiskScore() != null && (analysis.getRiskScore() >= 70.0
+                    || (analysis.getRiskScore() <= 1.0 && analysis.getRiskScore() >= 0.70))) {
                 gaps.add(TraceabilityGap.builder()
                         .gapType(GapType.HIGH_RISK_REQUIREMENT)
                         .artifactId(req.getId().toString())
@@ -1235,11 +1278,14 @@ public class TraceabilityAggregationService {
             String prKey = pr.getRepositoryId() + "#" + pr.getPrNumber();
             List<RemoteAiAnalysisDto> al = analyses.stream().filter(a -> prKey.equals(a.getEntityId())).toList();
             return al.stream().anyMatch(a -> {
-                if (a.getMergeReadiness() == null) return false;
+                if (a.getMergeReadiness() == null)
+                    return false;
                 Object val = a.getMergeReadiness().get("decision");
-                if (val == null) val = a.getMergeReadiness().get("status");
+                if (val == null)
+                    val = a.getMergeReadiness().get("status");
                 String s = String.valueOf(val);
-                return "BLOCKED".equalsIgnoreCase(s) || "NOT_READY".equalsIgnoreCase(s) || "BLOCKED_BY_MISSING_EVIDENCE".equalsIgnoreCase(s);
+                return "BLOCKED".equalsIgnoreCase(s) || "NOT_READY".equalsIgnoreCase(s)
+                        || "BLOCKED_BY_MISSING_EVIDENCE".equalsIgnoreCase(s);
             });
         });
 
@@ -1278,8 +1324,7 @@ public class TraceabilityAggregationService {
             List<RemotePullRequestDto> allPrs,
             List<RemoteCommitDto> allCommits,
             Map<UUID, List<CodeLink>> codeLinksByTaskId,
-            List<TraceabilitySpineChainDto> chains
-    ) {
+            List<TraceabilitySpineChainDto> chains) {
         List<TraceabilityGap> gaps = new ArrayList<>();
 
         // 1. ORPHAN_TASK: Task without parent requirement
@@ -1296,29 +1341,31 @@ public class TraceabilityAggregationService {
             }
         }
 
-        // 2. CODE_WITHOUT_PR: Commits linked to a task that have no matching PR in project repositories
+        // 2. CODE_WITHOUT_PR: Commits linked to a task that have no matching PR in
+        // project repositories
         for (Task t : tasks) {
             List<CodeLink> clList = codeLinksByTaskId.getOrDefault(t.getId(), Collections.emptyList());
             for (CodeLink cl : clList) {
                 if (cl.getLinkType() == CodeLinkType.COMMIT) {
                     String commitSha = cl.getExternalRef();
-                    boolean hasAssociatedPr = allPrs.stream().anyMatch(pr ->
-                            (pr.getHeadSha() != null && pr.getHeadSha().equalsIgnoreCase(commitSha)) ||
-                            matchesText(pr.getTitle(), commitSha) ||
-                            matchesText(pr.getBody(), commitSha) ||
-                            matchesText(pr.getTitle(), t.getTaskKey()) ||
-                            matchesText(pr.getBody(), t.getTaskKey()) ||
-                            matchesText(pr.getHeadBranch(), t.getTaskKey())
-                    );
+                    boolean hasAssociatedPr = allPrs.stream()
+                            .anyMatch(pr -> (pr.getHeadSha() != null && pr.getHeadSha().equalsIgnoreCase(commitSha)) ||
+                                    matchesText(pr.getTitle(), commitSha) ||
+                                    matchesText(pr.getBody(), commitSha) ||
+                                    matchesText(pr.getTitle(), t.getTaskKey()) ||
+                                    matchesText(pr.getBody(), t.getTaskKey()) ||
+                                    matchesText(pr.getHeadBranch(), t.getTaskKey()));
                     if (!hasAssociatedPr) {
                         String shortSha = commitSha.length() >= 7 ? commitSha.substring(0, 7) : commitSha;
                         gaps.add(TraceabilityGap.builder()
                                 .gapType(GapType.CODE_WITHOUT_PR)
                                 .artifactId(t.getId().toString() + "#" + shortSha)
                                 .artifactName(t.getTaskKey() + " (" + shortSha + ")")
-                                .evidence("Task " + t.getTaskKey() + " has commit " + shortSha + " linked, but no Pull Request exists in project repositories")
+                                .evidence("Task " + t.getTaskKey() + " has commit " + shortSha
+                                        + " linked, but no Pull Request exists in project repositories")
                                 .severity("MEDIUM")
-                                .recommendation("Create a Pull Request for commit " + shortSha + " to enable review and CI verification.")
+                                .recommendation("Create a Pull Request for commit " + shortSha
+                                        + " to enable review and CI verification.")
                                 .build());
                     }
                 }
@@ -1337,15 +1384,16 @@ public class TraceabilityAggregationService {
                         break;
                     }
                 }
-                if (associatedWithTask) break;
+                if (associatedWithTask)
+                    break;
             }
 
             if (!associatedWithTask) {
                 for (Task t : tasks) {
                     String tKey = t.getTaskKey().toLowerCase();
                     if (matchesText(pr.getTitle(), tKey) ||
-                        matchesText(pr.getBody(), tKey) ||
-                        matchesText(pr.getHeadBranch(), tKey)) {
+                            matchesText(pr.getBody(), tKey) ||
+                            matchesText(pr.getHeadBranch(), tKey)) {
                         associatedWithTask = true;
                         break;
                     }
@@ -1357,14 +1405,19 @@ public class TraceabilityAggregationService {
                         .gapType(GapType.PR_WITHOUT_TASK)
                         .artifactId(String.valueOf(pr.getPrNumber()))
                         .artifactName("PR #" + pr.getPrNumber())
-                        .evidence("PR #" + pr.getPrNumber() + " ('" + (pr.getTitle() != null ? pr.getTitle() : "Untitled") + "') is not associated with any task in this project")
+                        .evidence(
+                                "PR #" + pr.getPrNumber() + " ('" + (pr.getTitle() != null ? pr.getTitle() : "Untitled")
+                                        + "') is not associated with any task in this project")
                         .severity("LOW")
-                        .recommendation("Reference a task key (e.g., " + (tasks.isEmpty() ? "TASK-###" : tasks.get(0).getTaskKey()) + ") in the PR title, body, or head branch.")
+                        .recommendation("Reference a task key (e.g., "
+                                + (tasks.isEmpty() ? "TASK-###" : tasks.get(0).getTaskKey())
+                                + ") in the PR title, body, or head branch.")
                         .build());
             }
         }
 
-        // 4. PR_WITHOUT_REQUIREMENT: PRs that are associated with a task, but the task has no requirement
+        // 4. PR_WITHOUT_REQUIREMENT: PRs that are associated with a task, but the task
+        // has no requirement
         Set<Integer> chainPrNumbers = chains.stream()
                 .flatMap(c -> c.pullRequests().stream())
                 .map(RemotePullRequestDto::getPrNumber)
@@ -1376,7 +1429,8 @@ public class TraceabilityAggregationService {
                 for (Task t : tasks) {
                     if (t.getRequirementId() == null) {
                         String tKey = t.getTaskKey().toLowerCase();
-                        if (matchesText(pr.getTitle(), tKey) || matchesText(pr.getBody(), tKey) || matchesText(pr.getHeadBranch(), tKey)) {
+                        if (matchesText(pr.getTitle(), tKey) || matchesText(pr.getBody(), tKey)
+                                || matchesText(pr.getHeadBranch(), tKey)) {
                             hasTask = true;
                             break;
                         }
@@ -1387,9 +1441,11 @@ public class TraceabilityAggregationService {
                             .gapType(GapType.PR_WITHOUT_REQUIREMENT)
                             .artifactId(String.valueOf(pr.getPrNumber()))
                             .artifactName("PR #" + pr.getPrNumber())
-                            .evidence("PR #" + pr.getPrNumber() + " is linked to an orphan task without a parent requirement")
+                            .evidence("PR #" + pr.getPrNumber()
+                                    + " is linked to an orphan task without a parent requirement")
                             .severity("MEDIUM")
-                            .recommendation("Assign parent requirement to the task to integrate this PR into the delivery spine.")
+                            .recommendation(
+                                    "Assign parent requirement to the task to integrate this PR into the delivery spine.")
                             .build());
                 }
             }
@@ -1407,15 +1463,17 @@ public class TraceabilityAggregationService {
      * -------------------------------------------------------------
      * Base Score = 100.0
      * Deductions:
-     *   - HIGH / CRITICAL severity gap: -15.0 per occurrence
-     *   - MEDIUM severity gap:          -8.0 per occurrence
-     *   - LOW severity gap:             -3.0 per occurrence
+     * - HIGH / CRITICAL severity gap: -15.0 per occurrence
+     * - MEDIUM severity gap: -8.0 per occurrence
+     * - LOW severity gap: -3.0 per occurrence
      * Clamp: [0.0, 100.0]
      * <p>
      * Status Classification:
-     *   - RED:   Any blocked requirement/task OR score < 50.0
-     *   - AMBER: Score < 80.0 OR high risk requirement OR missing tests OR failing PRs OR unresolved findings
-     *   - GREEN: Score >= 80.0 AND zero blockers AND zero failing PRs AND zero high risk gaps
+     * - RED: Any blocked requirement/task OR score < 50.0
+     * - AMBER: Score < 80.0 OR high risk requirement OR missing tests OR failing
+     * PRs OR unresolved findings
+     * - GREEN: Score >= 80.0 AND zero blockers AND zero failing PRs AND zero high
+     * risk gaps
      */
     private ProjectHealth computeProjectHealth(
             List<Requirement> requirements,
@@ -1424,20 +1482,21 @@ public class TraceabilityAggregationService {
             List<TraceabilityGap> allGaps,
             List<RemotePullRequestDto> allPrs,
             List<RemoteAiAnalysisDto> allAnalyses,
-            Map<String, List<RemoteTestRunDto>> testRunsBySha
-    ) {
+            Map<String, List<RemoteTestRunDto>> testRunsBySha) {
         int totalRequirements = requirements.size();
         int openTasks = (int) tasks.stream().filter(t -> t.getStatus() != TaskStatus.DONE).count();
         int blockedTasks = (int) tasks.stream().filter(t -> t.getStatus() == TaskStatus.BLOCKED).count();
         int activePrs = (int) allPrs.stream().filter(pr -> !Boolean.TRUE.equals(pr.getIsMerged())).count();
 
-        // Calculate failing PRs based on actual CI test run failures and merge readiness
+        // Calculate failing PRs based on actual CI test run failures and merge
+        // readiness
         int failingPrs = 0;
         for (RemotePullRequestDto pr : allPrs) {
             boolean failing = false;
             if (pr.getHeadSha() != null && testRunsBySha.containsKey(pr.getHeadSha())) {
                 List<RemoteTestRunDto> runs = testRunsBySha.get(pr.getHeadSha());
-                if (runs.stream().anyMatch(tr -> "FAILED".equalsIgnoreCase(tr.getStatus()) || (tr.getFailedTests() != null && tr.getFailedTests() > 0))) {
+                if (runs.stream().anyMatch(tr -> "FAILED".equalsIgnoreCase(tr.getStatus())
+                        || (tr.getFailedTests() != null && tr.getFailedTests() > 0))) {
                     failing = true;
                 }
             }
@@ -1446,11 +1505,14 @@ public class TraceabilityAggregationService {
                 failing = allAnalyses.stream()
                         .filter(a -> prKey.equals(a.getEntityId()))
                         .anyMatch(a -> {
-                            if (a.getMergeReadiness() == null) return false;
+                            if (a.getMergeReadiness() == null)
+                                return false;
                             Object val = a.getMergeReadiness().get("decision");
-                            if (val == null) val = a.getMergeReadiness().get("status");
+                            if (val == null)
+                                val = a.getMergeReadiness().get("status");
                             String s = String.valueOf(val);
-                            return "BLOCKED".equalsIgnoreCase(s) || "NOT_READY".equalsIgnoreCase(s) || "BLOCKED_BY_MISSING_EVIDENCE".equalsIgnoreCase(s);
+                            return "BLOCKED".equalsIgnoreCase(s) || "NOT_READY".equalsIgnoreCase(s)
+                                    || "BLOCKED_BY_MISSING_EVIDENCE".equalsIgnoreCase(s);
                         });
             }
             if (failing) {
@@ -1472,9 +1534,9 @@ public class TraceabilityAggregationService {
                 Number low = (Number) sec.get("low_count");
                 if (crit != null || high != null || med != null || low != null) {
                     unresolvedSecurityFindings += (crit != null ? crit.intValue() : 0)
-                                                + (high != null ? high.intValue() : 0)
-                                                + (med != null ? med.intValue() : 0)
-                                                + (low != null ? low.intValue() : 0);
+                            + (high != null ? high.intValue() : 0)
+                            + (med != null ? med.intValue() : 0)
+                            + (low != null ? low.intValue() : 0);
                 } else if (sec.get("findings") instanceof List<?> flist) {
                     unresolvedSecurityFindings += flist.size();
                 }
@@ -1487,9 +1549,9 @@ public class TraceabilityAggregationService {
                 Number low = (Number) rel.get("low_count");
                 if (crit != null || high != null || med != null || low != null) {
                     unresolvedReliabilityFindings += (crit != null ? crit.intValue() : 0)
-                                                   + (high != null ? high.intValue() : 0)
-                                                   + (med != null ? med.intValue() : 0)
-                                                   + (low != null ? low.intValue() : 0);
+                            + (high != null ? high.intValue() : 0)
+                            + (med != null ? med.intValue() : 0)
+                            + (low != null ? low.intValue() : 0);
                 } else if (rel.get("findings") instanceof List<?> flist) {
                     unresolvedReliabilityFindings += flist.size();
                 }
@@ -1522,7 +1584,8 @@ public class TraceabilityAggregationService {
 
         long highRiskCount = allGaps.stream().filter(g -> g.getGapType() == GapType.HIGH_RISK_REQUIREMENT).count();
         long blockedCount = allGaps.stream().filter(g -> g.getGapType() == GapType.BLOCKED_REQUIREMENT).count();
-        long unresolvedRemediations = allGaps.stream().filter(g -> g.getGapType() == GapType.UNRESOLVED_REMEDIATION).count();
+        long unresolvedRemediations = allGaps.stream().filter(g -> g.getGapType() == GapType.UNRESOLVED_REMEDIATION)
+                .count();
 
         double score = 100.0;
         for (TraceabilityGap gap : allGaps) {
@@ -1539,7 +1602,8 @@ public class TraceabilityAggregationService {
 
         if ("UNAVAILABLE".equals(evidenceStatus)) {
             status = ProjectHealthStatus.RED;
-            reasons.add("Downstream evidence services are unavailable (circuit open); verification cannot be performed.");
+            reasons.add(
+                    "Downstream evidence services are unavailable (circuit open); verification cannot be performed.");
         } else if (totalRequirements == 0 && tasks.isEmpty() && allPrs.isEmpty()) {
             status = "DEGRADED".equals(evidenceStatus) ? ProjectHealthStatus.AMBER : ProjectHealthStatus.GREEN;
             score = "DEGRADED".equals(evidenceStatus) ? 75.0 : 100.0;
@@ -1552,16 +1616,25 @@ public class TraceabilityAggregationService {
             reasons.add("Traceability health score is critically low (" + score + "/100).");
         } else if ("DEGRADED".equals(evidenceStatus)) {
             status = ProjectHealthStatus.AMBER;
-            reasons.add("Downstream evidence is degraded due to downstream service outage; provisional health status applied.");
-        } else if (score < 80.0 || highRiskCount > 0 || reqsWithoutTests > 0 || failingPrs > 0 || unresolvedSecurityFindings > 0) {
+            reasons.add(
+                    "Downstream evidence is degraded due to downstream service outage; provisional health status applied.");
+        } else if (score < 80.0 || highRiskCount > 0 || reqsWithoutTests > 0 || failingPrs > 0
+                || unresolvedSecurityFindings > 0) {
             status = ProjectHealthStatus.AMBER;
-            if (highRiskCount > 0) reasons.add(highRiskCount + " requirement(s) have high AI risk.");
-            if (reqsWithoutTests > 0) reasons.add(reqsWithoutTests + " requirement(s) lack automated tests.");
-            if (failingPrs > 0) reasons.add(failingPrs + " pull request(s) failing verification or blocked.");
-            if (unresolvedSecurityFindings > 0) reasons.add(unresolvedSecurityFindings + " unresolved security finding(s).");
-            if (unresolvedReliabilityFindings > 0) reasons.add(unresolvedReliabilityFindings + " unresolved reliability finding(s).");
-            if (unresolvedRemediations > 0) reasons.add(unresolvedRemediations + " open AI remediation action(s).");
-            if (reasons.isEmpty()) reasons.add("Traceability gaps require attention (score " + score + "/100).");
+            if (highRiskCount > 0)
+                reasons.add(highRiskCount + " requirement(s) have high AI risk.");
+            if (reqsWithoutTests > 0)
+                reasons.add(reqsWithoutTests + " requirement(s) lack automated tests.");
+            if (failingPrs > 0)
+                reasons.add(failingPrs + " pull request(s) failing verification or blocked.");
+            if (unresolvedSecurityFindings > 0)
+                reasons.add(unresolvedSecurityFindings + " unresolved security finding(s).");
+            if (unresolvedReliabilityFindings > 0)
+                reasons.add(unresolvedReliabilityFindings + " unresolved reliability finding(s).");
+            if (unresolvedRemediations > 0)
+                reasons.add(unresolvedRemediations + " open AI remediation action(s).");
+            if (reasons.isEmpty())
+                reasons.add("Traceability gaps require attention (score " + score + "/100).");
         } else {
             status = ProjectHealthStatus.GREEN;
             reasons.add("All requirements have continuous delivery traceability and verified test evidence.");
@@ -1609,8 +1682,7 @@ public class TraceabilityAggregationService {
             Set<RemoteTestRunDto> testRuns,
             List<RemoteRequirementTestTraceDto.RemoteTestCaseTraceSummary> testCases,
             Set<RemoteAiAnalysisDto> analyses,
-            Set<RemoteEngineeringActionDto> actions
-    ) {
+            Set<RemoteEngineeringActionDto> actions) {
         int tasksCount = tasks.size();
         long completedTasks = tasks.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
         int prsCount = prs.size();
@@ -1619,7 +1691,8 @@ public class TraceabilityAggregationService {
         int testsCount = testCases.size();
         long passingTests = testCases.stream().filter(tc -> "PASSED".equalsIgnoreCase(tc.getLatestStatus())).count();
         boolean hasPassingTestRun = testRuns.stream().anyMatch(this::isPassingTestRun);
-        boolean hasFailingTestRun = testRuns.stream().anyMatch(tr -> "FAILED".equalsIgnoreCase(tr.getStatus()) || (tr.getFailedTests() != null && tr.getFailedTests() > 0));
+        boolean hasFailingTestRun = testRuns.stream().anyMatch(tr -> "FAILED".equalsIgnoreCase(tr.getStatus())
+                || (tr.getFailedTests() != null && tr.getFailedTests() > 0));
         boolean hasFailingTestCase = testCases.stream().anyMatch(tc -> "FAILED".equalsIgnoreCase(tc.getLatestStatus()));
 
         double riskScore = analyses.stream()
@@ -1628,13 +1701,17 @@ public class TraceabilityAggregationService {
                 .orElse(0.0);
 
         String mergeReadiness = prs.stream()
-                .flatMap(pr -> analyses.stream().filter(a -> (pr.getRepositoryId() + "#" + pr.getPrNumber()).equals(a.getEntityId())))
+                .flatMap(pr -> analyses.stream()
+                        .filter(a -> (pr.getRepositoryId() + "#" + pr.getPrNumber()).equals(a.getEntityId())))
                 .map(a -> {
-                    if (a.getMergeReadiness() == null) return "PENDING";
+                    if (a.getMergeReadiness() == null)
+                        return "PENDING";
                     Object dec = a.getMergeReadiness().get("decision");
-                    if (dec != null && !dec.toString().isBlank()) return String.valueOf(dec);
+                    if (dec != null && !dec.toString().isBlank())
+                        return String.valueOf(dec);
                     Object stat = a.getMergeReadiness().get("status");
-                    if (stat != null && !stat.toString().isBlank()) return String.valueOf(stat);
+                    if (stat != null && !stat.toString().isBlank())
+                        return String.valueOf(stat);
                     return "PENDING";
                 })
                 .findFirst()
@@ -1642,10 +1719,14 @@ public class TraceabilityAggregationService {
 
         // Calculate completeness
         double completeness = 0.0;
-        if (tasksCount > 0) completeness += 25.0;
-        if (tasksCount > 0 && completedTasks == tasksCount) completeness += 25.0;
-        if (testsCount > 0 || !testRuns.isEmpty()) completeness += 25.0;
-        boolean isMergeReady = "READY".equalsIgnoreCase(mergeReadiness) || "READY_WITH_WARNINGS".equalsIgnoreCase(mergeReadiness);
+        if (tasksCount > 0)
+            completeness += 25.0;
+        if (tasksCount > 0 && completedTasks == tasksCount)
+            completeness += 25.0;
+        if (testsCount > 0 || !testRuns.isEmpty())
+            completeness += 25.0;
+        boolean isMergeReady = "READY".equalsIgnoreCase(mergeReadiness)
+                || "READY_WITH_WARNINGS".equalsIgnoreCase(mergeReadiness);
         if ((passingTests > 0 || hasPassingTestRun) && (mergedPrs > 0 || isMergeReady)) {
             completeness += 25.0;
         }
@@ -1656,17 +1737,25 @@ public class TraceabilityAggregationService {
         boolean hasBlockedTask = tasks.stream().anyMatch(t -> t.getStatus() == TaskStatus.BLOCKED);
         boolean isHighRisk = (riskScore >= 70.0 || (riskScore <= 1.0 && riskScore >= 0.70));
 
-        String implStatus = tasksCount == 0 ? "NOT_STARTED" : (completedTasks == tasksCount ? "IMPLEMENTED" : (hasImplementation ? "IMPLEMENTED" : "IN_PROGRESS"));
-        String testStatus = testsCount == 0 && testRuns.isEmpty() ? "NO_TESTS" : (hasVerifiedTests ? "TESTS_PASSED" : (hasFailingTestCase || hasFailingTestRun ? "TESTS_FAILING" : "TESTS_PENDING"));
-        String riskStatus = isHighRisk ? "HIGH" : ((riskScore >= 40.0 || (riskScore <= 1.0 && riskScore >= 0.40)) ? "MEDIUM" : (riskScore > 0 ? "LOW" : "NO_RISK"));
-        String traceabilityStatus = (tasksCount > 0 && (prsCount > 0 || testsCount > 0)) ? "COMPLETE" : (tasksCount > 0 ? "PARTIAL" : "ORPHAN");
+        String implStatus = tasksCount == 0 ? "NOT_STARTED"
+                : (completedTasks == tasksCount ? "IMPLEMENTED" : (hasImplementation ? "IMPLEMENTED" : "IN_PROGRESS"));
+        String testStatus = testsCount == 0 && testRuns.isEmpty() ? "NO_TESTS"
+                : (hasVerifiedTests ? "TESTS_PASSED"
+                        : (hasFailingTestCase || hasFailingTestRun ? "TESTS_FAILING" : "TESTS_PENDING"));
+        String riskStatus = isHighRisk ? "HIGH"
+                : ((riskScore >= 40.0 || (riskScore <= 1.0 && riskScore >= 0.40)) ? "MEDIUM"
+                        : (riskScore > 0 ? "LOW" : "NO_RISK"));
+        String traceabilityStatus = (tasksCount > 0 && (prsCount > 0 || testsCount > 0)) ? "COMPLETE"
+                : (tasksCount > 0 ? "PARTIAL" : "ORPHAN");
 
         RequirementHealthStatus status;
         if (tasksCount == 0) {
             status = RequirementHealthStatus.NOT_STARTED;
-        } else if (hasBlockedTask || isHighRisk || hasFailingTestCase || hasFailingTestRun || "BLOCKED".equalsIgnoreCase(mergeReadiness) || "NOT_READY".equalsIgnoreCase(mergeReadiness)) {
+        } else if (hasBlockedTask || isHighRisk || hasFailingTestCase || hasFailingTestRun
+                || "BLOCKED".equalsIgnoreCase(mergeReadiness) || "NOT_READY".equalsIgnoreCase(mergeReadiness)) {
             status = RequirementHealthStatus.AT_RISK;
-        } else if (completedTasks == tasksCount && hasImplementation && hasVerifiedTests && (mergedPrs > 0 || isMergeReady)) {
+        } else if (completedTasks == tasksCount && hasImplementation && hasVerifiedTests
+                && (mergedPrs > 0 || isMergeReady)) {
             status = RequirementHealthStatus.COMPLETED;
         } else if (hasImplementation && hasVerifiedTests) {
             status = RequirementHealthStatus.VALIDATED;
@@ -1695,55 +1784,89 @@ public class TraceabilityAggregationService {
     }
 
     private boolean matchesText(String haystack, String needle) {
-        if (haystack == null || needle == null || needle.isBlank()) return false;
-        String h = haystack.toLowerCase();
-        String n = needle.toLowerCase();
-        return h.contains(n) || h.contains(n.replace("-", "")) || h.contains(n.replace("_", ""));
+        return GitTaskReferenceMatcher.containsExactIdentifierVariant(haystack, needle);
     }
 
     private Integer parsePrNumberFromRef(String externalRef) {
-        if (externalRef == null || externalRef.isBlank()) return null;
+        if (externalRef == null || externalRef.isBlank())
+            return null;
         String trimmed = externalRef.trim();
         try {
             return Integer.parseInt(trimmed);
-        } catch (NumberFormatException ignored) {}
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:PR-#?|pull/|#)(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(trimmed);
+        } catch (NumberFormatException ignored) {
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:PR-#?|pull/|#)(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(trimmed);
         if (m.find()) {
             try {
                 return Integer.parseInt(m.group(1));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         String digits = trimmed.replaceAll("[^0-9]", "");
         if (!digits.isBlank()) {
             try {
                 return Integer.parseInt(digits);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return null;
     }
 
     private boolean matchesPrCodeLink(String externalRef, Integer prNumber) {
-        if (prNumber == null || externalRef == null) return false;
+        if (prNumber == null || externalRef == null)
+            return false;
         Integer parsed = parsePrNumberFromRef(externalRef);
         return prNumber.equals(parsed);
     }
 
     private boolean isPassingTestRun(RemoteTestRunDto tr) {
-        if (tr == null || tr.getStatus() == null) return false;
-        boolean completedOrPassed = "COMPLETED".equalsIgnoreCase(tr.getStatus()) || "PASSED".equalsIgnoreCase(tr.getStatus());
-        return completedOrPassed && (tr.getFailedTests() == null || tr.getFailedTests() == 0);
+        if (tr == null || tr.getStatus() == null)
+            return false;
+        if (tr.getFailedTests() != null && tr.getFailedTests() > 0)
+            return false;
+
+        String status = tr.getStatus().trim().toUpperCase();
+        String conclusion = tr.getConclusion() != null ? tr.getConclusion().trim().toLowerCase() : null;
+
+        if (conclusion != null && !conclusion.isBlank() && !"success".equals(conclusion)) {
+            return false;
+        }
+        if ("PASSED".equals(status)) {
+            return true;
+        }
+        if ("COMPLETED".equals(status)) {
+            return "success".equals(conclusion);
+        }
+        return false;
     }
 
     private boolean isCompletedTestRun(RemoteTestRunDto tr) {
-        if (tr == null || tr.getStatus() == null) return false;
-        return "COMPLETED".equalsIgnoreCase(tr.getStatus())
-                || "PASSED".equalsIgnoreCase(tr.getStatus())
-                || "FAILED".equalsIgnoreCase(tr.getStatus());
+        if (tr == null || tr.getStatus() == null)
+            return false;
+        String status = tr.getStatus().trim().toUpperCase();
+        String conclusion = tr.getConclusion() != null ? tr.getConclusion().trim().toLowerCase() : null;
+
+        if ("PASSED".equals(status)) {
+            return conclusion == null || conclusion.isBlank() || "success".equals(conclusion);
+        }
+        if ("FAILED".equals(status)) {
+            return true;
+        }
+        if ("COMPLETED".equals(status)) {
+            return "success".equals(conclusion)
+                    || "failure".equals(conclusion)
+                    || "timed_out".equals(conclusion)
+                    || "action_required".equals(conclusion)
+                    || "startup_failure".equals(conclusion);
+        }
+        return false;
     }
 
     private void validateTenant(UUID organizationId) {
         if (organizationId == null && com.forgeai.project.infrastructure.security.TenantContext.getUserId() == null) {
-            throw new IllegalArgumentException("Tenant context required: either Organization ID or User ID must be provided");
+            throw new IllegalArgumentException(
+                    "Tenant context required: either Organization ID or User ID must be provided");
         }
     }
 }

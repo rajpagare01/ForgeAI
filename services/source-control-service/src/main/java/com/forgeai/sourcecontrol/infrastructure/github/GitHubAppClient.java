@@ -121,7 +121,8 @@ public class GitHubAppClient {
         this.structuredLogger = structuredLogger;
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient must not be null");
         this.clock = clock != null ? clock : Clock.systemUTC();
-        this.sleepMillisFn = sleepMillisFn != null ? sleepMillisFn : (millis -> {});
+        this.sleepMillisFn = sleepMillisFn != null ? sleepMillisFn : (millis -> {
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -944,12 +945,14 @@ public class GitHubAppClient {
     // -------------------------------------------------------------------------
 
     private GitHubRepositoryMetadata mapRepo(JsonNode r, Long installationId) {
+        JsonNode privateNode = r.get("private");
+        Boolean isPrivate = (privateNode != null && privateNode.isBoolean()) ? privateNode.asBoolean() : null;
         return new GitHubRepositoryMetadata(
                 r.path("id").asLong(),
                 installationId,
                 r.path("name").asText(),
                 r.path("full_name").asText(),
-                r.path("private").asBoolean(true),
+                isPrivate,
                 r.path("default_branch").asText("main"),
                 r.path("owner").path("login").asText());
     }
@@ -967,7 +970,8 @@ public class GitHubAppClient {
         return executeRaw(request, operation, false, null);
     }
 
-    private HttpResponse<String> executeRaw(HttpRequest request, String operation, boolean allowNotFound, Long installationId) {
+    private HttpResponse<String> executeRaw(HttpRequest request, String operation, boolean allowNotFound,
+            Long installationId) {
         String category = categorizeEndpoint(request.uri().getPath());
         long start = clock.millis();
         int attempt = 0;
@@ -1084,7 +1088,8 @@ public class GitHubAppClient {
             } catch (IOException | InterruptedException e) {
                 Thread.currentThread().interrupt();
                 if (metrics != null) {
-                    metrics.recordGitHubApiRequest(category, request.method(), 500, Math.max(0L, clock.millis() - start));
+                    metrics.recordGitHubApiRequest(category, request.method(), 500,
+                            Math.max(0L, clock.millis() - start));
                 }
                 throw new GitHubApiException("GitHub API call failed for: " + operation + " ("
                         + e.getClass().getSimpleName() + ": " + e.getMessage() + ")", e);

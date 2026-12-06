@@ -9,7 +9,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "code_links", uniqueConstraints = {
-    @UniqueConstraint(name = "uq_code_links_task_type_ref", columnNames = {"task_id", "link_type", "external_ref"})
+        @UniqueConstraint(name = "uq_code_links_task_type_ref_repo", columnNames = { "task_id", "link_type",
+                "external_ref", "repository_id" })
 })
 @Getter
 @Setter

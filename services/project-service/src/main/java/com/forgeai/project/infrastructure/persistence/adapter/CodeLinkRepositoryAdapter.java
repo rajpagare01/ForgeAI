@@ -82,4 +82,11 @@ public class CodeLinkRepositoryAdapter implements CodeLinkRepository {
     public boolean existsByTaskIdAndLinkTypeAndExternalRef(UUID taskId, CodeLinkType linkType, String externalRef) {
         return springDataRepository.existsByTaskIdAndLinkTypeAndExternalRef(taskId, linkType, externalRef);
     }
+
+    @Override
+    public boolean existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+            UUID taskId, CodeLinkType linkType, String externalRef, UUID repositoryId) {
+        return springDataRepository.existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+                taskId, linkType, externalRef, repositoryId);
+    }
 }

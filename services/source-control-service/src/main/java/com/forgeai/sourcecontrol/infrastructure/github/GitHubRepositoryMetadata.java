@@ -16,7 +16,7 @@ public record GitHubRepositoryMetadata(
         Long installationId,
         String name,
         String fullName,
-        boolean isPrivate,
+        Boolean isPrivate,
         String defaultBranch,
         String ownerLogin
 ) {}

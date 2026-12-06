@@ -2,6 +2,7 @@ package com.forgeai.project.presentation.controller;
 
 import com.forgeai.project.application.service.IdempotencyService;
 import com.forgeai.project.application.service.TraceabilityAggregationService;
+import com.forgeai.project.domain.exception.AccessDeniedException;
 import com.forgeai.project.domain.model.ProjectRepositoryLink;
 import com.forgeai.project.infrastructure.security.TenantContext;
 import com.forgeai.project.presentation.dto.CreateProjectRepositoryLinkRequest;
@@ -42,9 +43,13 @@ public class ProjectRepositoryController {
             @Valid @RequestBody CreateProjectRepositoryLinkRequest request) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to link repositories");
+        }
+        traceabilityAggregationService.authorizeRepositoryWriteAccess(orgId, projectId, userId);
         UUID wsId = TenantContext.getWorkspaceId();
         String scopeKey = (orgId != null ? "org:" + orgId : (wsId != null ? "ws:" + wsId : "user:" + userId))
-                + "|proj:" + projectId;
+                + "|proj:" + projectId + "|user:" + userId;
         ProjectRepositoryLinkDto dto = idempotencyService != null
                 ? idempotencyService.executeIdempotent(
                         scopeKey,

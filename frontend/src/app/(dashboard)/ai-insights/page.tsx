@@ -1470,10 +1470,10 @@ function AiInsightsContent() {
     try {
       const filesPayload = Array.isArray(prChangeSet?.files) && prChangeSet.files.length > 0
         ? prChangeSet.files.map((f: any) => ({
-            file_path: f.filename || f.file_path,
-            status: f.status || "modified",
-            content: f.content || f.patch || "",
-          }))
+          file_path: f.filename || f.file_path,
+          status: f.status || "modified",
+          content: f.content || f.patch || "",
+        }))
         : undefined;
       const resp = await apiClient.post<any>(
         `/api/v1/ai/repositories/${selectedRepoId}/documents/generate`,
@@ -1552,10 +1552,10 @@ function AiInsightsContent() {
     try {
       const filesPayload = Array.isArray(prChangeSet?.files) && prChangeSet.files.length > 0
         ? prChangeSet.files.map((f: any) => ({
-            file_path: f.filename || f.file_path,
-            status: f.status || "modified",
-            content: f.content || f.patch || "",
-          }))
+          file_path: f.filename || f.file_path,
+          status: f.status || "modified",
+          content: f.content || f.patch || "",
+        }))
         : undefined;
 
       let currentUserEmail = "";
@@ -1565,7 +1565,7 @@ function AiInsightsContent() {
           const parsedUser = JSON.parse(rawUser);
           currentUserEmail = parsedUser?.email || "";
         }
-      } catch {}
+      } catch { }
 
       await apiClient.post(
         `/api/v1/ai/repositories/${selectedRepoId}/analyze-commit`,
@@ -1732,7 +1732,7 @@ function AiInsightsContent() {
                   `5 architecture documents regenerated for commit ${shortSha}`
                 );
               }
-            } catch {}
+            } catch { }
           }
         }
       } catch {
@@ -2374,16 +2374,14 @@ function AiInsightsContent() {
 
           {/* Live Push Guard Status Pill */}
           <div
-            className={`hidden md:flex items-center gap-2 px-2.5 h-8 rounded-md border text-[11px] font-mono transition-colors ${
-              sseConnected
+            className={`hidden md:flex items-center gap-2 px-2.5 h-8 rounded-md border text-[11px] font-mono transition-colors ${sseConnected
                 ? "border-emerald-900/60 bg-emerald-950/20 text-emerald-300"
                 : "border-amber-900/60 bg-amber-950/20 text-amber-300"
-            }`}
+              }`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                sseConnected ? "bg-emerald-400" : "bg-amber-400"
-              }`}
+              className={`h-1.5 w-1.5 rounded-full ${sseConnected ? "bg-emerald-400" : "bg-amber-400"
+                }`}
             />
             <span className="font-medium">
               {sseConnected ? "Live Push Guard Active" : "Push Guard Active (15s Poll)"}
@@ -2405,17 +2403,16 @@ function AiInsightsContent() {
                 </div>
               ) : (
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${
-                    syncStatus?.syncStatus === "SYNCED"
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${syncStatus?.syncStatus === "SYNCED"
                       ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
                       : syncStatus?.syncStatus === "SYNCING"
-                      ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
-                      : syncStatus?.syncStatus === "STALE"
-                      ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                      : syncStatus?.syncStatus === "FAILED"
-                      ? "bg-rose-950/30 text-rose-400 border-rose-900/60"
-                      : "bg-[#141418] text-zinc-400 border-[#26262C]"
-                  }`}
+                        ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
+                        : syncStatus?.syncStatus === "STALE"
+                          ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                          : syncStatus?.syncStatus === "FAILED"
+                            ? "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                            : "bg-[#141418] text-zinc-400 border-[#26262C]"
+                    }`}
                 >
                   {syncStatus?.syncStatus === "SYNCED" && <CheckCircle2 className="h-3 w-3" />}
                   {syncStatus?.syncStatus === "SYNCING" && <Loader2 className="h-3 w-3 animate-spin" />}
@@ -2502,17 +2499,16 @@ function AiInsightsContent() {
                   <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Security Status</span>
                   <Badge
                     variant="outline"
-                    className={`text-[11px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 border ${
-                      secStatus.status === "CRITICAL / BLOCKED"
+                    className={`text-[11px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 border ${secStatus.status === "CRITICAL / BLOCKED"
                         ? "bg-rose-950/60 text-rose-300 border-rose-800/70"
                         : secStatus.status === "HIGH RISK"
-                        ? "bg-amber-950/60 text-amber-300 border-amber-800/70"
-                        : secStatus.status === "PARTIAL EVIDENCE"
-                        ? "bg-sky-950/60 text-sky-300 border-sky-800/70"
-                        : secStatus.status === "WARNINGS"
-                        ? "bg-amber-950/40 text-amber-300 border-amber-800/60"
-                        : "bg-emerald-950/60 text-emerald-300 border-emerald-800/70"
-                    }`}
+                          ? "bg-amber-950/60 text-amber-300 border-amber-800/70"
+                          : secStatus.status === "PARTIAL EVIDENCE"
+                            ? "bg-sky-950/60 text-sky-300 border-sky-800/70"
+                            : secStatus.status === "WARNINGS"
+                              ? "bg-amber-950/40 text-amber-300 border-amber-800/60"
+                              : "bg-emerald-950/60 text-emerald-300 border-emerald-800/70"
+                      }`}
                   >
                     {secStatus.status}
                   </Badge>
@@ -2630,10 +2626,10 @@ function AiInsightsContent() {
         const secStatusText = sec?.critical_count && sec.critical_count > 0
           ? "CRITICAL"
           : sec?.high_count && sec.high_count > 0
-          ? "HIGH"
-          : sec?.evidence_status === "PARTIAL"
-          ? "PARTIAL"
-          : "CLEAN";
+            ? "HIGH"
+            : sec?.evidence_status === "PARTIAL"
+              ? "PARTIAL"
+              : "CLEAN";
         const secretFindingsCount = sec?.findings?.filter((f: any) => f.category === "SECRET" || f.rule_id?.includes("SECRET"))?.length || 0;
         const secRuleMatchesCount = sec?.findings?.length || 0;
 
@@ -2646,8 +2642,8 @@ function AiInsightsContent() {
         const relStatusText = rel?.critical_count && rel.critical_count > 0
           ? `${rel.critical_count} CRIT`
           : rel?.high_count && rel.high_count > 0
-          ? `${rel.high_count} HIGH`
-          : rel?.reliability_status || "PASSED";
+            ? `${rel.high_count} HIGH`
+            : rel?.reliability_status || "PASSED";
 
         // 3. Tests Metrics: Explicit distinction between verified failure & AI recommendations
         const failedRequiredTests = merge?.evidence_summary?.failed_required_tests || 0;
@@ -2657,8 +2653,8 @@ function AiInsightsContent() {
         const testStatusText = failedRequiredTests > 0
           ? `${failedRequiredTests} FAILED`
           : mustRunCount > 0
-          ? `${mustRunCount} MUST RUN`
-          : "PASSING";
+            ? `${mustRunCount} MUST RUN`
+            : "PASSING";
 
         // 4. Dependencies Metrics (Truthful Partial Evidence contract)
         const depStatusText = dependencySecurity?.status || (sec?.evidence_status === "PARTIAL" ? "PARTIAL" : "VERIFIED");
@@ -2714,11 +2710,10 @@ function AiInsightsContent() {
                         setActiveTab("pr");
                         setActiveHealthSection(tab.id as any);
                       }}
-                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
-                        activeHealthSection === tab.id
+                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${activeHealthSection === tab.id
                           ? "bg-zinc-100 text-zinc-950 font-medium"
                           : "text-zinc-400 hover:text-zinc-100"
-                      }`}
+                        }`}
                     >
                       {tab.label}
                     </button>
@@ -2737,11 +2732,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("security");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "security"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "security"
                       ? "border-rose-700/70 bg-rose-950/20"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2749,9 +2743,8 @@ function AiInsightsContent() {
                     </span>
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                   </div>
-                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${
-                    secStatusText === "CRITICAL" ? "text-rose-400" : secStatusText === "HIGH" ? "text-amber-400" : "text-emerald-400"
-                  }`}>
+                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${secStatusText === "CRITICAL" ? "text-rose-400" : secStatusText === "HIGH" ? "text-amber-400" : "text-emerald-400"
+                    }`}>
                     {secStatusText}
                   </div>
                   <div className="text-[10px] font-mono tabular-nums text-zinc-400 flex items-center justify-between pt-0.5">
@@ -2769,11 +2762,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("reliability");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "reliability"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "reliability"
                       ? "border-amber-700/70 bg-amber-950/20"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2798,11 +2790,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("tests");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "tests"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "tests"
                       ? "border-zinc-400 bg-[#1A1A20]"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2810,9 +2801,8 @@ function AiInsightsContent() {
                     </span>
                     <TestTube className="h-3.5 w-3.5 text-zinc-400" />
                   </div>
-                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${
-                    testStatusText.includes("FAILED") ? "text-rose-400" : "text-zinc-100"
-                  }`}>
+                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${testStatusText.includes("FAILED") ? "text-rose-400" : "text-zinc-100"
+                    }`}>
                     {testStatusText}
                   </div>
                   <div className="text-[10px] font-mono tabular-nums text-zinc-400 flex items-center justify-between pt-0.5">
@@ -2828,11 +2818,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("dependencies");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "dependencies"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "dependencies"
                       ? "border-sky-700/70 bg-sky-950/20"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2840,9 +2829,8 @@ function AiInsightsContent() {
                     </span>
                     <Boxes className="h-3.5 w-3.5 text-sky-400" />
                   </div>
-                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${
-                    depStatusText === "PARTIAL" ? "text-sky-300" : "text-emerald-400"
-                  }`}>
+                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${depStatusText === "PARTIAL" ? "text-sky-300" : "text-emerald-400"
+                    }`}>
                     {depStatusText}
                   </div>
                   <div className="text-[10px] font-mono tabular-nums text-zinc-400 flex items-center justify-between pt-0.5">
@@ -2860,11 +2848,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("impact");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "impact"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "impact"
                       ? "border-zinc-400 bg-[#1A1A20]"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2888,11 +2875,10 @@ function AiInsightsContent() {
                     setActiveTab("pr");
                     setActiveHealthSection("merge");
                   }}
-                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${
-                    activeHealthSection === "merge"
+                  className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "merge"
                       ? "border-emerald-700/70 bg-emerald-950/20"
                       : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
@@ -2900,9 +2886,8 @@ function AiInsightsContent() {
                     </span>
                     <GitPullRequest className="h-3.5 w-3.5 text-emerald-400" />
                   </div>
-                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${
-                    mergeDecisionText.includes("BLOCKED") ? "text-rose-400" : mergeDecisionText.includes("WARNING") ? "text-amber-400" : "text-emerald-400"
-                  }`}>
+                  <div className={`text-sm font-semibold font-mono tabular-nums truncate ${mergeDecisionText.includes("BLOCKED") ? "text-rose-400" : mergeDecisionText.includes("WARNING") ? "text-amber-400" : "text-emerald-400"
+                    }`}>
                     {mergeDecisionText.replace(/_/g, " ")}
                   </div>
                   <div className="text-[10px] font-mono tabular-nums text-zinc-400 flex items-center justify-between pt-0.5">
@@ -3087,95 +3072,86 @@ function AiInsightsContent() {
       <div className="flex items-center gap-1.5 border-b border-[#1C1C21] pb-2.5 overflow-x-auto">
         <button
           onClick={() => setActiveTab("pr")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "pr"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "pr"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <GitPullRequest className="h-3.5 w-3.5" />
           Automatic PR Intelligence
         </button>
         <button
           onClick={() => setActiveTab("search")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "search"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "search"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <Search className="h-3.5 w-3.5" />
           Semantic Vector Search (pgvector)
         </button>
         <button
           onClick={() => setActiveTab("impact")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "impact"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "impact"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <Network className="h-3.5 w-3.5" />
           AST Call Graph Blast Radius
         </button>
         <button
           onClick={() => setActiveTab("dependencies")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "dependencies"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "dependencies"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <Share2 className="h-3.5 w-3.5" />
           Cross-Repository Topology
         </button>
         <button
           onClick={() => setActiveTab("remediation")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "remediation"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "remediation"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <Sliders className="h-3.5 w-3.5" />
           Controlled Remediation
           {localActions.length > 0 && (
-            <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${
-              activeTab === "remediation"
+            <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${activeTab === "remediation"
                 ? "bg-zinc-900/15 text-zinc-950"
                 : "bg-[#141418] text-zinc-300 border border-[#26262C]"
-            }`}>
+              }`}>
               {localActions.length}
             </span>
           )}
         </button>
         <button
           onClick={() => setActiveTab("autodocs")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "autodocs"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "autodocs"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <BookOpen className="h-3.5 w-3.5" />
           System Design & Auto-Docs
           {latestDocs.length > 0 && (
-            <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${
-              activeTab === "autodocs"
+            <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${activeTab === "autodocs"
                 ? "bg-zinc-900/15 text-zinc-950"
                 : "bg-[#141418] text-zinc-300 border border-[#26262C]"
-            }`}>
+              }`}>
               {latestDocs.length}
             </span>
           )}
         </button>
         <button
           onClick={() => setActiveTab("commitguard")}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-            activeTab === "commitguard"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "commitguard"
               ? "bg-zinc-100 text-zinc-950"
               : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
-          }`}
+            }`}
         >
           <ShieldAlert className="h-3.5 w-3.5" />
           Commit Push Guard
@@ -3299,13 +3275,12 @@ function AiInsightsContent() {
                             <FileCode className="h-3 w-3 text-zinc-500" />
                             <span className="truncate max-w-xs">{file.filename}</span>
                             <span
-                              className={`text-[9px] px-1 rounded uppercase font-semibold ${
-                                file.status === "added"
+                              className={`text-[9px] px-1 rounded uppercase font-semibold ${file.status === "added"
                                   ? "text-emerald-400 bg-emerald-950/50"
                                   : file.status === "removed"
-                                  ? "text-rose-400 bg-rose-950/50"
-                                  : "text-amber-400 bg-amber-950/50"
-                              }`}
+                                    ? "text-rose-400 bg-rose-950/50"
+                                    : "text-amber-400 bg-amber-950/50"
+                                }`}
                             >
                               {file.status}
                             </span>
@@ -3382,51 +3357,46 @@ function AiInsightsContent() {
               </div>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px] font-mono">
                 <div
-                  className={`p-2 rounded-md border flex items-center gap-1.5 ${
-                    lifecycleStep === "fetching"
+                  className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "fetching"
                       ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
                       : "border-[#1C1C21] bg-[#141418] text-zinc-500"
-                  }`}
+                    }`}
                 >
                   <GitPullRequest className="h-3 w-3 shrink-0" />
                   <span>1. Authoritative PR</span>
                 </div>
                 <div
-                  className={`p-2 rounded-md border flex items-center gap-1.5 ${
-                    lifecycleStep === "deriving"
+                  className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "deriving"
                       ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
                       : "border-[#1C1C21] bg-[#141418] text-zinc-500"
-                  }`}
+                    }`}
                 >
                   <Code2 className="h-3 w-3 shrink-0" />
                   <span>2. Tree-sitter AST</span>
                 </div>
                 <div
-                  className={`p-2 rounded-md border flex items-center gap-1.5 ${
-                    lifecycleStep === "indexing"
+                  className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "indexing"
                       ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
                       : "border-[#1C1C21] bg-[#141418] text-zinc-500"
-                  }`}
+                    }`}
                 >
                   <Database className="h-3 w-3 shrink-0" />
                   <span>3. Durable Indexing</span>
                 </div>
                 <div
-                  className={`p-2 rounded-md border flex items-center gap-1.5 ${
-                    lifecycleStep === "graph"
+                  className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "graph"
                       ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
                       : "border-[#1C1C21] bg-[#141418] text-zinc-500"
-                  }`}
+                    }`}
                 >
                   <Network className="h-3 w-3 shrink-0" />
                   <span>4. Graph CTE</span>
                 </div>
                 <div
-                  className={`p-2 rounded-md border flex items-center gap-1.5 ${
-                    lifecycleStep === "reasoning"
+                  className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "reasoning"
                       ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
                       : "border-[#1C1C21] bg-[#141418] text-zinc-500"
-                  }`}
+                    }`}
                 >
                   <Cpu className="h-3 w-3 shrink-0" />
                   <span>5. Gemini Reasoning</span>
@@ -3487,15 +3457,14 @@ function AiInsightsContent() {
                       {/* Overall Risk Badge */}
                       <Badge
                         variant="outline"
-                        className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 uppercase tracking-wider border ${
-                          prAnalysisResult.risk_level === "LOW"
+                        className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 uppercase tracking-wider border ${prAnalysisResult.risk_level === "LOW"
                             ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
                             : prAnalysisResult.risk_level === "MEDIUM"
-                            ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                            : prAnalysisResult.risk_level === "HIGH"
-                            ? "bg-orange-950/30 text-orange-400 border-orange-900/60"
-                            : "bg-rose-950/30 text-rose-400 border-rose-900/60"
-                        }`}
+                              ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                              : prAnalysisResult.risk_level === "HIGH"
+                                ? "bg-orange-950/30 text-orange-400 border-orange-900/60"
+                                : "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                          }`}
                       >
                         Risk: {prAnalysisResult.risk_level}
                       </Badge>
@@ -3515,13 +3484,12 @@ function AiInsightsContent() {
                       {/* Evidence Confidence */}
                       <Badge
                         variant="outline"
-                        className={`text-[11px] font-mono px-2 py-0.5 ${
-                          prAnalysisResult.confidence === "HIGH"
+                        className={`text-[11px] font-mono px-2 py-0.5 ${prAnalysisResult.confidence === "HIGH"
                             ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                             : prAnalysisResult.confidence === "MEDIUM"
-                            ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                            : "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                        }`}
+                              ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                              : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                          }`}
                         title={prAnalysisResult.impact_metadata?.confidence_reason}
                       >
                         Confidence: {prAnalysisResult.confidence}
@@ -3536,8 +3504,8 @@ function AiInsightsContent() {
                           {prAnalysisResult.provider === "GROQ"
                             ? "Groq Cloud"
                             : prAnalysisResult.provider === "GEMINI"
-                            ? "Google Gemini"
-                            : prAnalysisResult.provider}
+                              ? "Google Gemini"
+                              : prAnalysisResult.provider}
                         </span>
                       </Badge>
                       {prAnalysisResult.fallback_used ? (
@@ -3657,13 +3625,12 @@ function AiInsightsContent() {
                             <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Readiness Score:</span>
                             <div className="flex items-baseline gap-1 font-mono tabular-nums">
                               <span
-                                className={`text-lg font-semibold ${
-                                  prAnalysisResult.merge_readiness.readiness_score >= 80
+                                className={`text-lg font-semibold ${prAnalysisResult.merge_readiness.readiness_score >= 80
                                     ? "text-emerald-400"
                                     : prAnalysisResult.merge_readiness.readiness_score >= 50
-                                    ? "text-amber-400"
-                                    : "text-rose-400"
-                                }`}
+                                      ? "text-amber-400"
+                                      : "text-rose-400"
+                                  }`}
                               >
                                 {typeof prAnalysisResult.merge_readiness.readiness_score === "number"
                                   ? prAnalysisResult.merge_readiness.readiness_score.toFixed(1)
@@ -3871,15 +3838,14 @@ function AiInsightsContent() {
                           <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
                             <span className="text-[11px] uppercase text-zinc-500">Final Risk:</span>
                             <span
-                              className={`text-lg font-semibold ${
-                                (prAnalysisResult.unified_risk.final_risk ?? 0) >= 75
+                              className={`text-lg font-semibold ${(prAnalysisResult.unified_risk.final_risk ?? 0) >= 75
                                   ? "text-rose-400"
                                   : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 50
-                                  ? "text-amber-400"
-                                  : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 25
-                                  ? "text-amber-300"
-                                  : "text-emerald-400"
-                              }`}
+                                    ? "text-amber-400"
+                                    : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 25
+                                      ? "text-amber-300"
+                                      : "text-emerald-400"
+                                }`}
                             >
                               {(prAnalysisResult.unified_risk.final_risk ?? 0).toFixed(1)}
                             </span>
@@ -3887,15 +3853,14 @@ function AiInsightsContent() {
                           </div>
                           <Badge
                             variant="outline"
-                            className={`font-mono text-[10px] px-2 py-0.5 ${
-                              prAnalysisResult.unified_risk.final_risk_level === "CRITICAL"
+                            className={`font-mono text-[10px] px-2 py-0.5 ${prAnalysisResult.unified_risk.final_risk_level === "CRITICAL"
                                 ? "text-rose-400 border-rose-900/60 bg-rose-950/30"
                                 : prAnalysisResult.unified_risk.final_risk_level === "HIGH"
-                                ? "text-amber-400 border-amber-900/60 bg-amber-950/30"
-                                : prAnalysisResult.unified_risk.final_risk_level === "MEDIUM"
-                                ? "text-amber-300 border-amber-900/50 bg-amber-950/20"
-                                : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                            }`}
+                                  ? "text-amber-400 border-amber-900/60 bg-amber-950/30"
+                                  : prAnalysisResult.unified_risk.final_risk_level === "MEDIUM"
+                                    ? "text-amber-300 border-amber-900/50 bg-amber-950/20"
+                                    : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                              }`}
                           >
                             {prAnalysisResult.unified_risk.final_risk_level}
                           </Badge>
@@ -4071,25 +4036,23 @@ function AiInsightsContent() {
                           {prAnalysisResult.security_assessment.findings.map((f, fIdx) => (
                             <div
                               key={fIdx}
-                              className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${
-                                f.severity === "CRITICAL"
+                              className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${f.severity === "CRITICAL"
                                   ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
                                   : f.severity === "HIGH"
-                                  ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
-                                  : "border-[#1C1C21] bg-[#0E0E11]"
-                              }`}
+                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
+                                    : "border-[#1C1C21] bg-[#0E0E11]"
+                                }`}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <Badge
                                     variant={f.severity === "CRITICAL" ? "destructive" : "outline"}
-                                    className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${
-                                      f.severity === "HIGH"
+                                    className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${f.severity === "HIGH"
                                         ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
                                         : f.severity === "MEDIUM"
-                                        ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
-                                        : ""
-                                    }`}
+                                          ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
+                                          : ""
+                                      }`}
                                   >
                                     {f.severity}
                                   </Badge>
@@ -4235,25 +4198,23 @@ function AiInsightsContent() {
                           {prAnalysisResult.reliability_assessment.findings.map((rf, rIdx) => (
                             <div
                               key={rIdx}
-                              className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${
-                                rf.severity === "CRITICAL"
+                              className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${rf.severity === "CRITICAL"
                                   ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
                                   : rf.severity === "HIGH"
-                                  ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
-                                  : "border-[#1C1C21] bg-[#0E0E11]"
-                              }`}
+                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
+                                    : "border-[#1C1C21] bg-[#0E0E11]"
+                                }`}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <Badge
                                     variant={rf.severity === "CRITICAL" ? "destructive" : "outline"}
-                                    className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${
-                                      rf.severity === "HIGH"
+                                    className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${rf.severity === "HIGH"
                                         ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
                                         : rf.severity === "MEDIUM"
-                                        ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
-                                        : ""
-                                    }`}
+                                          ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
+                                          : ""
+                                      }`}
                                   >
                                     {rf.severity}
                                   </Badge>
@@ -4370,13 +4331,12 @@ function AiInsightsContent() {
                               <span className="font-medium text-zinc-200">{rf.factor || rf.name}</span>
                               <Badge
                                 variant="outline"
-                                className={`text-[10px] font-mono tabular-nums shrink-0 ${
-                                  (rf.points ?? rf.score ?? 0) > 10
+                                className={`text-[10px] font-mono tabular-nums shrink-0 ${(rf.points ?? rf.score ?? 0) > 10
                                     ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
                                     : (rf.points ?? rf.score ?? 0) > 0
-                                    ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                    : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                }`}
+                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                      : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                  }`}
                               >
                                 +{(rf.points ?? rf.score ?? 0)} pts
                               </Badge>
@@ -4540,13 +4500,12 @@ function AiInsightsContent() {
                           </span>
                           <Badge
                             variant="outline"
-                            className={`text-[11px] font-mono font-semibold px-2 py-0.5 border ${
-                              prAnalysisResult.impact_metadata.distributed_impact.contract_status === "COMPATIBLE"
+                            className={`text-[11px] font-mono font-semibold px-2 py-0.5 border ${prAnalysisResult.impact_metadata.distributed_impact.contract_status === "COMPATIBLE"
                                 ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
                                 : prAnalysisResult.impact_metadata.distributed_impact.contract_status === "POTENTIALLY_BREAKING"
-                                ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                                : "bg-rose-950/30 text-rose-400 border-rose-900/60"
-                            }`}
+                                  ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                                  : "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                              }`}
                           >
                             Contract: {prAnalysisResult.impact_metadata.distributed_impact.contract_status}
                           </Badge>
@@ -4614,7 +4573,7 @@ function AiInsightsContent() {
                         </div>
 
                         {prAnalysisResult.impact_metadata.distributed_impact.downstream_impacts &&
-                        prAnalysisResult.impact_metadata.distributed_impact.downstream_impacts.length > 0 ? (
+                          prAnalysisResult.impact_metadata.distributed_impact.downstream_impacts.length > 0 ? (
                           <div className="space-y-2 max-h-64 overflow-y-auto">
                             {prAnalysisResult.impact_metadata.distributed_impact.downstream_impacts.map((dep, dIdx) => (
                               <div
@@ -4631,13 +4590,12 @@ function AiInsightsContent() {
                                     </Badge>
                                     <Badge
                                       variant="outline"
-                                      className={`text-[10px] font-mono ${
-                                        (dep.confidence || (dep as any).dependency_confidence) === "HIGH"
+                                      className={`text-[10px] font-mono ${(dep.confidence || (dep as any).dependency_confidence) === "HIGH"
                                           ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                           : (dep.confidence || (dep as any).dependency_confidence) === "MEDIUM"
-                                          ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                          : "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                      }`}
+                                            ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                            : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                        }`}
                                     >
                                       Confidence: {dep.confidence || (dep as any).dependency_confidence || "LOW"}
                                     </Badge>
@@ -4647,13 +4605,12 @@ function AiInsightsContent() {
                                     <span className="text-[11px] text-zinc-500">Downstream CI:</span>
                                     <Badge
                                       variant="outline"
-                                      className={`text-[10px] font-semibold ${
-                                        (dep.downstream_ci_status || (dep as any).ci_status) === "PASS" || (dep.downstream_ci_status || (dep as any).ci_status) === "PASSED"
+                                      className={`text-[10px] font-semibold ${(dep.downstream_ci_status || (dep as any).ci_status) === "PASS" || (dep.downstream_ci_status || (dep as any).ci_status) === "PASSED"
                                           ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                           : (dep.downstream_ci_status || (dep as any).ci_status) === "FAIL" || (dep.downstream_ci_status || (dep as any).ci_status) === "FAILED"
-                                          ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                          : "text-zinc-400 border-[#26262C] bg-[#141418]"
-                                      }`}
+                                            ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                            : "text-zinc-400 border-[#26262C] bg-[#141418]"
+                                        }`}
                                     >
                                       {dep.downstream_ci_status || (dep as any).ci_status || "NOT_FOUND"}
                                     </Badge>
@@ -4761,10 +4718,10 @@ function AiInsightsContent() {
                       testBucketFilter === "MUST_RUN"
                         ? mustRunList
                         : testBucketFilter === "SHOULD_RUN"
-                        ? shouldRunList
-                        : testBucketFilter === "OPTIONAL"
-                        ? optionalList
-                        : [...mustRunList, ...shouldRunList, ...optionalList];
+                          ? shouldRunList
+                          : testBucketFilter === "OPTIONAL"
+                            ? optionalList
+                            : [...mustRunList, ...shouldRunList, ...optionalList];
 
                     const coverageAvailable = strategy?.coverage_summary?.coverage_available;
                     const coverageMech = strategy?.coverage_summary?.coverage_mechanism || "STATIC_AST";
@@ -4801,11 +4758,10 @@ function AiInsightsContent() {
                             {/* Coverage Mechanism Badge */}
                             <Badge
                               variant="outline"
-                              className={`text-[11px] font-mono px-2.5 py-0.5 flex items-center gap-1.5 ${
-                                coverageAvailable
+                              className={`text-[11px] font-mono px-2.5 py-0.5 flex items-center gap-1.5 ${coverageAvailable
                                   ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
                                   : "bg-[#0E0E11] text-zinc-300 border-[#26262C]"
-                              }`}
+                                }`}
                             >
                               {coverageAvailable ? (
                                 <>
@@ -4823,13 +4779,12 @@ function AiInsightsContent() {
                             {/* Overall Test Strategy Confidence */}
                             <Badge
                               variant="outline"
-                              className={`text-[11px] font-mono px-2.5 py-0.5 ${
-                                overallConf === "HIGH"
+                              className={`text-[11px] font-mono px-2.5 py-0.5 ${overallConf === "HIGH"
                                   ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
                                   : overallConf === "MEDIUM"
-                                  ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
-                                  : "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                              }`}
+                                    ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
+                                    : "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                                }`}
                               title={strategy?.confidence_rationale}
                             >
                               Confidence: {overallConf}
@@ -4843,11 +4798,10 @@ function AiInsightsContent() {
                           <button
                             type="button"
                             onClick={() => setTestBucketFilter("MUST_RUN")}
-                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${
-                              testBucketFilter === "MUST_RUN"
+                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "MUST_RUN"
                                 ? "border-rose-700/70 bg-rose-950/20"
                                 : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-semibold text-rose-300 uppercase flex items-center gap-1.5">
@@ -4865,11 +4819,10 @@ function AiInsightsContent() {
                           <button
                             type="button"
                             onClick={() => setTestBucketFilter("SHOULD_RUN")}
-                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${
-                              testBucketFilter === "SHOULD_RUN"
+                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "SHOULD_RUN"
                                 ? "border-amber-700/70 bg-amber-950/20"
                                 : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-semibold text-amber-300 uppercase flex items-center gap-1.5">
@@ -4887,11 +4840,10 @@ function AiInsightsContent() {
                           <button
                             type="button"
                             onClick={() => setTestBucketFilter("OPTIONAL")}
-                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${
-                              testBucketFilter === "OPTIONAL"
+                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "OPTIONAL"
                                 ? "border-sky-700/70 bg-sky-950/20"
                                 : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-semibold text-sky-300 uppercase flex items-center gap-1.5">
@@ -4909,11 +4861,10 @@ function AiInsightsContent() {
                           <button
                             type="button"
                             onClick={() => setTestBucketFilter("ALL")}
-                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${
-                              testBucketFilter === "ALL"
+                            className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "ALL"
                                 ? "border-zinc-400 bg-[#1A1A20]"
                                 : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="text-[11px] font-semibold text-zinc-200 uppercase flex items-center gap-1.5">
@@ -4978,13 +4929,12 @@ function AiInsightsContent() {
                                       {/* Bucket Badge */}
                                       <Badge
                                         variant="outline"
-                                        className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${
-                                          rec.priority_bucket === "MUST_RUN"
+                                        className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${rec.priority_bucket === "MUST_RUN"
                                             ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
                                             : rec.priority_bucket === "SHOULD_RUN"
-                                            ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
-                                            : "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                        }`}
+                                              ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
+                                              : "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                          }`}
                                       >
                                         {rec.priority_bucket}
                                       </Badge>
@@ -5002,13 +4952,12 @@ function AiInsightsContent() {
                                       {/* Confidence */}
                                       <Badge
                                         variant="outline"
-                                        className={`text-[10px] font-mono ${
-                                          rec.confidence === "HIGH"
+                                        className={`text-[10px] font-mono ${rec.confidence === "HIGH"
                                             ? "text-emerald-400 border-emerald-900/60"
                                             : rec.confidence === "MEDIUM"
-                                            ? "text-sky-400 border-sky-900/60"
-                                            : "text-amber-400 border-amber-900/60"
-                                        }`}
+                                              ? "text-sky-400 border-sky-900/60"
+                                              : "text-amber-400 border-amber-900/60"
+                                          }`}
                                       >
                                         {rec.confidence}
                                       </Badge>
@@ -5041,13 +4990,12 @@ function AiInsightsContent() {
                                         <Badge
                                           key={sIdx}
                                           variant="outline"
-                                          className={`text-[9px] uppercase ${
-                                            src === "RUNTIME"
+                                          className={`text-[9px] uppercase ${src === "RUNTIME"
                                               ? "text-emerald-400 border-emerald-900/60"
                                               : src === "HISTORICAL"
-                                              ? "text-amber-400 border-amber-900/60"
-                                              : "text-zinc-300 border-[#26262C]"
-                                          }`}
+                                                ? "text-amber-400 border-amber-900/60"
+                                                : "text-zinc-300 border-[#26262C]"
+                                            }`}
                                         >
                                           {src}
                                         </Badge>
@@ -5107,19 +5055,22 @@ function AiInsightsContent() {
                                     {strategy.runtime_evidence.slice(0, 5).map((run: any, rIdx: number) => (
                                       <div key={rIdx} className="flex items-center justify-between p-1.5 rounded bg-[#141418] border border-[#1C1C21]">
                                         <span className="text-zinc-300 truncate max-w-[180px]">
-                                          {run.workflow || `Run #${run.workflow_run_id || rIdx + 1}`}
+                                          {run.run_number || run.runNumber
+                                            ? `#${run.run_number ?? run.runNumber}${run.workflow ? ` · ${run.workflow}` : ""}`
+                                            : run.workflow || `Run ${run.workflow_run_id ? `WF-${String(run.workflow_run_id).slice(-6)}` : rIdx + 1}`}
                                         </span>
                                         <Badge
                                           variant="outline"
-                                          className={`text-[9px] ${
-                                            run.conclusion === "success"
+                                          className={`text-[9px] ${run.conclusion === "success"
                                               ? "text-emerald-400 border-emerald-900/60"
                                               : run.conclusion === "failure"
-                                              ? "text-rose-400 border-rose-900/60"
-                                              : "text-zinc-400 border-[#26262C]"
-                                          }`}
+                                                ? "text-rose-400 border-rose-900/60"
+                                                : run.conclusion === "cancelled"
+                                                  ? "text-amber-400 border-amber-900/60"
+                                                  : "text-zinc-400 border-[#26262C]"
+                                            }`}
                                         >
-                                          {run.conclusion || run.status || "COMPLETED"}
+                                          {run.conclusion || run.status || "UNVERIFIED"}
                                         </Badge>
                                       </div>
                                     ))}
@@ -5322,11 +5273,10 @@ function AiInsightsContent() {
                             <button
                               key={sev}
                               onClick={() => setFindingSeverityFilter(sev)}
-                              className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums transition-colors flex items-center gap-1 ${
-                                findingSeverityFilter === sev
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums transition-colors flex items-center gap-1 ${findingSeverityFilter === sev
                                   ? "bg-zinc-100 text-zinc-950 font-semibold"
                                   : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
-                              }`}
+                                }`}
                             >
                               <span>{sev}</span>
                               <span className="text-[9px] opacity-75">({count})</span>
@@ -5356,13 +5306,12 @@ function AiInsightsContent() {
                             {filtered.map((finding, fIdx) => (
                               <div
                                 key={finding.id || fIdx}
-                                className={`rounded-md border p-4 space-y-3 transition-colors ${
-                                  finding.severity === "CRITICAL"
+                                className={`rounded-md border p-4 space-y-3 transition-colors ${finding.severity === "CRITICAL"
                                     ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#141418]"
                                     : finding.severity === "HIGH"
-                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#141418]"
-                                    : "border-[#26262C] bg-[#141418]"
-                                }`}
+                                      ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#141418]"
+                                      : "border-[#26262C] bg-[#141418]"
+                                  }`}
                               >
                                 {/* Header: Title, Severity, Observed/Inferred, Category */}
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -5370,17 +5319,16 @@ function AiInsightsContent() {
                                     {/* Severity Badge */}
                                     <Badge
                                       variant="outline"
-                                      className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${
-                                        finding.severity === "CRITICAL"
+                                      className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${finding.severity === "CRITICAL"
                                           ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
                                           : finding.severity === "HIGH"
-                                          ? "text-orange-400 border-orange-900/60 bg-orange-950/20"
-                                          : finding.severity === "MEDIUM"
-                                          ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                          : finding.severity === "LOW"
-                                          ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                          : "text-zinc-400 border-[#26262C] bg-[#0E0E11]"
-                                      }`}
+                                            ? "text-orange-400 border-orange-900/60 bg-orange-950/20"
+                                            : finding.severity === "MEDIUM"
+                                              ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                              : finding.severity === "LOW"
+                                                ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                                : "text-zinc-400 border-[#26262C] bg-[#0E0E11]"
+                                        }`}
                                     >
                                       {finding.severity}
                                     </Badge>
@@ -5388,11 +5336,10 @@ function AiInsightsContent() {
                                     {/* Finding Type (DETERMINISTIC vs AI EXPLANATION) */}
                                     <Badge
                                       variant="outline"
-                                      className={`text-[9px] font-mono uppercase tracking-wider flex items-center gap-1 ${
-                                        finding.finding_type === "OBSERVED"
+                                      className={`text-[9px] font-mono uppercase tracking-wider flex items-center gap-1 ${finding.finding_type === "OBSERVED"
                                           ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                           : "text-sky-300 border-sky-900/60 bg-sky-950/20"
-                                      }`}
+                                        }`}
                                     >
                                       {finding.finding_type === "OBSERVED" ? (
                                         <>
@@ -5527,11 +5474,10 @@ function AiInsightsContent() {
                             <button
                               key={filter}
                               onClick={() => setProvenanceFilter(filter)}
-                              className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
-                                provenanceFilter === filter
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${provenanceFilter === filter
                                   ? "bg-zinc-100 text-zinc-950 font-semibold"
                                   : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
-                              }`}
+                                }`}
                             >
                               {filter}
                             </button>
@@ -5549,19 +5495,18 @@ function AiInsightsContent() {
                               <div className="flex items-center gap-2">
                                 <Badge
                                   variant="outline"
-                                  className={`text-[9px] font-semibold ${
-                                    chunk.source === "PR_DIFF"
+                                  className={`text-[9px] font-semibold ${chunk.source === "PR_DIFF"
                                       ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                       : chunk.source === "GRAPH"
-                                      ? "text-sky-300 border-sky-900/60 bg-sky-950/20"
-                                      : chunk.source === "TEST"
-                                      ? "text-amber-300 border-amber-900/60 bg-amber-950/20"
-                                      : chunk.source === "HISTORY"
-                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                      : chunk.source === "SYNC_STATE"
-                                      ? "text-cyan-400 border-cyan-900/60 bg-cyan-950/20"
-                                      : "text-zinc-300 border-[#26262C] bg-[#141418]"
-                                  }`}
+                                        ? "text-sky-300 border-sky-900/60 bg-sky-950/20"
+                                        : chunk.source === "TEST"
+                                          ? "text-amber-300 border-amber-900/60 bg-amber-950/20"
+                                          : chunk.source === "HISTORY"
+                                            ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                            : chunk.source === "SYNC_STATE"
+                                              ? "text-cyan-400 border-cyan-900/60 bg-cyan-950/20"
+                                              : "text-zinc-300 border-[#26262C] bg-[#141418]"
+                                    }`}
                                 >
                                   {chunk.source || "VECTOR"}
                                 </Badge>
@@ -5843,11 +5788,10 @@ function AiInsightsContent() {
                     <button
                       key={conf}
                       onClick={() => setDependencyFilterConfidence(conf)}
-                      className={`px-2.5 py-1 rounded text-[10px] font-mono transition-colors ${
-                        dependencyFilterConfidence === conf
+                      className={`px-2.5 py-1 rounded text-[10px] font-mono transition-colors ${dependencyFilterConfidence === conf
                           ? "bg-zinc-100 text-zinc-950 font-semibold"
                           : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
-                      }`}
+                        }`}
                     >
                       {conf}
                     </button>
@@ -5892,13 +5836,12 @@ function AiInsightsContent() {
                             </Badge>
                             <Badge
                               variant="outline"
-                              className={`text-[10px] font-mono ${
-                                dep.confidence === "HIGH"
+                              className={`text-[10px] font-mono ${dep.confidence === "HIGH"
                                   ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                   : dep.confidence === "MEDIUM"
-                                  ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                  : "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                              }`}
+                                    ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                    : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                }`}
                             >
                               Confidence: {dep.confidence}
                             </Badge>
@@ -5997,11 +5940,10 @@ function AiInsightsContent() {
                 <button
                   key={st}
                   onClick={() => setActionStatusFilter(st)}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${
-                    actionStatusFilter === st
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${actionStatusFilter === st
                       ? "bg-zinc-100 text-zinc-950 font-semibold"
                       : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   {st}
                 </button>
@@ -6014,11 +5956,10 @@ function AiInsightsContent() {
                 <button
                   key={tp}
                   onClick={() => setActionTypeFilter(tp)}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${
-                    actionTypeFilter === tp
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${actionTypeFilter === tp
                       ? "bg-zinc-100 text-zinc-950 font-semibold"
                       : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
-                  }`}
+                    }`}
                 >
                   {tp === "ALL" ? "ALL TYPES" : tp.replace("FIX_", "")}
                 </button>
@@ -6037,13 +5978,12 @@ function AiInsightsContent() {
           {/* Remediation Feedback Alert */}
           {remediationFeedback && (
             <div
-              className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${
-                remediationFeedback.type === "success"
+              className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${remediationFeedback.type === "success"
                   ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
                   : remediationFeedback.type === "error"
-                  ? "bg-rose-950/20 border-rose-900/60 text-rose-200"
-                  : "bg-amber-950/20 border-amber-900/60 text-amber-200"
-              }`}
+                    ? "bg-rose-950/20 border-rose-900/60 text-rose-200"
+                    : "bg-amber-950/20 border-amber-900/60 text-amber-200"
+                }`}
             >
               <div className="flex items-center gap-2">
                 {remediationFeedback.type === "success" ? (
@@ -6086,28 +6026,26 @@ function AiInsightsContent() {
                         <div
                           key={action.action_id}
                           onClick={() => setSelectedActionId(action.action_id)}
-                          className={`p-4 rounded-lg border transition-colors cursor-pointer space-y-2.5 ${
-                            isSelected
+                          className={`p-4 rounded-lg border transition-colors cursor-pointer space-y-2.5 ${isSelected
                               ? "border-zinc-400 bg-[#141418]"
                               : "border-[#1C1C21] bg-[#0E0E11] hover:bg-[#141418]/60 hover:border-[#26262C]"
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {/* Action Type Badge */}
                               <Badge
                                 variant="outline"
-                                className={`text-[10px] font-mono font-semibold ${
-                                  action.action_type === "FIX_SECURITY"
+                                className={`text-[10px] font-mono font-semibold ${action.action_type === "FIX_SECURITY"
                                     ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
                                     : action.action_type === "FIX_RELIABILITY"
-                                    ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
-                                    : action.action_type === "ADD_TEST" || action.action_type === "RUN_TEST"
-                                    ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                    : action.action_type === "UPDATE_API_CONTRACT"
-                                    ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                    : "bg-[#141418] text-zinc-300 border-[#26262C]"
-                                }`}
+                                      ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
+                                      : action.action_type === "ADD_TEST" || action.action_type === "RUN_TEST"
+                                        ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                        : action.action_type === "UPDATE_API_CONTRACT"
+                                          ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                          : "bg-[#141418] text-zinc-300 border-[#26262C]"
+                                  }`}
                               >
                                 {action.action_type}
                               </Badge>
@@ -6115,15 +6053,14 @@ function AiInsightsContent() {
                               {/* Severity Badge */}
                               <Badge
                                 variant="outline"
-                                className={`text-[9px] font-mono ${
-                                  action.severity === "CRITICAL"
+                                className={`text-[9px] font-mono ${action.severity === "CRITICAL"
                                     ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
                                     : action.severity === "HIGH"
-                                    ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                    : action.severity === "MEDIUM"
-                                    ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
-                                    : "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                }`}
+                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                      : action.severity === "MEDIUM"
+                                        ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
+                                        : "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                  }`}
                               >
                                 {action.severity}
                               </Badge>
@@ -6132,15 +6069,14 @@ function AiInsightsContent() {
                             {/* Status Badge */}
                             <Badge
                               variant="outline"
-                              className={`text-[10px] font-mono font-semibold ${
-                                action.status === "APPROVED"
+                              className={`text-[10px] font-mono font-semibold ${action.status === "APPROVED"
                                   ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
                                   : action.status === "PROPOSED"
-                                  ? "bg-amber-950/25 text-amber-300 border-amber-900/60"
-                                  : action.status === "APPLIED"
-                                  ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                  : "bg-rose-950/30 text-rose-300 border-rose-900/60"
-                              }`}
+                                    ? "bg-amber-950/25 text-amber-300 border-amber-900/60"
+                                    : action.status === "APPLIED"
+                                      ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                      : "bg-rose-950/30 text-rose-300 border-rose-900/60"
+                                }`}
                             >
                               {action.status}
                             </Badge>
@@ -6233,13 +6169,12 @@ function AiInsightsContent() {
                                 </Badge>
                                 <Badge
                                   variant="outline"
-                                  className={`text-[10px] font-mono ${
-                                    currentAction.status === "APPROVED"
+                                  className={`text-[10px] font-mono ${currentAction.status === "APPROVED"
                                       ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                       : currentAction.status === "PROPOSED"
-                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                      : "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                  }`}
+                                        ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                        : "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                    }`}
                                 >
                                   Status: {currentAction.status}
                                 </Badge>
@@ -6477,11 +6412,10 @@ function AiInsightsContent() {
                             {/* Validation Result Box */}
                             {validationResult && (
                               <div
-                                className={`p-3 rounded-md border text-xs font-mono space-y-1.5 ${
-                                  validationResult.valid
+                                className={`p-3 rounded-md border text-xs font-mono space-y-1.5 ${validationResult.valid
                                     ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
                                     : "bg-rose-950/20 border-rose-900/60 text-rose-200"
-                                }`}
+                                  }`}
                               >
                                 <div className="flex items-center justify-between">
                                   <span className="font-semibold flex items-center gap-1.5">
@@ -6620,15 +6554,14 @@ function AiInsightsContent() {
                                 <div className="flex items-center gap-2">
                                   <Badge
                                     variant="outline"
-                                    className={`text-[9px] font-semibold ${
-                                      ev.event_type === "APPROVED"
+                                    className={`text-[9px] font-semibold ${ev.event_type === "APPROVED"
                                         ? "text-emerald-400 border-emerald-900/60"
                                         : ev.event_type === "REJECTED"
-                                        ? "text-rose-400 border-rose-900/60"
-                                        : ev.event_type === "VALIDATED"
-                                        ? "text-sky-400 border-sky-900/60"
-                                        : "text-zinc-300 border-[#26262C]"
-                                    }`}
+                                          ? "text-rose-400 border-rose-900/60"
+                                          : ev.event_type === "VALIDATED"
+                                            ? "text-sky-400 border-sky-900/60"
+                                            : "text-zinc-300 border-[#26262C]"
+                                      }`}
                                   >
                                     {ev.event_type}
                                   </Badge>
@@ -6805,25 +6738,23 @@ function AiInsightsContent() {
                       <div className="flex items-start justify-between gap-2">
                         <Badge
                           variant="outline"
-                          className={`text-[10px] font-mono uppercase ${
-                            isSystemDesign
+                          className={`text-[10px] font-mono uppercase ${isSystemDesign
                               ? "border-[#26262C] text-zinc-200 bg-[#141418]"
                               : "border-sky-900/60 text-sky-300 bg-sky-950/20"
-                          }`}
+                            }`}
                         >
                           {doc.doc_type}
                         </Badge>
                         <Badge
                           variant="outline"
-                          className={`text-[10px] font-mono ${
-                            isApplied
+                          className={`text-[10px] font-mono ${isApplied
                               ? "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
                               : isApproved
-                              ? "border-sky-900/60 text-sky-300 bg-sky-950/20"
-                              : isStale
-                              ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                              : "border-[#26262C] text-zinc-400"
-                          }`}
+                                ? "border-sky-900/60 text-sky-300 bg-sky-950/20"
+                                : isStale
+                                  ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                                  : "border-[#26262C] text-zinc-400"
+                            }`}
                         >
                           {doc.status}
                         </Badge>
@@ -7084,13 +7015,12 @@ function AiInsightsContent() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <Badge
                               variant="outline"
-                              className={`text-[10px] font-mono font-semibold uppercase ${
-                                isCritical
+                              className={`text-[10px] font-mono font-semibold uppercase ${isCritical
                                   ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
                                   : isWarning
-                                  ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                                  : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
-                              }`}
+                                    ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                                    : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
+                                }`}
                             >
                               {report.status}
                             </Badge>
@@ -7289,13 +7219,12 @@ function AiInsightsContent() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge
                     variant="outline"
-                    className={`text-[10px] font-mono font-semibold uppercase ${
-                      selectedCommitReport.status === "CRITICAL_ALERT"
+                    className={`text-[10px] font-mono font-semibold uppercase ${selectedCommitReport.status === "CRITICAL_ALERT"
                         ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
                         : selectedCommitReport.status === "WARNING"
-                        ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                        : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
-                    }`}
+                          ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                          : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
+                      }`}
                   >
                     {selectedCommitReport.status}
                   </Badge>
@@ -7407,13 +7336,12 @@ function AiInsightsContent() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge
                     variant={selectedFindingForModal.severity === "CRITICAL" ? "destructive" : "outline"}
-                    className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${
-                      selectedFindingForModal.severity === "HIGH"
+                    className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${selectedFindingForModal.severity === "HIGH"
                         ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
                         : selectedFindingForModal.severity === "MEDIUM"
-                        ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
-                        : ""
-                    }`}
+                          ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
+                          : ""
+                      }`}
                   >
                     {selectedFindingForModal.severity}
                   </Badge>
@@ -7490,11 +7418,10 @@ function AiInsightsContent() {
                     {contextLines.map((cl, idx) => (
                       <div
                         key={idx}
-                        className={`flex items-start gap-3 py-0.5 px-1 rounded ${
-                          cl.isTarget
+                        className={`flex items-start gap-3 py-0.5 px-1 rounded ${cl.isTarget
                             ? "bg-rose-950/30 text-rose-200 border-l-2 border-rose-500 font-semibold"
                             : "text-zinc-400"
-                        }`}
+                          }`}
                       >
                         <span className="w-8 text-right text-zinc-600 font-mono tabular-nums select-none shrink-0">{cl.num}</span>
                         <pre className="whitespace-pre overflow-x-auto flex-1 font-mono text-xs">{cl.text || " "}</pre>
@@ -8102,13 +8029,12 @@ function AiInsightsContent() {
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`pointer-events-auto p-3.5 rounded-lg border shadow-2xl bg-[#0E0E11] flex items-start gap-2.5 animate-in slide-in-from-bottom-3 duration-200 ${
-              toast.type === "success"
+            className={`pointer-events-auto p-3.5 rounded-lg border shadow-2xl bg-[#0E0E11] flex items-start gap-2.5 animate-in slide-in-from-bottom-3 duration-200 ${toast.type === "success"
                 ? "border-emerald-900/70 text-emerald-300"
                 : toast.type === "error"
-                ? "border-rose-900/70 text-rose-300"
-                : "border-[#26262C] text-zinc-200"
-            }`}
+                  ? "border-rose-900/70 text-rose-300"
+                  : "border-[#26262C] text-zinc-200"
+              }`}
           >
             <div className="shrink-0 mt-0.5">
               {toast.type === "success" ? (

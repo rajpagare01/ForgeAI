@@ -119,10 +119,11 @@ function ProjectsPageContent() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [projectRepoLinksState, setProjectRepoLinksState] = useState<{
+    projectId: string | null;
     links: any[];
     status: "idle" | "loading" | "ready" | "error";
     errorMessage: string | null;
-  }>({ links: [], status: "idle", errorMessage: null });
+  }>({ projectId: null, links: [], status: "idle", errorMessage: null });
   const [tasksState, setTasksState] = useState<BoardSectionLoadState<Task>>(() =>
     createInitialSectionState<Task>()
   );
@@ -279,7 +280,7 @@ function ProjectsPageContent() {
       setOrgTeams([]);
       setTeamsStatus("idle");
       setTeamsError(null);
-      setProjectRepoLinksState({ links: [], status: "idle", errorMessage: null });
+      setProjectRepoLinksState({ projectId: null, links: [], status: "idle", errorMessage: null });
       setSelectedCodeLinkRepoId("");
       setSelectedSyncRepoId("");
       setSelectedBacklogRepoId("");
@@ -588,7 +589,8 @@ function ProjectsPageContent() {
         projectId: projId,
       });
       setProjectRepoLinksState((prev) => ({
-        links: prev.status === "ready" ? prev.links : [],
+        projectId: projId,
+        links: prev.projectId === projId && prev.status === "ready" ? prev.links : [],
         status: "loading",
         errorMessage: null,
       }));
@@ -607,6 +609,7 @@ function ProjectsPageContent() {
           return;
         }
         setProjectRepoLinksState({
+          projectId: projId,
           links: Array.isArray(result.data) ? result.data : [],
           status: "ready",
           errorMessage: null,
@@ -619,6 +622,7 @@ function ProjectsPageContent() {
         ) {
           console.warn("Failed to load project repository links:", err);
           setProjectRepoLinksState({
+            projectId: projId,
             links: [],
             status: "error",
             errorMessage: formatUserError(err, "Could not load project repository links."),
@@ -726,7 +730,7 @@ function ProjectsPageContent() {
 
     setSelectedProjectId(proj.id);
     setSelectedProject(proj);
-    setProjectRepoLinksState({ links: [], status: "loading", errorMessage: null });
+    setProjectRepoLinksState({ projectId: proj.id, links: [], status: "loading", errorMessage: null });
     setSelectedCodeLinkRepoId("");
     setSelectedSyncRepoId("");
     setSelectedBacklogRepoId("");
@@ -774,7 +778,7 @@ function ProjectsPageContent() {
 
     setSelectedProjectId(null);
     setSelectedProject(null);
-    setProjectRepoLinksState({ links: [], status: "idle", errorMessage: null });
+    setProjectRepoLinksState({ projectId: null, links: [], status: "idle", errorMessage: null });
     setSelectedCodeLinkRepoId("");
     setSelectedSyncRepoId("");
     setSelectedBacklogRepoId("");
@@ -922,10 +926,12 @@ function ProjectsPageContent() {
 
     const resolution = resolveProjectRepositoryTarget({
       projectId: selectedProjectId,
-      projectLinks: projectRepoLinksState.links,
-      projectLinksStatus: projectRepoLinksState.status,
+      projectLinks: projectRepoLinksState.projectId === selectedProjectId ? projectRepoLinksState.links : [],
+      projectLinksStatus: projectRepoLinksState.projectId === selectedProjectId ? projectRepoLinksState.status : "loading",
       workspaceRepos: availableRepositories,
       preferredRepoId: selectedCodeLinkRepoId,
+      verifiedProjectScoped: true,
+      activeWorkspaceId: activeWorkspace?.id ?? null,
     });
     if (resolution.status !== "RESOLVED") {
       setError(resolution.errorMessage);
@@ -960,10 +966,12 @@ function ProjectsPageContent() {
     if (!selectedProjectId) return;
     const resolution = resolveProjectRepositoryTarget({
       projectId: selectedProjectId,
-      projectLinks: projectRepoLinksState.links,
-      projectLinksStatus: projectRepoLinksState.status,
+      projectLinks: projectRepoLinksState.projectId === selectedProjectId ? projectRepoLinksState.links : [],
+      projectLinksStatus: projectRepoLinksState.projectId === selectedProjectId ? projectRepoLinksState.status : "loading",
       workspaceRepos: availableRepositories,
       preferredRepoId: selectedSyncRepoId,
+      verifiedProjectScoped: true,
+      activeWorkspaceId: activeWorkspace?.id ?? null,
     });
     if (resolution.status !== "RESOLVED") {
       setError(resolution.errorMessage);
@@ -1184,10 +1192,12 @@ function ProjectsPageContent() {
 
     const resolution = resolveProjectRepositoryTarget({
       projectId: selectedProject.id,
-      projectLinks: projectRepoLinksState.links,
-      projectLinksStatus: projectRepoLinksState.status,
+      projectLinks: projectRepoLinksState.projectId === selectedProject.id ? projectRepoLinksState.links : [],
+      projectLinksStatus: projectRepoLinksState.projectId === selectedProject.id ? projectRepoLinksState.status : "loading",
       workspaceRepos: availableRepositories,
       preferredRepoId: selectedBacklogRepoId,
+      verifiedProjectScoped: true,
+      activeWorkspaceId: activeWorkspace?.id ?? null,
     });
     if (resolution.status !== "RESOLVED" && !allowRepoFreeBacklog) {
       setBacklogError(
@@ -1369,28 +1379,43 @@ function ProjectsPageContent() {
     requirementsState.status === "loading" || requirementsState.status === "idle";
   const isRequirementsError = requirementsState.status === "error";
 
+  const scopedProjectLinks =
+    selectedProjectId && projectRepoLinksState.projectId === selectedProjectId
+      ? projectRepoLinksState.links
+      : [];
+  const scopedProjectLinksStatus =
+    selectedProjectId && projectRepoLinksState.projectId === selectedProjectId
+      ? projectRepoLinksState.status
+      : "loading";
+
   const codeLinkResolution = resolveProjectRepositoryTarget({
     projectId: selectedProjectId,
-    projectLinks: projectRepoLinksState.links,
-    projectLinksStatus: projectRepoLinksState.status,
+    projectLinks: scopedProjectLinks,
+    projectLinksStatus: scopedProjectLinksStatus,
     workspaceRepos: availableRepositories,
     preferredRepoId: selectedCodeLinkRepoId,
+    verifiedProjectScoped: true,
+    activeWorkspaceId: activeWorkspace?.id ?? null,
   });
 
   const syncRepoResolution = resolveProjectRepositoryTarget({
     projectId: selectedProjectId,
-    projectLinks: projectRepoLinksState.links,
-    projectLinksStatus: projectRepoLinksState.status,
+    projectLinks: scopedProjectLinks,
+    projectLinksStatus: scopedProjectLinksStatus,
     workspaceRepos: availableRepositories,
     preferredRepoId: selectedSyncRepoId,
+    verifiedProjectScoped: true,
+    activeWorkspaceId: activeWorkspace?.id ?? null,
   });
 
   const backlogRepoResolution = resolveProjectRepositoryTarget({
     projectId: selectedProjectId,
-    projectLinks: projectRepoLinksState.links,
-    projectLinksStatus: projectRepoLinksState.status,
+    projectLinks: scopedProjectLinks,
+    projectLinksStatus: scopedProjectLinksStatus,
     workspaceRepos: availableRepositories,
     preferredRepoId: selectedBacklogRepoId,
+    verifiedProjectScoped: true,
+    activeWorkspaceId: activeWorkspace?.id ?? null,
   });
 
   const getProjectTeamLabel = (teamId?: string | null) => {
@@ -1884,10 +1909,10 @@ function ProjectsPageContent() {
                               <Badge
                                 variant="outline"
                                 className={`text-[9px] font-mono ${t.priority === "CRITICAL"
-                                    ? "text-rose-400 border-rose-900"
-                                    : t.priority === "HIGH"
-                                      ? "text-amber-400 border-amber-900"
-                                      : "text-zinc-400 border-[#26262C]"
+                                  ? "text-rose-400 border-rose-900"
+                                  : t.priority === "HIGH"
+                                    ? "text-amber-400 border-amber-900"
+                                    : "text-zinc-400 border-[#26262C]"
                                   }`}
                               >
                                 {t.priority}
@@ -2596,10 +2621,10 @@ function ProjectsPageContent() {
                           <Badge
                             variant="outline"
                             className={`text-[9px] font-mono shrink-0 ${isSaved
-                                ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                                : r.status === "failed"
-                                  ? "text-rose-400 border-rose-900 bg-rose-950/20"
-                                  : "text-zinc-400 border-[#26262C]"
+                              ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                              : r.status === "failed"
+                                ? "text-rose-400 border-rose-900 bg-rose-950/20"
+                                : "text-zinc-400 border-[#26262C]"
                               }`}
                           >
                             {isSaved ? "SAVED" : r.status.toUpperCase()}
@@ -2706,12 +2731,12 @@ function ProjectsPageContent() {
                             <Badge
                               variant="outline"
                               className={`text-[9px] font-mono ${isSaved
-                                  ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                                  : t.status === "failed"
-                                    ? "text-rose-400 border-rose-900 bg-rose-950/20"
-                                    : t.status === "skipped"
-                                      ? "text-amber-400 border-amber-900 bg-amber-950/20"
-                                      : "text-zinc-400 border-[#26262C]"
+                                ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                                : t.status === "failed"
+                                  ? "text-rose-400 border-rose-900 bg-rose-950/20"
+                                  : t.status === "skipped"
+                                    ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                                    : "text-zinc-400 border-[#26262C]"
                                 }`}
                             >
                               {isSaved ? "SAVED" : t.status.toUpperCase()}

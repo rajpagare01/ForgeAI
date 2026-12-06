@@ -234,3 +234,46 @@ def test_validation_metrics_truthful_zero_failures():
     assert metrics["required_test_execution_rate"] == 1.0
     assert metrics["false_positive_required_test_rate"] == 1.0
     assert metrics["missed_failure_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "status,conclusion,expected_check_status",
+    [
+        ("COMPLETED", None, "MISSING"),
+        ("COMPLETED", "SKIPPED", "MISSING"),
+        ("COMPLETED", "NEUTRAL", "MISSING"),
+        ("COMPLETED", "STALE", "MISSING"),
+        ("UNVERIFIED", None, "MISSING"),
+        ("SKIPPED", "skipped", "MISSING"),
+        ("NEUTRAL", "neutral", "MISSING"),
+        ("CANCELLED", "cancelled", "FAILED"),
+        ("COMPLETED", "CANCELLED", "FAILED"),
+    ],
+)
+def test_merge_readiness_rejects_unverified_skipped_neutral_and_cancelled_ci(
+    base_context, status, conclusion, expected_check_status
+):
+    """Findings 6 & 10: COMPLETED without SUCCESS or SKIPPED/NEUTRAL/CANCELLED/UNVERIFIED must never yield PASSED or READY."""
+    ci_payload = {
+        "status": status,
+        "workflow_run_id": 999,
+        "run_number": 42,
+        "jobs": [{"name": "build", "status": status, "conclusion": conclusion}],
+        "executed_tests": [{"name": "ConnectionPoolTest", "status": "PASSED"}],
+    }
+    if conclusion is not None:
+        ci_payload["conclusion"] = conclusion
+    base_context["actual_ci_results"] = ci_payload
+
+    res = MergeReadinessEngine.evaluate_merge_readiness(**base_context)
+
+    ci_check = next(c for c in res.required_checks if c.name == "ci_workflow_health")
+    assert ci_check.status == expected_check_status
+    assert "#42" in ci_check.evidence
+    if expected_check_status == "FAILED":
+        assert "ci_workflow_health" in res.failed_checks
+    else:
+        assert "ci_workflow_health" in res.missing_checks
+    assert res.decision != MergeDecision.READY.value
+    assert len(res.blocking_reasons) > 0
+

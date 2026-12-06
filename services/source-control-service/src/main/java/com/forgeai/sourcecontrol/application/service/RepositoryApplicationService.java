@@ -182,14 +182,7 @@ public class RepositoryApplicationService {
         if (personalRepoIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }
-        if (personalRepoIds.size() == 1) {
-            List<com.forgeai.sourcecontrol.domain.model.PullRequest> singleRepoPrs =
-                    pullRequestRepository.findAllByRepositoryId(personalRepoIds.get(0));
-            return singleRepoPrs != null ? singleRepoPrs : java.util.Collections.emptyList();
-        }
-        List<com.forgeai.sourcecontrol.domain.model.PullRequest> batchedPrs =
-                pullRequestRepository.findAllByRepositoryIdIn(personalRepoIds);
-        return batchedPrs != null ? batchedPrs : java.util.Collections.emptyList();
+        return pullRequestRepository.findAllByRepositoryIdIn(personalRepoIds);
     }
 
     @Transactional(readOnly = true)
@@ -1285,7 +1278,9 @@ public class RepositoryApplicationService {
                 repositoryRepository.save(repo);
                 return buildSyncStatusDto(repo, "FAILED", null, null);
             }
-            repo.setIsPrivate(verifiedMeta.isPrivate());
+            if (verifiedMeta.isPrivate() != null) {
+                repo.setIsPrivate(verifiedMeta.isPrivate());
+            }
             if (verifiedMeta.name() != null && !verifiedMeta.name().isBlank()) {
                 repo.setName(verifiedMeta.name());
             }

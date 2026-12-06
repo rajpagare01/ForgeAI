@@ -49,9 +49,8 @@ public class RepositoryJpaEntity {
     @Builder.Default
     private String defaultBranch = "main";
 
-    @Column(name = "is_private", nullable = false)
-    @Builder.Default
-    private Boolean isPrivate = true;
+    @Column(name = "is_private")
+    private Boolean isPrivate;
 
     @Column(name = "latest_observed_sha", length = 64)
     private String latestObservedSha;

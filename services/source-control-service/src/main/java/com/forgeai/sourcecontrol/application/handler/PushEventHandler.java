@@ -72,12 +72,14 @@ public class PushEventHandler {
         String repoName = repoNode.path("name").asText("unknown");
         String fullName = repoNode.path("full_name").asText("unknown/unknown");
         String defaultBranch = repoNode.path("default_branch").asText("main");
-        boolean isPrivate = repoNode.path("private").asBoolean(true);
+        JsonNode privateNode = repoNode.get("private");
+        Boolean isPrivate = (privateNode != null && privateNode.isBoolean()) ? privateNode.asBoolean() : null;
 
         Long installationId = rootNode.path("installation").path("id").asLong(0L);
 
         // Resolve or create repository
-        Repository repository = getOrCreateRepository(githubRepoId, installationId, repoName, fullName, defaultBranch, isPrivate);
+        Repository repository = getOrCreateRepository(githubRepoId, installationId, repoName, fullName, defaultBranch,
+                isPrivate);
 
         // Check for branch creation
         boolean isCreated = rootNode.path("created").asBoolean(false);
@@ -120,8 +122,8 @@ public class PushEventHandler {
             repository.setLastDeliveryId(deliveryId);
 
             boolean isBranchPush = ref.startsWith("refs/heads/") ||
-                                   ref.equals(defaultBranch) ||
-                                   ref.endsWith("/" + defaultBranch);
+                    ref.equals(defaultBranch) ||
+                    ref.endsWith("/" + defaultBranch);
 
             boolean isQuarantined = WebhookRepositoryResolver.QUARANTINE_ORG_ID.equals(repository.getOrganizationId());
 
@@ -136,7 +138,8 @@ public class PushEventHandler {
                         for (JsonNode commitNode : commitsNode) {
                             JsonNode added = commitNode.path("added");
                             if (added.isArray()) {
-                                for (JsonNode f : added) fileStatusMap.put(f.asText(), "added");
+                                for (JsonNode f : added)
+                                    fileStatusMap.put(f.asText(), "added");
                             }
                             JsonNode modified = commitNode.path("modified");
                             if (modified.isArray()) {
@@ -168,13 +171,16 @@ public class PushEventHandler {
                         String path = entry.getKey();
                         String status = entry.getValue();
                         String content = null;
-                        if (!"removed".equals(status) && gitHubAppClient != null && repository.getInstallationId() != null && repository.getInstallationId() > 0) {
+                        if (!"removed".equals(status) && gitHubAppClient != null
+                                && repository.getInstallationId() != null && repository.getInstallationId() > 0) {
                             if (syncFileFetches < MAX_SYNC_FILE_FETCH) {
                                 try {
-                                    content = gitHubAppClient.getFileContent(repository.getInstallationId(), repository.getFullName(), path, afterSha).orElse(null);
+                                    content = gitHubAppClient.getFileContent(repository.getInstallationId(),
+                                            repository.getFullName(), path, afterSha).orElse(null);
                                     syncFileFetches++;
                                 } catch (Exception e) {
-                                    log.debug("Could not fetch file content for {}@{}: {}", path, afterSha, e.getMessage());
+                                    log.debug("Could not fetch file content for {}@{}: {}", path, afterSha,
+                                            e.getMessage());
                                 }
                             }
                         }
@@ -195,23 +201,23 @@ public class PushEventHandler {
                     boolean syncSuccess;
                     if (authorName != null || authorEmail != null || commitMessage != null) {
                         syncSuccess = aiServiceClient.syncPush(
-                                repository.getOrganizationId() != null ? repository.getOrganizationId() : repository.getWorkspaceId(),
+                                repository.getOrganizationId() != null ? repository.getOrganizationId()
+                                        : repository.getWorkspaceId(),
                                 repository.getId(),
                                 afterSha,
                                 ref,
                                 changedFiles,
                                 authorName,
                                 authorEmail,
-                                commitMessage
-                        );
+                                commitMessage);
                     } else {
                         syncSuccess = aiServiceClient.syncPush(
-                                repository.getOrganizationId() != null ? repository.getOrganizationId() : repository.getWorkspaceId(),
+                                repository.getOrganizationId() != null ? repository.getOrganizationId()
+                                        : repository.getWorkspaceId(),
                                 repository.getId(),
                                 afterSha,
                                 ref,
-                                changedFiles
-                        );
+                                changedFiles);
                     }
 
                     if (syncSuccess) {
@@ -295,7 +301,8 @@ public class PushEventHandler {
         log.info("Persisted commit and published CommitCreatedEvent: repo={}, sha={}", repository.getFullName(), sha);
     }
 
-    private Repository getOrCreateRepository(Long githubRepoId, Long installationId, String repoName, String fullName, String defaultBranch, boolean isPrivate) {
+    private Repository getOrCreateRepository(Long githubRepoId, Long installationId, String repoName, String fullName,
+            String defaultBranch, Boolean isPrivate) {
         return WebhookRepositoryResolver.resolveOrCreate(
                 repositoryRepository,
                 installationRepository,
@@ -306,7 +313,6 @@ public class PushEventHandler {
                 fullName,
                 defaultBranch,
                 isPrivate,
-                "Push"
-        );
+                "Push");
     }
 }

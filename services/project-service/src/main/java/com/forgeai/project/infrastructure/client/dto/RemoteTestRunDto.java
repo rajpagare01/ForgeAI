@@ -23,6 +23,11 @@ public class RemoteTestRunDto {
     private String branch;
     private String environment;
     private String status;
+    private Long workflowRunId;
+    private String workflowName;
+    private Integer runNumber;
+    private String githubRunStatus;
+    private String conclusion;
     private Integer totalTests;
     private Integer passedTests;
     private Integer failedTests;

@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * Concurrency-safe repository and installation resolution shared by webhook event handlers.
+ * Concurrency-safe repository and installation resolution shared by webhook
+ * event handlers.
  */
 @Slf4j
 final class WebhookRepositoryResolver {
@@ -39,7 +40,7 @@ final class WebhookRepositoryResolver {
             String repoName,
             String fullName,
             String defaultBranch,
-            boolean isPrivate,
+            Boolean isPrivate,
             String eventLabel) {
 
         Optional<Repository> existing = repositoryRepository.findByGithubRepoId(githubRepoId);
@@ -55,7 +56,8 @@ final class WebhookRepositoryResolver {
             if (instOpt.isPresent()) {
                 GitHubInstallation inst = instOpt.get();
                 if (!QUARANTINE_ORG_ID.equals(inst.getOrganizationId())) {
-                    if ("PERSONAL".equalsIgnoreCase(inst.getScope()) || (inst.getOrganizationId() == null && inst.getWorkspaceId() != null)) {
+                    if ("PERSONAL".equalsIgnoreCase(inst.getScope())
+                            || (inst.getOrganizationId() == null && inst.getWorkspaceId() != null)) {
                         wsId = inst.getWorkspaceId();
                         orgId = null;
                         scope = "PERSONAL";
@@ -152,4 +154,3 @@ final class WebhookRepositoryResolver {
         return action.get();
     }
 }
-

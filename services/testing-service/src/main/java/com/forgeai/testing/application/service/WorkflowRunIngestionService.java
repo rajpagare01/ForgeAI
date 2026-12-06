@@ -306,22 +306,26 @@ public class WorkflowRunIngestionService {
      * {@link TestRunStatus}.
      */
     private TestRunStatus mapGithubStatusToDomain(String githubStatus, String conclusion) {
-        if (githubStatus == null)
-            return TestRunStatus.RUNNING;
-        return switch (githubStatus.toLowerCase()) {
-            case "queued" -> TestRunStatus.QUEUED;
+        if (githubStatus == null || githubStatus.isBlank()) {
+            return TestRunStatus.UNVERIFIED;
+        }
+        return switch (githubStatus.trim().toLowerCase()) {
+            case "queued", "waiting", "pending", "requested" -> TestRunStatus.QUEUED;
             case "in_progress" -> TestRunStatus.RUNNING;
             case "completed" -> {
-                if (conclusion == null)
-                    yield TestRunStatus.PASSED;
-                yield switch (conclusion.toLowerCase()) {
-                    case "failure", "timed_out" -> TestRunStatus.FAILED;
-                    case "cancelled" -> TestRunStatus.CANCELLED;
-                    case "success", "skipped", "neutral" -> TestRunStatus.PASSED;
-                    default -> TestRunStatus.PASSED;
+                if (conclusion == null || conclusion.isBlank()) {
+                    yield TestRunStatus.UNVERIFIED;
+                }
+                yield switch (conclusion.trim().toLowerCase()) {
+                    case "success" -> TestRunStatus.PASSED;
+                    case "failure", "timed_out", "action_required", "startup_failure" -> TestRunStatus.FAILED;
+                    case "cancelled", "canceled" -> TestRunStatus.CANCELLED;
+                    case "skipped" -> TestRunStatus.SKIPPED;
+                    case "neutral" -> TestRunStatus.NEUTRAL;
+                    default -> TestRunStatus.UNVERIFIED;
                 };
             }
-            default -> TestRunStatus.RUNNING;
+            default -> TestRunStatus.UNVERIFIED;
         };
     }
 

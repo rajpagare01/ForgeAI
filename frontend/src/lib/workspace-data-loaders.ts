@@ -29,7 +29,7 @@ export function mapSavedRepositories(rawList: any[]): Repository[] {
     name: r.name,
     fullName: r.fullName,
     defaultBranch: r.defaultBranch || "Unknown",
-    isPrivate: r.isPrivate ?? false,
+    isPrivate: typeof r.isPrivate === "boolean" ? r.isPrivate : null,
     webhookInstalled: r.webhookInstalled ?? true,
     openPullRequestsCount: r.openPullRequestsCount ?? 0,
     lastSyncAt: r.lastSyncedAt || "",
@@ -162,89 +162,170 @@ export async function executeRepositoriesSplitLoad(params: {
 }
 
 /**
- * Parallel Overview loader:
- * Phase 1 resolves core tenant metrics (`projects`, `repositories`, `testRuns`) immediately
- * so dashboard cards are usable at max(DB queries).
- * Phase 2 resolves PR & commit report feeds concurrently across connected repos without
- * serial `for..of` waterfalls.
+ * Streaming Overview loader:
+ * Phase 1 resolves each core section (`projects`, `repositories`, `testRuns`, `aiHealth`)
+ * independently as soon as its own response arrives so fast sections render immediately
+ * without blocking behind a slow sibling service.
+ * Phase 2 starts PR & commit report feeds immediately once `repositories` finishes.
  */
 export async function executeOverviewSplitLoad(params: {
   client: HttpGetClient;
   scope: TenantCacheScope;
   forceRefresh?: boolean;
   isCurrent: () => boolean;
-  onCoreReady: (core: {
+  onProjectsReady?: (items: any[]) => void;
+  onProjectsError?: (err: any) => void;
+  onRepositoriesReady?: (items: any[]) => void;
+  onRepositoriesError?: (err: any) => void;
+  onTestRunsReady?: (items: any[]) => void;
+  onTestRunsError?: (err: any) => void;
+  onAiHealthReady?: (healthy: boolean) => void;
+  onCoreReady?: (core: {
     projects: { ok: boolean; items: any[]; error?: any };
     repositories: { ok: boolean; items: any[]; error?: any };
     testRuns: { ok: boolean; items: any[]; error?: any };
     aiHealthy: boolean | null;
   }) => void;
   onInsightsReady: (result: { openPrCount: number; insights: any[] }) => void;
+  onInsightsError?: (err: any) => void;
 }): Promise<{ corePromise: Promise<void>; backgroundPromise: Promise<void> }> {
-  const { client, scope, forceRefresh = false, isCurrent, onCoreReady, onInsightsReady } = params;
+  const {
+    client,
+    scope,
+    forceRefresh = false,
+    isCurrent,
+    onProjectsReady,
+    onProjectsError,
+    onRepositoriesReady,
+    onRepositoriesError,
+    onTestRunsReady,
+    onTestRunsError,
+    onAiHealthReady,
+    onCoreReady,
+    onInsightsReady,
+    onInsightsError,
+  } = params;
   const wsId = scope.workspaceId;
 
-  const corePromise = Promise.allSettled([
-    workspaceCache.getOrFetch<any[]>(
+  const projectsPromise = workspaceCache
+    .getOrFetch<any[]>(
       scope,
       "projects:list",
       () => client.get<any[]>(wsId ? `/api/v1/projects?workspaceId=${wsId}` : "/api/v1/projects"),
       { ttlMs: 15_000, forceRefresh }
-    ),
-    workspaceCache.getOrFetch<any[]>(
+    )
+    .then(
+      (res) => {
+        const items = Array.isArray(res.data) ? res.data : [];
+        if (isCurrent()) {
+          onProjectsReady?.(items);
+        }
+        return { ok: true as const, items };
+      },
+      (error) => {
+        if (isCurrent()) {
+          onProjectsError?.(error);
+        }
+        return { ok: false as const, items: [] as any[], error };
+      }
+    );
+
+  const repositoriesPromise = workspaceCache
+    .getOrFetch<any[]>(
       scope,
       "repositories:list",
       () => client.get<any[]>(wsId ? `/api/v1/repositories?workspaceId=${wsId}` : "/api/v1/repositories"),
       { ttlMs: 15_000, forceRefresh }
-    ),
-    workspaceCache.getOrFetch<any[]>(
+    )
+    .then(
+      (res) => {
+        const items = Array.isArray(res.data) ? res.data : [];
+        if (isCurrent()) {
+          onRepositoriesReady?.(items);
+        }
+        return { ok: true as const, items };
+      },
+      (error) => {
+        if (isCurrent()) {
+          onRepositoriesError?.(error);
+        }
+        return { ok: false as const, items: [] as any[], error };
+      }
+    );
+
+  const testRunsPromise = workspaceCache
+    .getOrFetch<any[]>(
       scope,
       "test-runs:list",
       () => client.get<any[]>("/api/v1/test-runs"),
       { ttlMs: 15_000, forceRefresh }
-    ),
-    workspaceCache.getOrFetch<any>(
+    )
+    .then(
+      (res) => {
+        const items = Array.isArray(res.data) ? res.data : [];
+        if (isCurrent()) {
+          onTestRunsReady?.(items);
+        }
+        return { ok: true as const, items };
+      },
+      (error) => {
+        if (isCurrent()) {
+          onTestRunsError?.(error);
+        }
+        return { ok: false as const, items: [] as any[], error };
+      }
+    );
+
+  const aiHealthPromise = workspaceCache
+    .getOrFetch<any>(
       { userId: null, organizationId: null, workspaceId: null },
       "ai:health",
       () => client.get<any>("/api/v1/ai/health"),
       { ttlMs: 20_000, forceRefresh }
-    ),
-  ]).then(([projRes, repoRes, trRes, aiRes]) => {
-    if (!isCurrent()) return [] as any[];
-    const reposList =
-      repoRes.status === "fulfilled" && Array.isArray(repoRes.value.data)
-        ? repoRes.value.data
-        : [];
-    const aiHealthy =
-      aiRes.status === "fulfilled"
-        ? (aiRes.value.data?.status
-            ? ["UP", "OK", "HEALTHY"].includes(String(aiRes.value.data.status).toUpperCase())
-            : true)
-        : false;
+    )
+    .then(
+      (res) => {
+        const healthy = res.data?.status
+          ? ["UP", "OK", "HEALTHY"].includes(String(res.data.status).toUpperCase())
+          : true;
+        if (isCurrent()) {
+          onAiHealthReady?.(healthy);
+        }
+        return healthy;
+      },
+      () => {
+        if (isCurrent()) {
+          onAiHealthReady?.(false);
+        }
+        return false;
+      }
+    );
 
-    onCoreReady({
-      projects:
-        projRes.status === "fulfilled"
-          ? { ok: true, items: Array.isArray(projRes.value.data) ? projRes.value.data : [] }
-          : { ok: false, items: [], error: projRes.reason },
-      repositories:
-        repoRes.status === "fulfilled"
-          ? { ok: true, items: reposList }
-          : { ok: false, items: [], error: repoRes.reason },
-      testRuns:
-        trRes.status === "fulfilled"
-          ? { ok: true, items: Array.isArray(trRes.value.data) ? trRes.value.data : [] }
-          : { ok: false, items: [], error: trRes.reason },
+  const corePromise = Promise.all([
+    projectsPromise,
+    repositoriesPromise,
+    testRunsPromise,
+    aiHealthPromise,
+  ]).then(([projects, repositories, testRuns, aiHealthy]) => {
+    if (!isCurrent()) return;
+    onCoreReady?.({
+      projects,
+      repositories,
+      testRuns,
       aiHealthy,
     });
-    return reposList;
   });
 
-  const backgroundPromise = corePromise.then(async (reposList: any[]) => {
-    if (!isCurrent() || !Array.isArray(reposList) || reposList.length === 0) {
-      if (isCurrent()) {
-        onInsightsReady({ openPrCount: 0, insights: [] });
-      }
+  // Start insights as soon as repositoriesPromise settles — do NOT wait for slow testRuns or projects
+  const backgroundPromise = repositoriesPromise.then(async (repoOutcome) => {
+    const reposList = repoOutcome.items;
+    if (!isCurrent()) return;
+    if (!repoOutcome.ok) {
+      onInsightsError?.(repoOutcome.error || new Error("Unable to load repositories for PR insights."));
+      return;
+    }
+    if (!Array.isArray(reposList) || reposList.length === 0) {
+      onInsightsReady({ openPrCount: 0, insights: [] });
       return;
     }
 
@@ -301,11 +382,19 @@ export async function executeOverviewSplitLoad(params: {
           }
         }
       }
-      return { openPrs, items };
+      return {
+        openPrs,
+        items,
+        hadSuccess: prRes.status === "fulfilled" || crRes.status === "fulfilled",
+      };
     });
 
     const settled = await Promise.all(perRepoTasks);
     if (!isCurrent()) return;
+    if (settled.every((part) => !part.hadSuccess)) {
+      onInsightsError?.(new Error("Could not load PR or commit blast radius reports."));
+      return;
+    }
     let totalOpenPrs = 0;
     const allInsights: any[] = [];
     for (const part of settled) {
@@ -318,5 +407,5 @@ export async function executeOverviewSplitLoad(params: {
     });
   });
 
-  return { corePromise: corePromise.then(() => undefined), backgroundPromise };
+  return { corePromise, backgroundPromise };
 }

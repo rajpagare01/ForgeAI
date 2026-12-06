@@ -30,16 +30,16 @@ public class InstallationEventHandler {
     private final InstallationTelemetryReconciler telemetryReconciler;
 
     public InstallationEventHandler(GitHubInstallationRepository installationRepository,
-                                  RepositoryRepository repositoryRepository,
-                                  OutboxService outboxService) {
+            RepositoryRepository repositoryRepository,
+            OutboxService outboxService) {
         this(installationRepository, repositoryRepository, outboxService, null);
     }
 
     @Autowired
     public InstallationEventHandler(GitHubInstallationRepository installationRepository,
-                                  RepositoryRepository repositoryRepository,
-                                  OutboxService outboxService,
-                                  @Autowired(required = false) InstallationTelemetryReconciler telemetryReconciler) {
+            RepositoryRepository repositoryRepository,
+            OutboxService outboxService,
+            @Autowired(required = false) InstallationTelemetryReconciler telemetryReconciler) {
         this.installationRepository = installationRepository;
         this.repositoryRepository = repositoryRepository;
         this.outboxService = outboxService;
@@ -67,8 +67,10 @@ public class InstallationEventHandler {
         GitHubInstallation installation;
         if (existingOpt.isPresent()) {
             installation = existingOpt.get();
-            if (appId != null) installation.setGithubAppId(appId);
-            if (accountId != null) installation.setAccountId(accountId);
+            if (appId != null)
+                installation.setGithubAppId(appId);
+            if (accountId != null)
+                installation.setAccountId(accountId);
             installation.setAccountLogin(accountLogin);
             installation.setAccountType(accountType);
             installation.setRepositorySelection(repoSelection);
@@ -76,21 +78,24 @@ public class InstallationEventHandler {
 
             if ("deleted".equalsIgnoreCase(action)) {
                 installation.setStatus(InstallationStatus.DELETED);
-                // Mark all associated repositories as disconnected/inaccessible while preserving history
+                // Mark all associated repositories as disconnected/inaccessible while
+                // preserving history
                 List<Repository> attached = repositoryRepository.findAllByInstallationId(installationId);
                 for (Repository r : attached) {
                     r.setSyncStatus(RepositorySyncStatus.DISCONNECTED);
                     r.setUpdatedAt(Instant.now());
                     repositoryRepository.save(r);
                 }
-                log.info("[GitHub] Installation {} deleted; marked {} repositories as DISCONNECTED", installationId, attached.size());
+                log.info("[GitHub] Installation {} deleted; marked {} repositories as DISCONNECTED", installationId,
+                        attached.size());
             } else if ("suspend".equalsIgnoreCase(action)) {
                 installation.setStatus(InstallationStatus.SUSPENDED);
             } else if ("unsuspend".equalsIgnoreCase(action) || "created".equalsIgnoreCase(action)) {
                 installation.setStatus(InstallationStatus.ACTIVE);
             }
             installation = installationRepository.save(installation);
-            if (telemetryReconciler != null) telemetryReconciler.reconcile();
+            if (telemetryReconciler != null)
+                telemetryReconciler.reconcile();
         } else {
             UUID orgId = null;
             if (rootNode.hasNonNull("organization_id")) {
@@ -102,9 +107,12 @@ public class InstallationEventHandler {
             }
 
             if (orgId == null) {
-                // Unknown installation: quarantine with SUSPENDED status awaiting explicit onboarding
+                // Unknown installation: quarantine with SUSPENDED status awaiting explicit
+                // onboarding
                 UUID QUARANTINE_ORG_ID = UUID.fromString("00000000-0000-0000-0000-000000000000");
-                log.warn("Unknown GitHub installation {}: no ForgeAI organization mapping found. Quarantining with SUSPENDED status under quarantine tenant {}. Requires explicit onboarding.", installationId, QUARANTINE_ORG_ID);
+                log.warn(
+                        "Unknown GitHub installation {}: no ForgeAI organization mapping found. Quarantining with SUSPENDED status under quarantine tenant {}. Requires explicit onboarding.",
+                        installationId, QUARANTINE_ORG_ID);
                 installation = GitHubInstallation.builder()
                         .organizationId(QUARANTINE_ORG_ID)
                         .workspaceId(QUARANTINE_ORG_ID)
@@ -120,7 +128,8 @@ public class InstallationEventHandler {
                         .updatedAt(Instant.now())
                         .build();
                 installationRepository.save(installation);
-                if (telemetryReconciler != null) telemetryReconciler.reconcile();
+                if (telemetryReconciler != null)
+                    telemetryReconciler.reconcile();
                 return; // Do not process attached repositories for quarantined installation
             }
 
@@ -139,7 +148,8 @@ public class InstallationEventHandler {
                     .updatedAt(Instant.now())
                     .build();
             installation = installationRepository.save(installation);
-            if (telemetryReconciler != null) telemetryReconciler.reconcile();
+            if (telemetryReconciler != null)
+                telemetryReconciler.reconcile();
         }
 
         // Handle repositories attached
@@ -156,7 +166,8 @@ public class InstallationEventHandler {
             }
         }
 
-        // Handle repositories removed (e.g. user revoked access to specific repo in GitHub App settings)
+        // Handle repositories removed (e.g. user revoked access to specific repo in
+        // GitHub App settings)
         JsonNode reposRemovedNode = rootNode.path("repositories_removed");
         if (reposRemovedNode.isArray()) {
             for (JsonNode repoNode : reposRemovedNode) {
@@ -165,7 +176,8 @@ public class InstallationEventHandler {
                     repo.setSyncStatus(RepositorySyncStatus.INACCESSIBLE);
                     repo.setUpdatedAt(Instant.now());
                     repositoryRepository.save(repo);
-                    log.info("[GitHub] Repository {} (ID {}) marked INACCESSIBLE following access revocation in GitHub App",
+                    log.info(
+                            "[GitHub] Repository {} (ID {}) marked INACCESSIBLE following access revocation in GitHub App",
                             repo.getFullName(), githubRepoId);
                 });
             }
@@ -176,7 +188,8 @@ public class InstallationEventHandler {
         Long githubRepoId = repoNode.path("id").asLong();
         String name = repoNode.path("name").asText();
         String fullName = repoNode.path("full_name").asText();
-        boolean isPrivate = repoNode.path("private").asBoolean(true);
+        JsonNode privateNode = repoNode.get("private");
+        Boolean isPrivate = (privateNode != null && privateNode.isBoolean()) ? privateNode.asBoolean() : null;
 
         Optional<Repository> existingRepo = repositoryRepository.findByGithubRepoId(githubRepoId);
         Repository repo;
@@ -184,8 +197,11 @@ public class InstallationEventHandler {
             repo = existingRepo.get();
             repo.setName(name);
             repo.setFullName(fullName);
-            repo.setIsPrivate(isPrivate);
-            if (repo.getSyncStatus() == RepositorySyncStatus.INACCESSIBLE || repo.getSyncStatus() == RepositorySyncStatus.DISCONNECTED) {
+            if (isPrivate != null) {
+                repo.setIsPrivate(isPrivate);
+            }
+            if (repo.getSyncStatus() == RepositorySyncStatus.INACCESSIBLE
+                    || repo.getSyncStatus() == RepositorySyncStatus.DISCONNECTED) {
                 repo.setSyncStatus(RepositorySyncStatus.SYNCED);
             }
             repo.setUpdatedAt(Instant.now());
@@ -211,7 +227,8 @@ public class InstallationEventHandler {
                     .repositoryId(repo.getId())
                     .organizationId(repo.getOrganizationId())
                     .workspaceId(repo.getWorkspaceId())
-                    .scope(repo.getScope() != null ? repo.getScope() : (repo.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
+                    .scope(repo.getScope() != null ? repo.getScope()
+                            : (repo.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
                     .githubRepoId(repo.getGithubRepoId())
                     .fullName(repo.getFullName())
                     .defaultBranch(repo.getDefaultBranch())

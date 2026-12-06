@@ -5,5 +5,8 @@ public enum TestRunStatus {
     RUNNING,
     PASSED,
     FAILED,
-    CANCELLED
+    CANCELLED,
+    SKIPPED,
+    NEUTRAL,
+    UNVERIFIED
 }

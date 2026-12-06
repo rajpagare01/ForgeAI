@@ -17,14 +17,22 @@ export interface WorkspaceScopedCacheStats {
   deduped: number;
 }
 
+type ScopeFilter = Partial<TenantCacheScope> & { resourcePrefixes?: string[] };
+
 /**
  * Strictly tenant-, user-, workspace-, and project-scoped in-memory cache +
  * single-flight request deduplicator. Never shares entries across users,
- * organizations, workspaces, or projects, and clears stale state on mutations.
+ * organizations, workspaces, or projects, and guards writes with epoch/generation
+ * tokens so stale in-flight fetches cannot overwrite newer refreshes or reappear
+ * after invalidation/logout.
  */
 class WorkspaceScopedCache {
   private entries = new Map<string, CacheEntry<unknown>>();
-  private inflight = new Map<string, Promise<unknown>>();
+  private inflight = new Map<string, { promise: Promise<unknown>; scope: TenantCacheScope }>();
+  private keyEpoch = new Map<string, number>();
+  private latestGeneration = new Map<string, number>();
+  private globalEpoch = 0;
+  private generationCounter = 0;
   private stats: WorkspaceScopedCacheStats = { hits: 0, misses: 0, deduped: 0 };
 
   public buildKey(scope: TenantCacheScope, resource: string): string {
@@ -35,6 +43,24 @@ class WorkspaceScopedCache {
       `p=${scope.projectId || "none"}`,
       `r=${resource}`,
     ].join("|");
+  }
+
+  private matchesScopeFilter(scope: TenantCacheScope, key: string, filter: ScopeFilter): boolean {
+    if (filter.userId !== undefined && (scope.userId ?? null) !== filter.userId) return false;
+    if (filter.organizationId !== undefined && (scope.organizationId ?? null) !== filter.organizationId) return false;
+    if (filter.workspaceId !== undefined && (scope.workspaceId ?? null) !== filter.workspaceId) return false;
+    if (filter.projectId !== undefined && (scope.projectId ?? null) !== filter.projectId) return false;
+    if (filter.resourcePrefixes && filter.resourcePrefixes.length > 0) {
+      const resPart = key.split("|r=")[1] || "";
+      if (!filter.resourcePrefixes.some((p) => resPart.startsWith(p))) return false;
+    }
+    return true;
+  }
+
+  private bumpKeyEpoch(key: string): number {
+    const next = (this.keyEpoch.get(key) ?? 0) + 1;
+    this.keyEpoch.set(key, next);
+    return next;
   }
 
   public getCached<T>(scope: TenantCacheScope, resource: string, now = Date.now()): T | undefined {
@@ -76,65 +102,74 @@ class WorkspaceScopedCache {
       }
     }
 
-    const existing = this.inflight.get(key);
-    if (existing && !options.forceRefresh) {
+    const existingInflight = this.inflight.get(key);
+    if (existingInflight && !options.forceRefresh) {
       this.stats.deduped += 1;
-      const data = (await existing) as T;
+      const data = (await existingInflight.promise) as T;
       return { data, fromCache: false, deduped: true };
     }
 
+    if (options.forceRefresh) {
+      this.entries.delete(key);
+      this.bumpKeyEpoch(key);
+    }
+
+    const startGlobalEpoch = this.globalEpoch;
+    const startKeyEpoch = this.keyEpoch.get(key) ?? 0;
+    const requestGen = ++this.generationCounter;
+    this.latestGeneration.set(key, requestGen);
+
     this.stats.misses += 1;
+    const scopedCopy: TenantCacheScope = { ...scope };
     const promise = (async () => {
       const result = await fetcher();
-      if (ttlMs > 0) {
-        this.setCached(scope, resource, result, ttlMs, nowFn());
+      const stillValidEpoch =
+        this.globalEpoch === startGlobalEpoch &&
+        (this.keyEpoch.get(key) ?? 0) === startKeyEpoch &&
+        this.latestGeneration.get(key) === requestGen;
+      if (ttlMs > 0 && stillValidEpoch) {
+        this.setCached(scopedCopy, resource, result, ttlMs, nowFn());
       }
       return result;
     })();
 
-    this.inflight.set(key, promise);
+    const slot = { promise, scope: scopedCopy };
+    this.inflight.set(key, slot);
     try {
       const data = await promise;
       return { data, fromCache: false, deduped: false };
     } finally {
-      if (this.inflight.get(key) === promise) {
+      if (this.inflight.get(key) === slot) {
         this.inflight.delete(key);
       }
     }
   }
 
-  public invalidateScope(
-    filter: Partial<TenantCacheScope> & { resourcePrefixes?: string[] }
-  ): void {
-    const keysToDelete: string[] = [];
+  public invalidateScope(filter: ScopeFilter): void {
+    const keysToInvalidate = new Set<string>();
     for (const [key, entry] of this.entries.entries()) {
-      if (filter.userId !== undefined && entry.scope.userId !== filter.userId) continue;
-      if (filter.organizationId !== undefined && entry.scope.organizationId !== filter.organizationId) continue;
-      if (filter.workspaceId !== undefined && entry.scope.workspaceId !== filter.workspaceId) continue;
-      if (filter.projectId !== undefined && entry.scope.projectId !== filter.projectId) continue;
-      if (filter.resourcePrefixes && filter.resourcePrefixes.length > 0) {
-        const resPart = key.split("|r=")[1] || "";
-        if (!filter.resourcePrefixes.some((p) => resPart.startsWith(p))) continue;
+      if (this.matchesScopeFilter(entry.scope, key, filter)) {
+        keysToInvalidate.add(key);
       }
-      keysToDelete.push(key);
     }
-    for (const k of keysToDelete) {
-      this.entries.delete(k);
-    }
-    for (const key of this.inflight.keys()) {
-      if (filter.workspaceId && !key.includes(`w=${filter.workspaceId || "none"}`)) continue;
-      if (filter.projectId && !key.includes(`p=${filter.projectId || "none"}`)) continue;
-      if (filter.resourcePrefixes && filter.resourcePrefixes.length > 0) {
-        const resPart = key.split("|r=")[1] || "";
-        if (!filter.resourcePrefixes.some((p) => resPart.startsWith(p))) continue;
+    for (const [key, slot] of this.inflight.entries()) {
+      if (this.matchesScopeFilter(slot.scope, key, filter)) {
+        keysToInvalidate.add(key);
       }
+    }
+    for (const key of keysToInvalidate) {
+      this.bumpKeyEpoch(key);
+      this.entries.delete(key);
       this.inflight.delete(key);
     }
   }
 
   public clearAll(): void {
+    this.globalEpoch += 1;
     this.entries.clear();
     this.inflight.clear();
+    this.keyEpoch.clear();
+    this.latestGeneration.clear();
   }
 
   public getStats(): WorkspaceScopedCacheStats {

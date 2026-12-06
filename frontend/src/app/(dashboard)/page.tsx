@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useTenant } from "@/lib/tenant-context";
 import { useAuth } from "@/lib/auth-context";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, formatUserError } from "@/lib/api-client";
 import { subscribeGatewayHealth } from "@/lib/gateway-health";
+import { workspaceCache } from "@/lib/workspace-cache";
 import { buildTenantScope, executeOverviewSplitLoad } from "@/lib/workspace-data-loaders";
 import {
   FolderGit2,
@@ -18,6 +19,9 @@ import {
   GitCommit,
   Layers,
   Activity,
+  Loader2,
+  RefreshCw,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,17 +35,32 @@ interface InsightItem {
   symbols: number;
 }
 
+type SectionStatus = "loading" | "ready" | "error";
+
 export default function OverviewDashboardPage() {
   const { currentOrg, activeWorkspace, isLoading: isTenantLoading } = useTenant();
   const { user } = useAuth();
   const overviewSeqRef = React.useRef(0);
+  const activeWorkspaceIdRef = React.useRef<string | null>(activeWorkspace?.id ?? null);
 
   const [projectCount, setProjectCount] = useState<number>(0);
+  const [projectsStatus, setProjectsStatus] = useState<SectionStatus>("loading");
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+
   const [repoCount, setRepoCount] = useState<number>(0);
+  const [connectedRepos, setConnectedRepos] = useState<any[]>([]);
+  const [reposStatus, setReposStatus] = useState<SectionStatus>("loading");
+  const [reposError, setReposError] = useState<string | null>(null);
+
   const [testRunCount, setTestRunCount] = useState<number>(0);
+  const [testRunsStatus, setTestRunsStatus] = useState<SectionStatus>("loading");
+  const [testRunsError, setTestRunsError] = useState<string | null>(null);
+
   const [prCount, setPrCount] = useState<number>(0);
   const [recentInsights, setRecentInsights] = useState<InsightItem[]>([]);
-  const [connectedRepos, setConnectedRepos] = useState<any[]>([]);
+  const [insightsStatus, setInsightsStatus] = useState<SectionStatus>("loading");
+  const [insightsError, setInsightsError] = useState<string | null>(null);
+
   const [serviceHealth, setServiceHealth] = useState<{
     gateway: boolean | null;
     identity: boolean | null;
@@ -69,82 +88,286 @@ export default function OverviewDashboardPage() {
     });
   }, []);
 
+  const currentOrgId =
+    activeWorkspace?.type === "ORGANIZATION"
+      ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null)
+      : null;
+
+  const getActiveScope = useCallback(
+    () =>
+      buildTenantScope({
+        userId: user?.id ?? null,
+        organizationId: currentOrgId,
+        workspaceId: activeWorkspace?.id ?? null,
+      }),
+    [user?.id, currentOrgId, activeWorkspace?.id]
+  );
+
+  // Immediately clear stale workspace counts and state on workspace/user transition
   useEffect(() => {
-    if (isTenantLoading || !activeWorkspace?.id) return;
-    let isMounted = true;
-    const seq = ++overviewSeqRef.current;
-    const scope = buildTenantScope({
-      userId: user?.id ?? null,
-      organizationId: activeWorkspace.type === "ORGANIZATION" ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null) : null,
-      workspaceId: activeWorkspace.id,
-    });
+    const nextWsId = activeWorkspace?.id ?? null;
+    if (activeWorkspaceIdRef.current !== nextWsId) {
+      activeWorkspaceIdRef.current = nextWsId;
+      overviewSeqRef.current += 1;
+      setProjectCount(0);
+      setRepoCount(0);
+      setConnectedRepos([]);
+      setTestRunCount(0);
+      setPrCount(0);
+      setRecentInsights([]);
+      setProjectsStatus("loading");
+      setProjectsError(null);
+      setReposStatus("loading");
+      setReposError(null);
+      setTestRunsStatus("loading");
+      setTestRunsError(null);
+      setInsightsStatus("loading");
+      setInsightsError(null);
+      setServiceHealth((prev) => ({
+        gateway: prev.gateway,
+        identity: prev.identity,
+        sourceControl: null,
+        testing: null,
+        ai: null,
+        project: null,
+      }));
+    }
+  }, [activeWorkspace?.id, user?.id]);
 
-    executeOverviewSplitLoad({
-      client: apiClient,
-      scope,
-      isCurrent: () => isMounted && overviewSeqRef.current === seq,
-      onCoreReady: ({ projects, repositories, testRuns, aiHealthy }) => {
-        setServiceHealth((prev) => ({
-          ...prev,
-          sourceControl: repositories.ok,
-          testing: testRuns.ok,
-          ai: aiHealthy,
-          project: projects.ok,
-        }));
-        if (projects.ok) {
-          setProjectCount(projects.items.length);
-        }
-        if (repositories.ok) {
-          setConnectedRepos(repositories.items);
-          setRepoCount(repositories.items.length);
-        } else {
-          setConnectedRepos([]);
-          setRepoCount(0);
-        }
-        if (testRuns.ok) {
-          setTestRunCount(testRuns.items.length);
-        }
-      },
-      onInsightsReady: ({ openPrCount, insights }) => {
-        setPrCount(openPrCount);
-        setRecentInsights(insights);
-      },
-    }).catch((err) => {
-      console.warn("Failed to load dashboard statistics:", err);
-    });
+  const loadOverview = useCallback(
+    (forceRefresh = false) => {
+      if (isTenantLoading || !activeWorkspace?.id) return () => {};
+      let isMounted = true;
+      const wsId = activeWorkspace.id;
+      const seq = ++overviewSeqRef.current;
+      const scope = getActiveScope();
+      const isCurrent = () =>
+        isMounted && overviewSeqRef.current === seq && activeWorkspaceIdRef.current === wsId;
 
-    return () => {
-      isMounted = false;
-    };
-  }, [isTenantLoading, currentOrg?.id, activeWorkspace?.id, activeWorkspace?.type, activeWorkspace?.organizationId, user?.id]);
+      setProjectsStatus("loading");
+      setProjectsError(null);
+      setReposStatus("loading");
+      setReposError(null);
+      setTestRunsStatus("loading");
+      setTestRunsError(null);
+      setInsightsStatus("loading");
+      setInsightsError(null);
+
+      executeOverviewSplitLoad({
+        client: apiClient,
+        scope,
+        forceRefresh,
+        isCurrent,
+        onProjectsReady: (items) => {
+          setServiceHealth((prev) => ({ ...prev, project: true }));
+          setProjectCount(items.length);
+          setProjectsStatus("ready");
+          setProjectsError(null);
+        },
+        onProjectsError: (err) => {
+          setServiceHealth((prev) => ({ ...prev, project: false }));
+          setProjectsStatus("error");
+          setProjectsError(formatUserError(err, "Unable to load projects."));
+        },
+        onRepositoriesReady: (items) => {
+          setServiceHealth((prev) => ({ ...prev, sourceControl: true }));
+          setConnectedRepos(items);
+          setRepoCount(items.length);
+          setReposStatus("ready");
+          setReposError(null);
+        },
+        onRepositoriesError: (err) => {
+          setServiceHealth((prev) => ({ ...prev, sourceControl: false }));
+          setReposStatus("error");
+          setReposError(formatUserError(err, "Unable to load connected repositories."));
+        },
+        onTestRunsReady: (items) => {
+          setServiceHealth((prev) => ({ ...prev, testing: true }));
+          setTestRunCount(items.length);
+          setTestRunsStatus("ready");
+          setTestRunsError(null);
+        },
+        onTestRunsError: (err) => {
+          setServiceHealth((prev) => ({ ...prev, testing: false }));
+          setTestRunsStatus("error");
+          setTestRunsError(formatUserError(err, "Unable to load test runs."));
+        },
+        onAiHealthReady: (healthy) => {
+          setServiceHealth((prev) => ({ ...prev, ai: healthy }));
+        },
+        onInsightsReady: ({ openPrCount, insights }) => {
+          setPrCount(openPrCount);
+          setRecentInsights(insights);
+          setInsightsStatus("ready");
+          setInsightsError(null);
+        },
+        onInsightsError: (err) => {
+          setInsightsStatus("error");
+          setInsightsError(formatUserError(err, "Unable to load PR blast radius feed."));
+        },
+      }).catch((err) => {
+        console.warn("Failed to load dashboard statistics:", err);
+      });
+
+      return () => {
+        isMounted = false;
+      };
+    },
+    [isTenantLoading, activeWorkspace?.id, getActiveScope]
+  );
+
+  useEffect(() => {
+    return loadOverview(false);
+  }, [loadOverview]);
+
+  const retryProjectsSection = async () => {
+    if (!activeWorkspace?.id) return;
+    const seq = overviewSeqRef.current;
+    const wsId = activeWorkspace.id;
+    setProjectsStatus("loading");
+    setProjectsError(null);
+    try {
+      const res = await workspaceCache.getOrFetch<any[]>(
+        getActiveScope(),
+        "projects:list",
+        () => apiClient.get<any[]>(`/api/v1/projects?workspaceId=${wsId}`),
+        { ttlMs: 15_000, forceRefresh: true }
+      );
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      const items = Array.isArray(res.data) ? res.data : [];
+      setProjectCount(items.length);
+      setProjectsStatus("ready");
+      setServiceHealth((prev) => ({ ...prev, project: true }));
+    } catch (err) {
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      setProjectsStatus("error");
+      setProjectsError(formatUserError(err, "Unable to load projects."));
+      setServiceHealth((prev) => ({ ...prev, project: false }));
+    }
+  };
+
+  const retryRepositoriesSection = async () => {
+    if (!activeWorkspace?.id) return;
+    const seq = overviewSeqRef.current;
+    const wsId = activeWorkspace.id;
+    setReposStatus("loading");
+    setReposError(null);
+    try {
+      const res = await workspaceCache.getOrFetch<any[]>(
+        getActiveScope(),
+        "repositories:list",
+        () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
+        { ttlMs: 15_000, forceRefresh: true }
+      );
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      const items = Array.isArray(res.data) ? res.data : [];
+      setConnectedRepos(items);
+      setRepoCount(items.length);
+      setReposStatus("ready");
+      setServiceHealth((prev) => ({ ...prev, sourceControl: true }));
+    } catch (err) {
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      setReposStatus("error");
+      setReposError(formatUserError(err, "Unable to load connected repositories."));
+      setServiceHealth((prev) => ({ ...prev, sourceControl: false }));
+    }
+  };
+
+  const retryTestRunsSection = async () => {
+    if (!activeWorkspace?.id) return;
+    const seq = overviewSeqRef.current;
+    const wsId = activeWorkspace.id;
+    setTestRunsStatus("loading");
+    setTestRunsError(null);
+    try {
+      const res = await workspaceCache.getOrFetch<any[]>(
+        getActiveScope(),
+        "test-runs:list",
+        () => apiClient.get<any[]>("/api/v1/test-runs"),
+        { ttlMs: 15_000, forceRefresh: true }
+      );
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      const items = Array.isArray(res.data) ? res.data : [];
+      setTestRunCount(items.length);
+      setTestRunsStatus("ready");
+      setServiceHealth((prev) => ({ ...prev, testing: true }));
+    } catch (err) {
+      if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
+      setTestRunsStatus("error");
+      setTestRunsError(formatUserError(err, "Unable to load test runs."));
+      setServiceHealth((prev) => ({ ...prev, testing: false }));
+    }
+  };
+
+  const retryInsightsSection = () => {
+    loadOverview(true);
+  };
 
   const metrics = [
     {
       title: "Governed Projects",
-      value: projectCount.toString(),
+      value: projectsStatus === "loading" && projectCount === 0 ? "…" : projectsStatus === "error" && projectCount === 0 ? "—" : projectCount.toString(),
       subtext: "Active in current tenant",
-      indicator: projectCount > 0 ? "Synchronized" : "None initialized",
+      status: projectsStatus,
+      error: projectsError,
+      onRetry: retryProjectsSection,
+      indicator:
+        projectsStatus === "loading"
+          ? "Loading..."
+          : projectsStatus === "error"
+          ? "Load failed"
+          : projectCount > 0
+          ? "Synchronized"
+          : "None initialized",
       icon: FolderGit2,
     },
     {
       title: "Connected Repositories",
-      value: repoCount.toString(),
+      value: reposStatus === "loading" && repoCount === 0 ? "…" : reposStatus === "error" && repoCount === 0 ? "—" : repoCount.toString(),
       subtext: "GitHub App webhooks active",
-      indicator: repoCount > 0 ? "Real-time delivery" : "Pending setup",
+      status: reposStatus,
+      error: reposError,
+      onRetry: retryRepositoriesSection,
+      indicator:
+        reposStatus === "loading"
+          ? "Loading..."
+          : reposStatus === "error"
+          ? "Load failed"
+          : repoCount > 0
+          ? "Real-time delivery"
+          : "Pending setup",
       icon: Radio,
     },
     {
       title: "Test Ingestions",
-      value: testRunCount.toString(),
+      value: testRunsStatus === "loading" && testRunCount === 0 ? "…" : testRunsStatus === "error" && testRunCount === 0 ? "—" : testRunCount.toString(),
       subtext: "Deterministic verification runs",
-      indicator: testRunCount > 0 ? "Automated pass" : "Awaiting suites",
+      status: testRunsStatus,
+      error: testRunsError,
+      onRetry: retryTestRunsSection,
+      indicator:
+        testRunsStatus === "loading"
+          ? "Loading..."
+          : testRunsStatus === "error"
+          ? "Load failed"
+          : testRunCount > 0
+          ? "Suites ingested"
+          : "Awaiting suites",
       icon: CheckCircle2,
     },
     {
       title: "Open Pull Requests",
-      value: prCount.toString(),
+      value: insightsStatus === "loading" && prCount === 0 ? "…" : insightsStatus === "error" && prCount === 0 ? "—" : prCount.toString(),
       subtext: "Blast radius monitored",
-      indicator: "Zero unreviewed regressions",
+      status: insightsStatus,
+      error: insightsError,
+      onRetry: retryInsightsSection,
+      indicator:
+        insightsStatus === "loading"
+          ? "Scanning PRs..."
+          : insightsStatus === "error"
+          ? "Feed unavailable"
+          : "Live PR telemetry",
       icon: GitPullRequest,
     },
   ];
@@ -216,9 +439,28 @@ export default function OverviewDashboardPage() {
                 {metric.value}
               </div>
               <p className="text-[11px] text-zinc-500 mt-1">{metric.subtext}</p>
-              <div className="mt-2.5 pt-2 border-t border-[#1C1C21] flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {metric.indicator}
+              <div className="mt-2.5 pt-2 border-t border-[#1C1C21] flex items-center justify-between gap-2 text-[11px] text-zinc-400 font-mono">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      metric.status === "error"
+                        ? "bg-rose-500"
+                        : metric.status === "loading"
+                        ? "bg-amber-400 animate-pulse"
+                        : "bg-emerald-500"
+                    }`}
+                  />
+                  {metric.indicator}
+                </span>
+                {metric.status === "error" && (
+                  <button
+                    type="button"
+                    onClick={metric.onRetry}
+                    className="text-rose-400 hover:text-rose-300 underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             </Card>
           );
@@ -286,7 +528,23 @@ export default function OverviewDashboardPage() {
           </div>
 
           <div className="space-y-2">
-            {recentInsights.length === 0 ? (
+            {insightsStatus === "loading" && recentInsights.length === 0 ? (
+              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-400 flex items-center justify-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Loading PR &amp; commit blast radius insights...
+              </div>
+            ) : insightsStatus === "error" && recentInsights.length === 0 ? (
+              <div className="p-6 text-center rounded-md border border-rose-900/40 bg-rose-950/10 text-xs text-rose-300 space-y-2">
+                <p className="flex items-center justify-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {insightsError || "Unable to load PR blast radius feed."}
+                </p>
+                <Button variant="outline" size="sm" onClick={retryInsightsSection} className="h-7 text-xs gap-1.5 border-rose-800/70">
+                  <RefreshCw className="h-3 w-3" />
+                  Retry
+                </Button>
+              </div>
+            ) : recentInsights.length === 0 ? (
               <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-500">
                 No commit or PR analyses ingested yet. Push a commit or inspect a pull request in AI Insights to view semantic impact.
               </div>
@@ -314,8 +572,8 @@ export default function OverviewDashboardPage() {
                       item.risk === "LOW"
                         ? "riskLow"
                         : item.risk === "MEDIUM"
-                        ? "riskMedium"
-                        : "riskHigh"
+                          ? "riskMedium"
+                          : "riskHigh"
                     }
                     className="font-mono text-[10px]"
                   >
@@ -342,13 +600,12 @@ export default function OverviewDashboardPage() {
             <div className="flex items-center gap-2">
               <Badge
                 variant="outline"
-                className={`font-mono tabular-nums text-[10px] ${
-                  isProbing
-                    ? "text-zinc-400 border-zinc-800"
-                    : allHealthy
+                className={`font-mono tabular-nums text-[10px] ${isProbing
+                  ? "text-zinc-400 border-zinc-800"
+                  : allHealthy
                     ? "text-emerald-400 border-emerald-800"
                     : "text-amber-400 border-amber-800"
-                }`}
+                  }`}
               >
                 {isProbing ? "CHECKING" : allHealthy ? "PLATFORM READY" : `${healthyCount}/${systemChecks.length} ACTIVE`}
               </Badge>
@@ -361,7 +618,23 @@ export default function OverviewDashboardPage() {
           </div>
 
           <div className="space-y-1.5">
-            {connectedRepos.length === 0 ? (
+            {reposStatus === "loading" && connectedRepos.length === 0 ? (
+              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-400 flex items-center justify-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Loading workspace repositories...
+              </div>
+            ) : reposStatus === "error" && connectedRepos.length === 0 ? (
+              <div className="p-6 text-center rounded-md border border-rose-900/40 bg-rose-950/10 text-xs text-rose-300 space-y-2">
+                <p className="flex items-center justify-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {reposError || "Unable to load connected repositories."}
+                </p>
+                <Button variant="outline" size="sm" onClick={retryRepositoriesSection} className="h-7 text-xs gap-1.5 border-rose-800/70">
+                  <RefreshCw className="h-3 w-3" />
+                  Retry
+                </Button>
+              </div>
+            ) : connectedRepos.length === 0 ? (
               <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-500 space-y-2">
                 <p>No GitHub repositories connected to this workspace yet.</p>
                 <Link href="/repositories" className="inline-block">
@@ -394,11 +667,10 @@ export default function OverviewDashboardPage() {
                     </div>
                     <Badge
                       variant="outline"
-                      className={`shrink-0 font-mono text-[10px] ${
-                        isSynced
-                          ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
-                          : "border-amber-900 text-amber-400 bg-amber-950/20"
-                      }`}
+                      className={`shrink-0 font-mono text-[10px] ${isSynced
+                        ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
+                        : "border-amber-900 text-amber-400 bg-amber-950/20"
+                        }`}
                     >
                       {syncState}
                     </Badge>

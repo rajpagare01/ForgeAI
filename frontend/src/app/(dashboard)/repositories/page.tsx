@@ -21,6 +21,7 @@ import {
   executeRepositoryBatchImport,
   executeRepositoryManualSync,
 } from "@/lib/repository-sync-helpers";
+import { resolveRepositoryVisibilityPresentation } from "@/lib/repo-selector-state";
 import {
   GitPullRequest,
   CheckCircle2,
@@ -32,6 +33,7 @@ import {
   GitBranch,
   Lock,
   Globe,
+  HelpCircle,
   Radio,
   Plus,
   Loader2,
@@ -77,7 +79,7 @@ import { formatDate } from "@/lib/utils";
 export default function RepositoriesPage() {
   const { currentOrg, isLoading: isTenantLoading, activeWorkspace, isPersonalWorkspace } = useTenant();
   const { user } = useAuth();
-  
+
   // Core unified state
   const [connection, setConnection] = useState<GitHubConnectionResponse | null>(null);
   const [connectionState, setConnectionState] = useState<GitHubConnectionState>("CHECKING_APP_INSTALLATION");
@@ -944,92 +946,102 @@ export default function RepositoriesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {repositories.map((repo) => (
-                <TableRow key={repo.id} className="border-[#1C1C21] hover:bg-[#141418]">
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-7 w-7 items-center justify-center rounded bg-[#141418] text-zinc-400 border border-[#26262C]">
-                        {repo.isPrivate ? <Lock className="h-3.5 w-3.5 text-amber-400" /> : <Globe className="h-3.5 w-3.5" />}
+              {repositories.map((repo) => {
+                const visibility = resolveRepositoryVisibilityPresentation(repo.isPrivate);
+                return (
+                  <TableRow key={repo.id} className="border-[#1C1C21] hover:bg-[#141418]">
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-7 w-7 items-center justify-center rounded bg-[#141418] text-zinc-400 border border-[#26262C]">
+                          {visibility.state === "PRIVATE" ? (
+                            <Lock className="h-3.5 w-3.5 text-amber-400" />
+                          ) : visibility.state === "PUBLIC" ? (
+                            <Globe className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <HelpCircle className="h-3.5 w-3.5 text-zinc-400" />
+                          )}
+                        </div>
+                        <div>
+                          <div className="font-medium text-zinc-200 text-xs">{repo.fullName}</div>
+                          <a
+                            href={`https://github.com/${repo.fullName}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] text-zinc-500 hover:text-zinc-300 flex items-center gap-1"
+                          >
+                            View on GitHub
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        </div>
                       </div>
-                      <div>
-                        <div className="font-medium text-zinc-200 text-xs">{repo.fullName}</div>
-                        <a
-                          href={`https://github.com/${repo.fullName}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[11px] text-zinc-500 hover:text-zinc-300 flex items-center gap-1"
-                        >
-                          View on GitHub
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className={`font-mono text-[10px] ${
-                        repo.isPrivate
-                          ? "border-amber-900 text-amber-400 bg-amber-950/20"
-                          : "border-[#26262C] text-zinc-400"
-                      }`}
-                    >
-                      {repo.isPrivate ? "Private" : "Public"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-xs text-zinc-300">{repo.defaultBranch}</span>
-                      {repo.latestObservedSha && (
-                        <Badge variant="outline" className="text-[9px] font-mono text-zinc-400 border-[#26262C] px-1 py-0">
-                          {repo.latestObservedSha.slice(0, 7)}
-                        </Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-mono text-[10px] border-[#26262C] text-zinc-400">
-                      {repo.scope || "PERSONAL"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    {renderSyncStatusBadge(repo)}
-                  </TableCell>
-                  <TableCell className="text-xs text-zinc-400 font-mono">
-                    {repo.lastSyncAt ? formatDate(repo.lastSyncAt) : "Never"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleSyncRepository(repo.id, repo.fullName)}
-                        disabled={syncingRepoId === repo.id || disconnectingRepoId === repo.id}
-                        className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
-                        title="Re-synchronize repository commits, pull requests, and webhooks"
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="outline"
+                        className={`font-mono text-[10px] ${visibility.state === "PRIVATE"
+                            ? "border-amber-900 text-amber-400 bg-amber-950/20"
+                            : visibility.state === "PUBLIC"
+                              ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
+                              : "border-[#26262C] text-zinc-400 bg-[#141418]"
+                          }`}
                       >
-                        <RefreshCw className={`h-3 w-3 ${syncingRepoId === repo.id ? "animate-spin" : ""}`} />
-                        Sync
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDisconnectRepository(repo.id, repo.fullName)}
-                        disabled={disconnectingRepoId === repo.id || syncingRepoId === repo.id}
-                        className="text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20 text-xs gap-1 h-7 px-2"
-                        title="Disconnect repository from workspace"
-                      >
-                        {disconnectingRepoId === repo.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3 w-3" />
+                        {visibility.label}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs text-zinc-300">{repo.defaultBranch}</span>
+                        {repo.latestObservedSha && (
+                          <Badge variant="outline" className="text-[9px] font-mono text-zinc-400 border-[#26262C] px-1 py-0">
+                            {repo.latestObservedSha.slice(0, 7)}
+                          </Badge>
                         )}
-                        Disconnect
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="font-mono text-[10px] border-[#26262C] text-zinc-400">
+                        {repo.scope || "PERSONAL"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {renderSyncStatusBadge(repo)}
+                    </TableCell>
+                    <TableCell className="text-xs text-zinc-400 font-mono">
+                      {repo.lastSyncAt ? formatDate(repo.lastSyncAt) : "Never"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleSyncRepository(repo.id, repo.fullName)}
+                          disabled={syncingRepoId === repo.id || disconnectingRepoId === repo.id}
+                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          title="Re-synchronize repository commits, pull requests, and webhooks"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${syncingRepoId === repo.id ? "animate-spin" : ""}`} />
+                          Sync
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDisconnectRepository(repo.id, repo.fullName)}
+                          disabled={disconnectingRepoId === repo.id || syncingRepoId === repo.id}
+                          className="text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20 text-xs gap-1 h-7 px-2"
+                          title="Disconnect repository from workspace"
+                        >
+                          {disconnectingRepoId === repo.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          Disconnect
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         )}
@@ -1081,6 +1093,7 @@ export default function RepositoriesPage() {
           <div className="divide-y divide-[#1C1C21]">
             {availableRepos.map((repo) => {
               const isAlreadyConnected = existingRepoFullNames.has(repo.fullName.toLowerCase());
+              const availVisibility = resolveRepositoryVisibilityPresentation(repo.isPrivate);
               return (
                 <div
                   key={repo.id}
@@ -1088,10 +1101,12 @@ export default function RepositoriesPage() {
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="flex h-7 w-7 items-center justify-center rounded bg-[#141418] text-zinc-400 border border-[#26262C]">
-                      {repo.isPrivate ? (
+                      {availVisibility.state === "PRIVATE" ? (
                         <Lock className="h-3.5 w-3.5 text-amber-400" />
+                      ) : availVisibility.state === "PUBLIC" ? (
+                        <Globe className="h-3.5 w-3.5 text-emerald-400" />
                       ) : (
-                        <Globe className="h-3.5 w-3.5 text-zinc-400" />
+                        <HelpCircle className="h-3.5 w-3.5 text-zinc-400" />
                       )}
                     </div>
                     <div>
@@ -1099,13 +1114,14 @@ export default function RepositoriesPage() {
                         <span className="text-xs font-semibold text-zinc-200">{repo.fullName}</span>
                         <Badge
                           variant="outline"
-                          className={`font-mono text-[9px] ${
-                            repo.isPrivate
-                              ? "text-amber-400 border-amber-900"
-                              : "text-zinc-500 border-[#26262C]"
-                          }`}
+                          className={`font-mono text-[9px] ${availVisibility.state === "PRIVATE"
+                              ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                              : availVisibility.state === "PUBLIC"
+                                ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                                : "text-zinc-400 border-[#26262C]"
+                            }`}
                         >
-                          {repo.isPrivate ? "Private" : "Public"}
+                          {availVisibility.label}
                         </Badge>
                         <span className="text-[10px] text-zinc-500 font-mono">
                           branch: {repo.defaultBranch}
@@ -1244,18 +1260,18 @@ export default function RepositoriesPage() {
                 {availableRepos.map((repo) => {
                   const isConnected = existingRepoFullNames.has(repo.fullName.toLowerCase());
                   const isChecked = selectedRepoNames.includes(repo.fullName);
+                  const modalVisibility = resolveRepositoryVisibilityPresentation(repo.isPrivate);
 
                   return (
                     <div
                       key={repo.id}
                       onClick={() => !isConnected && toggleRepoSelection(repo.fullName)}
-                      className={`flex items-center justify-between p-2 rounded-md border transition-all ${
-                        isConnected
+                      className={`flex items-center justify-between p-2 rounded-md border transition-all ${isConnected
                           ? "border-transparent bg-[#141418]/50"
                           : isChecked
-                          ? "border-zinc-500 bg-[#141418] cursor-pointer"
-                          : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C] cursor-pointer"
-                      }`}
+                            ? "border-zinc-500 bg-[#141418] cursor-pointer"
+                            : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C] cursor-pointer"
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         {!isConnected && (
@@ -1272,13 +1288,14 @@ export default function RepositoriesPage() {
                             <span className="text-xs font-semibold text-zinc-200">{repo.fullName}</span>
                             <Badge
                               variant="outline"
-                              className={`font-mono text-[9px] py-0 px-1.5 ${
-                                repo.isPrivate
-                                  ? "text-amber-400 border-amber-900"
-                                  : "text-zinc-500 border-[#26262C]"
-                              }`}
+                              className={`font-mono text-[9px] py-0 px-1.5 ${modalVisibility.state === "PRIVATE"
+                                  ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                                  : modalVisibility.state === "PUBLIC"
+                                    ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                                    : "text-zinc-400 border-[#26262C]"
+                                }`}
                             >
-                              {repo.isPrivate ? "Private" : "Public"}
+                              {modalVisibility.label}
                             </Badge>
                           </div>
                           <span className="text-[10px] text-zinc-500 font-mono">

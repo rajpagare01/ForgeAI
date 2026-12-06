@@ -3,6 +3,9 @@ package com.forgeai.project.presentation.controller;
 import com.forgeai.project.application.command.CreateProjectCommand;
 import com.forgeai.project.application.command.CreateRequirementCommand;
 import com.forgeai.project.application.command.CreateTaskCommand;
+import com.forgeai.project.application.command.LinkCodeArtifactCommand;
+import com.forgeai.project.application.command.UpdateTaskStatusCommand;
+import com.forgeai.project.application.service.GitTaskReferenceMatcher;
 import com.forgeai.project.application.service.IdempotencyService;
 import com.forgeai.project.application.service.ProjectApplicationService;
 import com.forgeai.project.application.service.RequirementApplicationService;
@@ -55,18 +58,19 @@ public class ProjectController {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setSourceControlClient(com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient) {
+    public void setSourceControlClient(
+            com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient) {
         this.sourceControlClient = sourceControlClient;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public ProjectController(ProjectApplicationService projectApplicationService,
-                             RequirementApplicationService requirementApplicationService,
-                             TaskApplicationService taskApplicationService,
-                             ProjectRepositoryLinkRepository projectRepositoryLinkRepository,
-                             RequirementRepository requirementRepository,
-                             TaskRepository taskRepository,
-                             com.forgeai.project.domain.repository.CodeLinkRepository codeLinkRepository) {
+            RequirementApplicationService requirementApplicationService,
+            TaskApplicationService taskApplicationService,
+            ProjectRepositoryLinkRepository projectRepositoryLinkRepository,
+            RequirementRepository requirementRepository,
+            TaskRepository taskRepository,
+            com.forgeai.project.domain.repository.CodeLinkRepository codeLinkRepository) {
         this.projectApplicationService = projectApplicationService;
         this.requirementApplicationService = requirementApplicationService;
         this.taskApplicationService = taskApplicationService;
@@ -77,8 +81,8 @@ public class ProjectController {
     }
 
     public ProjectController(ProjectApplicationService projectApplicationService,
-                             RequirementApplicationService requirementApplicationService,
-                             TaskApplicationService taskApplicationService) {
+            RequirementApplicationService requirementApplicationService,
+            TaskApplicationService taskApplicationService) {
         this(projectApplicationService, requirementApplicationService, taskApplicationService, null, null, null, null);
     }
 
@@ -104,7 +108,8 @@ public class ProjectController {
                         () -> enrichProjectResponse(
                                 projectApplicationService.createProject(effectiveWsId, orgId, userId, command),
                                 orgId))
-                : enrichProjectResponse(projectApplicationService.createProject(effectiveWsId, orgId, userId, command), orgId);
+                : enrichProjectResponse(projectApplicationService.createProject(effectiveWsId, orgId, userId, command),
+                        orgId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -133,6 +138,11 @@ public class ProjectController {
             @Valid @RequestBody CreateRequirementCommand command) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException(
+                    "Authenticated user context (X-User-Id) is required to create requirements");
+        }
+        requirementApplicationService.authorizeRequirementCreation(orgId, projectId, userId);
         String scopeKey = buildScopeKey(orgId, TenantContext.getWorkspaceId(), userId, projectId);
         RequirementResponse response = idempotencyService != null
                 ? idempotencyService.executeIdempotent(
@@ -153,7 +163,8 @@ public class ProjectController {
     public ResponseEntity<List<RequirementResponse>> listRequirements(@PathVariable UUID projectId) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
-        List<RequirementResponse> list = requirementApplicationService.listRequirements(orgId, projectId, userId).stream()
+        List<RequirementResponse> list = requirementApplicationService.listRequirements(orgId, projectId, userId)
+                .stream()
                 .map(RequirementResponse::from)
                 .collect(Collectors.toList());
         return ResponseEntity.ok(list);
@@ -170,6 +181,7 @@ public class ProjectController {
         if (reporterId == null) {
             throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to create tasks");
         }
+        taskApplicationService.authorizeTaskCreation(orgId, projectId, reporterId, command.assigneeId());
         String scopeKey = buildScopeKey(orgId, TenantContext.getWorkspaceId(), reporterId, projectId);
         TaskResponse response = idempotencyService != null
                 ? idempotencyService.executeIdempotent(
@@ -189,7 +201,8 @@ public class ProjectController {
     private String buildScopeKey(UUID orgId, UUID workspaceId, UUID userId, UUID projectId) {
         String tenantPart = orgId != null ? "org:" + orgId
                 : (workspaceId != null ? "ws:" + workspaceId : "user:" + userId);
-        return projectId != null ? tenantPart + "|proj:" + projectId : tenantPart;
+        String base = projectId != null ? tenantPart + "|proj:" + projectId : tenantPart;
+        return userId != null ? base + "|user:" + userId : base;
     }
 
     @GetMapping("/{projectId}/assignable-members")
@@ -266,7 +279,8 @@ public class ProjectController {
                             if (!digits.isBlank()) {
                                 try {
                                     linkedPrNumber = Integer.parseInt(digits);
-                                } catch (NumberFormatException ignored) {}
+                                } catch (NumberFormatException ignored) {
+                                }
                             }
                         }
                     }
@@ -283,13 +297,12 @@ public class ProjectController {
             String message,
             String branch,
             Integer prNumber,
-            @jakarta.validation.constraints.NotNull(message = "repositoryId is required")
-            UUID repositoryId
-    ) {}
+            @jakarta.validation.constraints.NotNull(message = "repositoryId is required") UUID repositoryId) {
+    }
 
     public record SyncGitActivityRequest(
-            List<@Valid GitActivityItem> activities
-    ) {}
+            List<@Valid GitActivityItem> activities) {
+    }
 
     @PostMapping("/{projectId}/sync-git-activity")
     public ResponseEntity<Map<String, Object>> syncGitActivity(
@@ -297,6 +310,9 @@ public class ProjectController {
             @RequestBody(required = false) SyncGitActivityRequest request) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to sync Git activity");
+        }
         Project project = projectApplicationService.getProject(projectId, orgId, userId);
         if (project == null) {
             return ResponseEntity.notFound().build();
@@ -307,7 +323,8 @@ public class ProjectController {
                 ? request.activities()
                 : List.of();
 
-        // Verify every submitted repositoryId is linked to this project and belongs to the active workspace/org
+        // Verify every submitted repositoryId is linked to this project and belongs to
+        // the active workspace/org
         java.util.Set<UUID> verifiedRepoIds = new java.util.HashSet<>();
         for (GitActivityItem act : items) {
             if (act.repositoryId() == null) {
@@ -316,8 +333,10 @@ public class ProjectController {
             if (verifiedRepoIds.add(act.repositoryId())) {
                 if (projectRepositoryLinkRepository != null) {
                     boolean linked = project.getOrganizationId() != null
-                            ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(project.getOrganizationId(), projectId, act.repositoryId())
-                            : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(projectId, act.repositoryId());
+                            ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(
+                                    project.getOrganizationId(), projectId, act.repositoryId())
+                            : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(projectId,
+                                    act.repositoryId());
                     if (!linked) {
                         throw new AccessDeniedException("Repository is not linked to this project.");
                     }
@@ -337,69 +356,68 @@ public class ProjectController {
         int linkedCount = 0;
         int statusProgressedCount = 0;
 
-        java.util.regex.Pattern fixPattern = java.util.regex.Pattern.compile(
-                "(?i)\\b(fix|fixes|fixed|close|closes|closed|complete|completed|done)\\b");
-
         for (Task task : tasks) {
             String key = task.getTaskKey();
-            if (key == null) continue;
+            if (key == null || key.isBlank())
+                continue;
 
+            Task currentTask = task;
             for (GitActivityItem act : items) {
-                boolean matched = false;
-                if (act.message() != null && act.message().toUpperCase().contains(key.toUpperCase())) {
-                    matched = true;
-                } else if (act.branch() != null && act.branch().toUpperCase().contains(key.toUpperCase())) {
-                    matched = true;
-                }
+                boolean matchedInMessage = GitTaskReferenceMatcher.containsExactKey(act.message(), key);
+                boolean matchedInBranch = GitTaskReferenceMatcher.containsExactKey(act.branch(), key);
+                boolean matched = matchedInMessage || matchedInBranch;
 
                 if (matched) {
                     if (act.sha() != null && !act.sha().isBlank() && codeLinkRepository != null) {
-                        if (!codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(task.getId(), com.forgeai.project.domain.model.CodeLinkType.COMMIT, act.sha())) {
-                            codeLinkRepository.save(com.forgeai.project.domain.model.CodeLink.builder()
-                                    .organizationId(task.getOrganizationId())
-                                    .workspaceId(task.getWorkspaceId() != null ? task.getWorkspaceId() : task.getOrganizationId())
-                                    .taskId(task.getId())
-                                    .linkType(com.forgeai.project.domain.model.CodeLinkType.COMMIT)
-                                    .externalRef(act.sha())
-                                    .repositoryId(act.repositoryId())
-                                    .createdBy("GIT_SYNC_MANUAL")
-                                    .createdAt(java.time.Instant.now())
-                                    .build());
+                        if (!codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+                                currentTask.getId(), CodeLinkType.COMMIT, act.sha(), act.repositoryId())) {
+                            taskApplicationService.linkCodeArtifact(
+                                    orgId,
+                                    currentTask.getId(),
+                                    userId,
+                                    new LinkCodeArtifactCommand(
+                                            CodeLinkType.COMMIT,
+                                            act.sha(),
+                                            act.repositoryId(),
+                                            "GIT_SYNC_MANUAL"));
                             linkedCount++;
                         }
                     }
                     if (act.prNumber() != null && codeLinkRepository != null) {
                         String prRef = "PR-#" + act.prNumber();
-                        if (!codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(task.getId(), com.forgeai.project.domain.model.CodeLinkType.PULL_REQUEST, prRef)) {
-                            codeLinkRepository.save(com.forgeai.project.domain.model.CodeLink.builder()
-                                    .organizationId(task.getOrganizationId())
-                                    .workspaceId(task.getWorkspaceId() != null ? task.getWorkspaceId() : task.getOrganizationId())
-                                    .taskId(task.getId())
-                                    .linkType(com.forgeai.project.domain.model.CodeLinkType.PULL_REQUEST)
-                                    .externalRef(prRef)
-                                    .repositoryId(act.repositoryId())
-                                    .createdBy("GIT_SYNC_MANUAL")
-                                    .createdAt(java.time.Instant.now())
-                                    .build());
+                        if (!codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+                                currentTask.getId(), CodeLinkType.PULL_REQUEST, prRef, act.repositoryId())) {
+                            taskApplicationService.linkCodeArtifact(
+                                    orgId,
+                                    currentTask.getId(),
+                                    userId,
+                                    new LinkCodeArtifactCommand(
+                                            CodeLinkType.PULL_REQUEST,
+                                            prRef,
+                                            act.repositoryId(),
+                                            "GIT_SYNC_MANUAL"));
                             linkedCount++;
                         }
                     }
 
-                    boolean hasFix = act.message() != null && fixPattern.matcher(act.message()).find();
-                    boolean changed = false;
-                    if (hasFix && task.getStatus() != TaskStatus.DONE) {
-                        task.setStatus(TaskStatus.DONE);
-                        changed = true;
-                    } else if (act.prNumber() != null && (task.getStatus() == TaskStatus.TODO || task.getStatus() == TaskStatus.IN_PROGRESS)) {
-                        task.setStatus(TaskStatus.IN_REVIEW);
-                        changed = true;
-                    } else if (task.getStatus() == TaskStatus.TODO) {
-                        task.setStatus(TaskStatus.IN_PROGRESS);
-                        changed = true;
+                    boolean hasScopedCompletion = matchedInMessage
+                            && GitTaskReferenceMatcher.isTaskCompletedInText(act.message(), key);
+                    TaskStatus targetStatus = null;
+                    if (hasScopedCompletion && currentTask.getStatus() != TaskStatus.DONE) {
+                        targetStatus = TaskStatus.DONE;
+                    } else if (act.prNumber() != null
+                            && (currentTask.getStatus() == TaskStatus.TODO
+                                    || currentTask.getStatus() == TaskStatus.IN_PROGRESS)) {
+                        targetStatus = TaskStatus.IN_REVIEW;
+                    } else if (currentTask.getStatus() == TaskStatus.TODO) {
+                        targetStatus = TaskStatus.IN_PROGRESS;
                     }
-                    if (changed && taskRepository != null) {
-                        task.setUpdatedAt(java.time.Instant.now());
-                        taskRepository.save(task);
+                    if (targetStatus != null && currentTask.getStatus().canTransitionTo(targetStatus)) {
+                        currentTask = taskApplicationService.updateTaskStatus(
+                                orgId,
+                                currentTask.getId(),
+                                userId,
+                                new UpdateTaskStatusCommand(targetStatus, currentTask.getVersion()));
                         statusProgressedCount++;
                     }
                 }
@@ -410,12 +428,12 @@ public class ProjectController {
                 "projectId", projectId,
                 "linkedCount", linkedCount,
                 "statusProgressedCount", statusProgressedCount,
-                "status", "SYNCED"
-        ));
+                "status", "SYNCED"));
     }
 
     private ProjectResponse enrichProjectResponse(Project project, UUID orgId) {
-        if (project == null) return null;
+        if (project == null)
+            return null;
         return enrichProjectResponses(List.of(project), orgId).get(0);
     }
 
@@ -487,11 +505,16 @@ public class ProjectController {
                 if (tCount > 0) {
                     double weightedSum = 0.0;
                     for (Task t : projectTasks) {
-                        if (t.getStatus() == TaskStatus.DONE) weightedSum += 1.0;
-                        else if (t.getStatus() == TaskStatus.IN_REVIEW) weightedSum += 0.8;
-                        else if (t.getStatus() == TaskStatus.IN_PROGRESS) weightedSum += 0.5;
-                        else if (t.getStatus() == TaskStatus.TODO) weightedSum += 0.25;
-                        else weightedSum += 0.0; // BLOCKED
+                        if (t.getStatus() == TaskStatus.DONE)
+                            weightedSum += 1.0;
+                        else if (t.getStatus() == TaskStatus.IN_REVIEW)
+                            weightedSum += 0.8;
+                        else if (t.getStatus() == TaskStatus.IN_PROGRESS)
+                            weightedSum += 0.5;
+                        else if (t.getStatus() == TaskStatus.TODO)
+                            weightedSum += 0.25;
+                        else
+                            weightedSum += 0.0; // BLOCKED
                     }
                     taskScore = weightedSum / tCount;
                 }

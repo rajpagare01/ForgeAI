@@ -74,31 +74,40 @@ public class TaskApplicationService {
         Project project = resolveProject(organizationId, projectId, reporterId);
         UUID effectiveOrgId = project.getOrganizationId();
 
-        // 2. Validate requirement if supplied and ensure it belongs to the SAME project and workspace
+        // 2. Validate requirement if supplied and ensure it belongs to the SAME project
+        // and workspace
         if (command.requirementId() != null) {
             Requirement req;
             if (effectiveOrgId != null) {
                 req = requirementRepository.findByIdAndOrganizationId(command.requirementId(), effectiveOrgId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + command.requirementId() + " in org=" + effectiveOrgId));
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Requirement not found: id=" + command.requirementId() + " in org=" + effectiveOrgId));
             } else {
                 req = requirementRepository.findById(command.requirementId())
-                        .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + command.requirementId()));
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Requirement not found: id=" + command.requirementId()));
             }
-            if (project.getWorkspaceId() != null && req.getWorkspaceId() != null && !project.getWorkspaceId().equals(req.getWorkspaceId())) {
-                throw new IllegalArgumentException("Requirement " + command.requirementId() + " does not belong to the active project workspace.");
+            if (project.getWorkspaceId() != null && req.getWorkspaceId() != null
+                    && !project.getWorkspaceId().equals(req.getWorkspaceId())) {
+                throw new IllegalArgumentException(
+                        "Requirement " + command.requirementId() + " does not belong to the active project workspace.");
             }
             if (!req.getProjectId().equals(projectId)) {
-                throw new IllegalArgumentException("Requirement " + command.requirementId() + " belongs to project " + req.getProjectId() + ", not " + projectId);
+                throw new IllegalArgumentException("Requirement " + command.requirementId() + " belongs to project "
+                        + req.getProjectId() + ", not " + projectId);
             }
         }
 
-        // 3. Unique task key within project (case-insensitive normalization matches persisted uppercase key)
+        // 3. Unique task key within project (case-insensitive normalization matches
+        // persisted uppercase key)
         String normalizedTaskKey = command.taskKey().trim().toUpperCase();
         if (taskRepository.existsByProjectIdAndTaskKey(projectId, normalizedTaskKey)) {
-            throw new DuplicateResourceException("Task with key '" + normalizedTaskKey + "' already exists in project " + projectId);
+            throw new DuplicateResourceException(
+                    "Task with key '" + normalizedTaskKey + "' already exists in project " + projectId);
         }
 
-        // 4. Enforce actor permissions and assignee membership/eligibility against persisted project scope
+        // 4. Enforce actor permissions and assignee membership/eligibility against
+        // persisted project scope
         enforceTaskOperationPolicy(project, reporterId, command.assigneeId(), command.assigneeId() != null);
 
         Instant now = Instant.now();
@@ -127,7 +136,8 @@ public class TaskApplicationService {
                 .taskId(saved.getId())
                 .projectId(saved.getProjectId())
                 .workspaceId(saved.getWorkspaceId())
-                .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .organizationId(effectiveOrgId != null ? effectiveOrgId
+                        : UUID.fromString("00000000-0000-0000-0000-000000000000"))
                 .taskKey(saved.getTaskKey())
                 .title(saved.getTitle())
                 .status(saved.getStatus())
@@ -149,9 +159,13 @@ public class TaskApplicationService {
 
     @Transactional
     public Task updateTaskStatus(UUID organizationId, UUID taskId, UUID userId, UpdateTaskStatusCommand command) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update task status");
+        }
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Task not found: id=" + taskId));
-        resolveProject(organizationId, task.getProjectId(), userId);
+        Project project = resolveProject(organizationId, task.getProjectId(), userId);
+        verifyProjectWriteAccess(project, userId);
 
         if (command.version() != null && !command.version().equals(task.getVersion())) {
             throw new jakarta.persistence.OptimisticLockException(
@@ -176,7 +190,8 @@ public class TaskApplicationService {
                 .taskId(updated.getId())
                 .projectId(updated.getProjectId())
                 .workspaceId(updated.getWorkspaceId())
-                .organizationId(updated.getOrganizationId() != null ? updated.getOrganizationId() : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .organizationId(updated.getOrganizationId() != null ? updated.getOrganizationId()
+                        : UUID.fromString("00000000-0000-0000-0000-000000000000"))
                 .taskKey(updated.getTaskKey())
                 .oldStatus(currentStatus)
                 .newStatus(targetStatus)
@@ -206,10 +221,13 @@ public class TaskApplicationService {
         UUID effectiveOrgId = project.getOrganizationId();
         if (projectRepositoryLinkRepository != null) {
             boolean linkedToProject = effectiveOrgId != null
-                    ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(effectiveOrgId, project.getId(), command.repositoryId())
-                    : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(project.getId(), command.repositoryId());
+                    ? projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(effectiveOrgId, project.getId(),
+                            command.repositoryId())
+                    : projectRepositoryLinkRepository.existsByProjectIdAndRepositoryId(project.getId(),
+                            command.repositoryId());
             if (!linkedToProject) {
-                throw new AccessDeniedException("Selected repository is not linked to this project. Link the repository to the project first.");
+                throw new AccessDeniedException(
+                        "Selected repository is not linked to this project. Link the repository to the project first.");
             }
         }
         if (sourceControlClient != null) {
@@ -217,12 +235,15 @@ public class TaskApplicationService {
                     ? sourceControlClient.getRepository(effectiveOrgId, command.repositoryId())
                     : sourceControlClient.getRepository(project.getWorkspaceId(), null, command.repositoryId());
             if (repoOpt.isEmpty()) {
-                throw new AccessDeniedException("Selected repository is unavailable or does not belong to the active workspace.");
+                throw new AccessDeniedException(
+                        "Selected repository is unavailable or does not belong to the active workspace.");
             }
         }
 
-        if (codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRef(taskId, command.linkType(), command.externalRef())) {
-            throw new DuplicateResourceException("Code link for task " + taskId + " with ref " + command.externalRef() + " already exists");
+        if (codeLinkRepository.existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(
+                taskId, command.linkType(), command.externalRef(), command.repositoryId())) {
+            throw new DuplicateResourceException("Code link for task " + taskId + " with ref " + command.externalRef()
+                    + " and repository " + command.repositoryId() + " already exists");
         }
 
         Instant now = Instant.now();
@@ -243,7 +264,8 @@ public class TaskApplicationService {
         CodeLinkedEvent event = CodeLinkedEvent.builder()
                 .codeLinkId(saved.getId())
                 .workspaceId(saved.getWorkspaceId())
-                .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .organizationId(effectiveOrgId != null ? effectiveOrgId
+                        : UUID.fromString("00000000-0000-0000-0000-000000000000"))
                 .taskId(task.getId())
                 .linkType(saved.getLinkType())
                 .externalRef(saved.getExternalRef())
@@ -252,7 +274,8 @@ public class TaskApplicationService {
                 .build();
         outboxService.publish(event, "trace-codelink-" + saved.getId());
 
-        log.info("Linked code artifact to task: taskId={}, linkType={}, ref={}", taskId, saved.getLinkType(), saved.getExternalRef());
+        log.info("Linked code artifact to task: taskId={}, linkType={}, ref={}", taskId, saved.getLinkType(),
+                saved.getExternalRef());
         return saved;
     }
 
@@ -327,7 +350,8 @@ public class TaskApplicationService {
             if (organizationId != null) {
                 throw new ResourceNotFoundException("Project not found: id=" + projectId + " in org=" + organizationId);
             }
-            verifyPersonalProjectOwnership(project, userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
+            verifyPersonalProjectOwnership(project,
+                    userId != null ? userId : com.forgeai.project.infrastructure.security.TenantContext.getUserId());
         }
         return project;
     }
@@ -335,7 +359,8 @@ public class TaskApplicationService {
     private void verifyPersonalProjectOwnership(Project project, UUID userId) {
         if (project.getOrganizationId() == null) {
             WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+                    .orElseThrow(
+                            () -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
             if (userId == null || !userId.equals(ws.getOwnerUserId())) {
                 throw new AccessDeniedException("Access denied to personal project: " + project.getId());
             }
@@ -372,14 +397,16 @@ public class TaskApplicationService {
 
         if (project.getOrganizationId() == null) {
             WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+                    .orElseThrow(
+                            () -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
             if (!actorUserId.equals(ws.getOwnerUserId())) {
                 throw new AccessDeniedException("Access denied to personal project: " + project.getId());
             }
 
             List<AssignableMemberDto> ownerList = List.of();
             if (identityServiceClient != null) {
-                RemoteMemberAssignmentContextDto profile = identityServiceClient.getUserAssignmentProfile(ws.getOwnerUserId());
+                RemoteMemberAssignmentContextDto profile = identityServiceClient
+                        .getUserAssignmentProfile(ws.getOwnerUserId());
                 if (profile != null && "ACTIVE".equalsIgnoreCase(profile.userStatus())) {
                     syncUserDirectoryFromContext(profile);
                     ownerList = List.of(new AssignableMemberDto(
@@ -388,8 +415,7 @@ public class TaskApplicationService {
                             profile.username(),
                             profile.email(),
                             "OWNER",
-                            null
-                    ));
+                            null));
                 }
             } else {
                 Optional<UserDirectory> localOwner = userDirectoryRepository.findById(ws.getOwnerUserId())
@@ -402,8 +428,7 @@ public class TaskApplicationService {
                             null,
                             u.getEmail(),
                             "OWNER",
-                            null
-                    ));
+                            null));
                 }
             }
             return new AssignableMembersResponse(
@@ -425,8 +450,7 @@ public class TaskApplicationService {
                                 m.username(),
                                 m.email(),
                                 m.roleName(),
-                                m.teamRoleName()
-                        ))
+                                m.teamRoleName()))
                         .toList();
 
         return new AssignableMembersResponse(
@@ -436,8 +460,7 @@ public class TaskApplicationService {
                 project.getTeamId(),
                 remote.canAssign(),
                 remote.canCreateTasks(),
-                members
-        );
+                members);
     }
 
     @Transactional
@@ -495,14 +518,31 @@ public class TaskApplicationService {
         return names;
     }
 
+    @Transactional(readOnly = true)
+    public void authorizeTaskCreation(UUID organizationId, UUID projectId, UUID actorUserId) {
+        authorizeTaskCreation(organizationId, projectId, actorUserId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public void authorizeTaskCreation(UUID organizationId, UUID projectId, UUID actorUserId, UUID targetAssigneeId) {
+        if (actorUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to create tasks");
+        }
+        Project project = resolveProject(organizationId, projectId, actorUserId);
+        enforceTaskOperationPolicy(project, actorUserId, targetAssigneeId, targetAssigneeId != null);
+    }
+
     public void verifyProjectWriteAccess(Project project, UUID actorUserId) {
-        if (project == null) {
-            return;
-        }
-        if (project.getOrganizationId() != null && identityServiceClient == null) {
-            return;
-        }
-        enforceTaskOperationPolicy(project, actorUserId, null, false);
+        verifyProjectWriteAccess(project, actorUserId, workspaceRepository, identityServiceClient);
+    }
+
+    public static void verifyProjectWriteAccess(
+            Project project,
+            UUID actorUserId,
+            SpringDataWorkspaceRepository workspaceRepository,
+            IdentityServiceClient identityServiceClient) {
+        enforceProjectPermissionPolicy(
+                project, actorUserId, null, false, workspaceRepository, identityServiceClient, null);
     }
 
     private void enforceTaskOperationPolicy(
@@ -510,9 +550,31 @@ public class TaskApplicationService {
             UUID actorUserId,
             UUID targetAssigneeId,
             boolean requiresAssignPermission) {
+        enforceProjectPermissionPolicy(
+                project,
+                actorUserId,
+                targetAssigneeId,
+                requiresAssignPermission,
+                workspaceRepository,
+                identityServiceClient,
+                userDirectoryRepository);
+    }
+
+    private static void enforceProjectPermissionPolicy(
+            Project project,
+            UUID actorUserId,
+            UUID targetAssigneeId,
+            boolean requiresAssignPermission,
+            SpringDataWorkspaceRepository workspaceRepository,
+            IdentityServiceClient identityServiceClient,
+            UserDirectoryRepository userDirectoryRepository) {
+        if (project == null) {
+            return;
+        }
         if (project.getOrganizationId() == null) {
             WorkspaceJpaEntity ws = workspaceRepository.findById(project.getWorkspaceId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
+                    .orElseThrow(
+                            () -> new ResourceNotFoundException("Workspace not found: id=" + project.getWorkspaceId()));
             if (actorUserId == null || !actorUserId.equals(ws.getOwnerUserId())) {
                 throw new AccessDeniedException("Access denied to personal project: " + project.getId());
             }
@@ -522,15 +584,16 @@ public class TaskApplicationService {
                             "Personal workspace tasks can only be assigned to the workspace owner or left unassigned");
                 }
                 if (identityServiceClient != null) {
-                    RemoteMemberAssignmentContextDto profile = identityServiceClient.getUserAssignmentProfile(targetAssigneeId);
+                    RemoteMemberAssignmentContextDto profile = identityServiceClient
+                            .getUserAssignmentProfile(targetAssigneeId);
                     if (profile == null || !"ACTIVE".equalsIgnoreCase(profile.userStatus())) {
                         String status = profile != null ? profile.userStatus() : "MISSING";
                         throw new InvalidTaskAssignmentException(
                                 "Assignee user is not active (" + status + "): " + targetAssigneeId);
                     }
-                    syncUserDirectoryFromContext(profile);
-                } else {
-                    validateAssignee(targetAssigneeId);
+                    syncUserDirectoryFromContext(profile, userDirectoryRepository);
+                } else if (userDirectoryRepository != null) {
+                    validateAssignee(targetAssigneeId, userDirectoryRepository);
                 }
             }
             return;
@@ -547,14 +610,27 @@ public class TaskApplicationService {
                 project.getOrganizationId(),
                 actorUserId,
                 targetAssigneeId,
-                project.getTeamId()
-        );
+                project.getTeamId());
+        if (ctx == null) {
+            throw new MembershipVerificationException(
+                    "Identity verification service returned an empty authorization context.");
+        }
 
         if (!ctx.teamScopeValid()) {
             throw new AccessDeniedException("Project team scope is invalid or does not belong to this organization");
         }
         if (ctx.actor() == null || !ctx.actor().activeOrgMember()) {
             throw new AccessDeniedException("You are not an active member of this project's organization");
+        }
+        if (ctx.actor().userStatus() != null && !"ACTIVE".equalsIgnoreCase(ctx.actor().userStatus())) {
+            throw new AccessDeniedException("Your user account is not active in this organization");
+        }
+        if (ctx.actor().membershipStatus() != null && !"ACTIVE".equalsIgnoreCase(ctx.actor().membershipStatus())) {
+            throw new AccessDeniedException("Your membership in this organization is not active");
+        }
+        if ("VIEWER".equalsIgnoreCase(ctx.actor().roleName())
+                || "VIEWER".equalsIgnoreCase(ctx.actor().teamRoleName())) {
+            throw new AccessDeniedException("Viewer role has read-only access and cannot modify project items");
         }
         if (requiresAssignPermission) {
             if (!ctx.actor().canAssignTasks()) {
@@ -563,17 +639,19 @@ public class TaskApplicationService {
             }
         } else if (!ctx.actor().canCreateTasks()) {
             throw new AccessDeniedException(
-                    "You do not have permission to create tasks in this project");
+                    "You do not have permission to create or modify work items in this project");
         }
 
         if (targetAssigneeId != null) {
             RemoteMemberAssignmentContextDto assignee = ctx.assignee();
             if (assignee == null || "MISSING".equalsIgnoreCase(assignee.userStatus())) {
-                throw new InvalidTaskAssignmentException("Assignee user does not exist in user directory: " + targetAssigneeId);
+                throw new InvalidTaskAssignmentException(
+                        "Assignee user does not exist in user directory: " + targetAssigneeId);
             }
             if (!"ACTIVE".equalsIgnoreCase(assignee.userStatus())) {
                 throw new InvalidTaskAssignmentException(
-                        "Assignee user is not in ACTIVE status: " + targetAssigneeId + " (status: " + assignee.userStatus() + ")");
+                        "Assignee user is not in ACTIVE status: " + targetAssigneeId + " (status: "
+                                + assignee.userStatus() + ")");
             }
             if (!assignee.activeOrgMember()) {
                 throw new InvalidTaskAssignmentException(
@@ -588,12 +666,18 @@ public class TaskApplicationService {
                 throw new InvalidTaskAssignmentException(
                         "Team Lead can only assign tasks to active members of the project's team");
             }
-            syncUserDirectoryFromContext(assignee);
+            syncUserDirectoryFromContext(assignee, userDirectoryRepository);
         }
     }
 
     private void syncUserDirectoryFromContext(RemoteMemberAssignmentContextDto profile) {
-        if (profile == null || profile.userId() == null) {
+        syncUserDirectoryFromContext(profile, userDirectoryRepository);
+    }
+
+    private static void syncUserDirectoryFromContext(
+            RemoteMemberAssignmentContextDto profile,
+            UserDirectoryRepository userDirectoryRepository) {
+        if (profile == null || profile.userId() == null || userDirectoryRepository == null) {
             return;
         }
         Optional<UserDirectory> existingOpt = userDirectoryRepository.findById(profile.userId());
@@ -602,7 +686,9 @@ public class TaskApplicationService {
                 : (existingOpt.map(UserDirectory::getEmail).orElse("unknown@forgeai.local"));
         String firstName = profile.firstName() != null
                 ? profile.firstName()
-                : (profile.displayName() != null && existingOpt.map(UserDirectory::getFirstName).isEmpty() ? profile.displayName() : existingOpt.map(UserDirectory::getFirstName).orElse(null));
+                : (profile.displayName() != null && existingOpt.map(UserDirectory::getFirstName).isEmpty()
+                        ? profile.displayName()
+                        : existingOpt.map(UserDirectory::getFirstName).orElse(null));
         String lastName = profile.lastName() != null
                 ? profile.lastName()
                 : existingOpt.map(UserDirectory::getLastName).orElse(null);
@@ -652,12 +738,14 @@ public class TaskApplicationService {
         return (u.getEmail() != null && !u.getEmail().isBlank()) ? u.getEmail() : u.getId().toString();
     }
 
-    private void validateAssignee(UUID assigneeId) {
+    private static void validateAssignee(UUID assigneeId, UserDirectoryRepository userDirectoryRepository) {
         UserDirectory user = userDirectoryRepository.findById(assigneeId)
-                .orElseThrow(() -> new InvalidTaskAssignmentException("Assignee user does not exist in user directory: " + assigneeId));
+                .orElseThrow(() -> new InvalidTaskAssignmentException(
+                        "Assignee user does not exist in user directory: " + assigneeId));
 
         if (!user.isActive()) {
-            throw new InvalidTaskAssignmentException("Assignee user is not in ACTIVE status: " + assigneeId + " (status: " + user.getStatus() + ")");
+            throw new InvalidTaskAssignmentException(
+                    "Assignee user is not in ACTIVE status: " + assigneeId + " (status: " + user.getStatus() + ")");
         }
     }
 }

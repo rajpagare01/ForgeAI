@@ -59,10 +59,12 @@ public class PullRequestEventHandler {
         String repoName = repoNode.path("name").asText("unknown");
         String fullName = repoNode.path("full_name").asText("unknown/unknown");
         String defaultBranch = repoNode.path("default_branch").asText("main");
-        boolean isPrivate = repoNode.path("private").asBoolean(true);
+        JsonNode privateNode = repoNode.get("private");
+        Boolean isPrivate = (privateNode != null && privateNode.isBoolean()) ? privateNode.asBoolean() : null;
         Long installationId = rootNode.path("installation").path("id").asLong(0L);
 
-        Repository repository = getOrCreateRepository(githubRepoId, installationId, repoName, fullName, defaultBranch, isPrivate);
+        Repository repository = getOrCreateRepository(githubRepoId, installationId, repoName, fullName, defaultBranch,
+                isPrivate);
 
         Long githubPrId = prNode.path("id").asLong();
         int prNumber = prNode.path("number").asInt();
@@ -83,7 +85,8 @@ public class PullRequestEventHandler {
             status = PullRequestStatus.OPEN;
         }
 
-        Optional<PullRequest> existingOpt = pullRequestRepository.findByRepositoryIdAndNumber(repository.getId(), prNumber);
+        Optional<PullRequest> existingOpt = pullRequestRepository.findByRepositoryIdAndNumber(repository.getId(),
+                prNumber);
         PullRequest pullRequest;
         boolean isNew = existingOpt.isEmpty();
 
@@ -135,7 +138,8 @@ public class PullRequestEventHandler {
                     .timestamp(Instant.now())
                     .build();
             outboxService.publish(event, deliveryId, "PullRequest", saved.getId().toString());
-            log.info("Persisted PR and published PullRequestOpenedEvent: repo={}, number={}", repository.getFullName(), prNumber);
+            log.info("Persisted PR and published PullRequestOpenedEvent: repo={}, number={}", repository.getFullName(),
+                    prNumber);
         } else if ("closed".equalsIgnoreCase(action) && isMerged) {
             String mergedBy = prNode.path("merged_by").path("login").asText("unknown");
             PullRequestMergedEvent event = PullRequestMergedEvent.builder()
@@ -151,11 +155,13 @@ public class PullRequestEventHandler {
                     .timestamp(Instant.now())
                     .build();
             outboxService.publish(event, deliveryId, "PullRequest", saved.getId().toString());
-            log.info("Updated PR and published PullRequestMergedEvent: repo={}, number={}", repository.getFullName(), prNumber);
+            log.info("Updated PR and published PullRequestMergedEvent: repo={}, number={}", repository.getFullName(),
+                    prNumber);
         }
     }
 
-    private Repository getOrCreateRepository(Long githubRepoId, Long installationId, String repoName, String fullName, String defaultBranch, boolean isPrivate) {
+    private Repository getOrCreateRepository(Long githubRepoId, Long installationId, String repoName, String fullName,
+            String defaultBranch, Boolean isPrivate) {
         return WebhookRepositoryResolver.resolveOrCreate(
                 repositoryRepository,
                 installationRepository,
@@ -166,7 +172,6 @@ public class PullRequestEventHandler {
                 fullName,
                 defaultBranch,
                 isPrivate,
-                "PullRequest"
-        );
+                "PullRequest");
     }
 }

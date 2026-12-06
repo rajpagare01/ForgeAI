@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { TestRun } from "@/types";
 import { useTenant } from "@/lib/tenant-context";
 import { useAuth } from "@/lib/auth-context";
@@ -47,9 +47,12 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
+  computeTestRunMetricsSummary,
+  formatTestRunDisplayNumber,
   formatTestRunTimestamp,
-  hasRecentTestRunFailures,
+  mapApiTestRunStatus,
   orderAndFilterTestRuns,
+  reconcileSelectedRepoFilter,
   resolveTestRunTimestamp,
 } from "@/lib/test-run-helpers";
 
@@ -123,9 +126,13 @@ interface GeneratedTestSuite {
 export default function TestRunsPage() {
   const { currentOrg, activeWorkspace, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
   const { user } = useAuth();
-  const testRunsSeqRef = React.useRef(0);
+  const testRunsSeqRef = useRef(0);
+  const reposSeqRef = useRef(0);
+  const activeWorkspaceIdRef = useRef<string | null>(activeWorkspace?.id ?? null);
   const [runs, setRuns] = useState<TestRun[]>([]);
   const [repositories, setRepositories] = useState<{ id: string; fullName: string; name: string; latestObservedSha?: string }[]>([]);
+  const [reposLoaded, setReposLoaded] = useState(false);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string>(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem("forgeai_selected_repo_id") || "ALL";
@@ -180,36 +187,53 @@ export default function TestRunsPage() {
     setTimeout(() => setSuccessToast(null), 5000);
   };
 
+  // Immediately clear stale workspace/user test runs, repo metadata, and inspector selection on workspace switch
+  useEffect(() => {
+    const nextWsId = activeWorkspace?.id ?? null;
+    if (activeWorkspaceIdRef.current !== nextWsId) {
+      activeWorkspaceIdRef.current = nextWsId;
+      testRunsSeqRef.current += 1;
+      reposSeqRef.current += 1;
+      setRuns([]);
+      setRepositories([]);
+      setReposLoaded(false);
+      setReposError(null);
+      setSelectedRun(null);
+      setTestResults([]);
+      setError(null);
+      setRecordRepoId("");
+      setGenRepoId("");
+      setIsLoading(true);
+    }
+  }, [activeWorkspace?.id, user?.id]);
+
+  // Decoupled concurrent fetching: test-runs history renders immediately without blocking on repositories:list
   const fetchRuns = useCallback(async (forceRefresh: unknown = false) => {
     if (isTenantLoading || !activeWorkspace?.id) return;
     const shouldForceRefresh = forceRefresh === true;
-    const seq = ++testRunsSeqRef.current;
+    const runSeq = ++testRunsSeqRef.current;
+    const repoSeq = ++reposSeqRef.current;
     const wsId = activeWorkspace.id;
     const orgId = activeWorkspace.type === "ORGANIZATION" ? (currentOrg?.id ?? activeWorkspace.organizationId ?? null) : null;
     const scope = buildTenantScope({ userId: user?.id ?? null, organizationId: orgId, workspaceId: wsId });
 
     setIsLoading(true);
     setError(null);
-    try {
-      const [repoSettled, runsSettled] = await Promise.allSettled([
-        workspaceCache.getOrFetch<any[]>(
-          scope,
-          "repositories:list",
-          () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
-          { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
-        ),
-        workspaceCache.getOrFetch<any[]>(
-          scope,
-          "test-runs:list",
-          () => apiClient.get<any[]>("/api/v1/test-runs"),
-          { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
-        ),
-      ]);
-      if (testRunsSeqRef.current !== seq) return;
+    setReposError(null);
 
-      let repoMap: Record<string, string> = {};
-      if (repoSettled.status === "fulfilled" && Array.isArray(repoSettled.value.data)) {
-        const repoData = repoSettled.value.data;
+    const isRunCurrent = () => testRunsSeqRef.current === runSeq && activeWorkspaceIdRef.current === wsId;
+    const isRepoCurrent = () => reposSeqRef.current === repoSeq && activeWorkspaceIdRef.current === wsId;
+
+    const repoPromise = workspaceCache
+      .getOrFetch<any[]>(
+        scope,
+        "repositories:list",
+        () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
+        { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
+      )
+      .then((repoRes) => {
+        if (!isRepoCurrent()) return;
+        const repoData = Array.isArray(repoRes.data) ? repoRes.data : [];
         const list = repoData.map((r) => ({
           id: r.id,
           fullName: r.fullName || r.name,
@@ -217,6 +241,17 @@ export default function TestRunsPage() {
           latestObservedSha: r.latestObservedSha || r.defaultBranchSha || r.latestCommitSha,
         }));
         setRepositories(list);
+        setReposLoaded(true);
+        setReposError(null);
+        setSelectedRepoFilter((prev) => {
+          const reconciled = reconcileSelectedRepoFilter(prev, list, true);
+          if (typeof window !== "undefined") {
+            if (reconciled === "ALL") {
+              localStorage.removeItem("forgeai_selected_repo_id");
+            }
+          }
+          return reconciled;
+        });
         if (list.length > 0) {
           setRecordRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
           setGenRepoId((prev) => (prev && list.some((r) => r.id === prev) ? prev : list[0].id));
@@ -224,85 +259,95 @@ export default function TestRunsPage() {
           setRecordRepoId("");
           setGenRepoId("");
         }
-        repoData.forEach((r) => {
-          if (r.id) repoMap[r.id] = r.fullName || r.name;
-        });
-      }
+      })
+      .catch((repoErr) => {
+        if (!isRepoCurrent()) return;
+        console.warn("Failed to load repositories for test-runs metadata:", repoErr);
+        setReposLoaded(true);
+        setReposError(formatUserError(repoErr, "Repository names could not be loaded."));
+      });
 
-      if (runsSettled.status === "rejected") {
-        throw runsSettled.reason;
-      }
-      const data = runsSettled.value.data;
-      if (Array.isArray(data)) {
-        const mapped: TestRun[] = data.map((r) => {
-          let passed = r.passedTests ?? r.passedCount ?? 0;
-          let failed = r.failedTests ?? r.failedCount ?? 0;
-          let skipped = r.skippedTests ?? r.skippedCount ?? 0;
-          let total = r.totalTests ?? r.totalCount ?? 0;
+    const runsPromise = workspaceCache
+      .getOrFetch<any[]>(
+        scope,
+        "test-runs:list",
+        () => apiClient.get<any[]>("/api/v1/test-runs"),
+        { ttlMs: 15_000, forceRefresh: shouldForceRefresh }
+      )
+      .then((runsRes) => {
+        if (!isRunCurrent()) return;
+        const data = runsRes.data;
+        if (Array.isArray(data)) {
+          const mapped: TestRun[] = data.map((r) => {
+            const passed = r.passedTests ?? r.passedCount ?? 0;
+            const failed = r.failedTests ?? r.failedCount ?? 0;
+            const skipped = r.skippedTests ?? r.skippedCount ?? 0;
+            const total = r.totalTests ?? r.totalCount ?? 0;
+            const status = mapApiTestRunStatus({
+              status: r.status,
+              conclusion: r.conclusion,
+              githubRunStatus: r.githubRunStatus,
+              failedTests: failed,
+            });
 
-          const isSuccess = r.conclusion === "success" || r.status === "PASSED" || r.status === "COMPLETED";
-          const isFailed = r.conclusion === "failure" || r.status === "FAILED";
-
-          const status = (isFailed || failed > 0)
-            ? "FAILED"
-            : (isSuccess)
-            ? "PASSED"
-            : r.status === "RUNNING" || r.status === "IN_PROGRESS" || r.githubRunStatus === "in_progress"
-            ? "RUNNING"
-            : "QUEUED";
-
-          let durationMs = r.durationMs || 0;
-          if (!durationMs || durationMs === 0) {
-            const start = r.runStartedAt || r.startedAt || r.createdAt;
-            const end = r.runCompletedAt || r.completedAt || r.updatedAt;
-            if (start && end) {
-              const diff = new Date(end).getTime() - new Date(start).getTime();
-              if (diff > 0) durationMs = diff;
+            let durationMs = r.durationMs || 0;
+            if (!durationMs || durationMs === 0) {
+              const start = r.runStartedAt || r.startedAt || r.createdAt;
+              const end = r.runCompletedAt || r.completedAt || r.updatedAt;
+              if (start && end) {
+                const diff = new Date(end).getTime() - new Date(start).getTime();
+                if (diff > 0) durationMs = diff;
+              }
             }
-          }
 
-          const repoName = (r.repositoryId && repoMap[r.repositoryId])
-            ? repoMap[r.repositoryId]
-            : r.repositoryFullName
-            ? r.repositoryFullName
-            : r.repositoryId
-            ? `repo-${r.repositoryId.substring(0, 8)}`
-            : "Unlinked Repository";
+            const repoName = r.repositoryFullName
+              ? r.repositoryFullName
+              : r.repositoryId
+              ? `repo-${r.repositoryId.substring(0, 8)}`
+              : "Unlinked Repository";
 
-          const runTimestamp = resolveTestRunTimestamp(r);
+            const runTimestamp = resolveTestRunTimestamp(r);
 
-          return {
-            id: r.id,
-            repositoryId: r.repositoryId,
-            repositoryFullName: repoName,
-            commitSha: r.headSha || r.commitSha || "main",
-            branch: r.headBranch || r.branch || "main",
-            prNumber: r.pullRequestNumber ?? r.prNumber ?? undefined,
-            runNumber: r.runNumber ?? null,
-            workflowRunId: r.workflowRunId ?? null,
-            status,
-            passedCount: passed,
-            failedCount: failed,
-            skippedCount: skipped,
-            totalCount: total,
-            durationMs,
-            startedAt: r.runStartedAt || r.startedAt || null,
-            runTimestamp,
-            createdAt: runTimestamp || "",
-          } as TestRun;
-        });
-        setRuns(orderAndFilterTestRuns(mapped, "ALL"));
-      }
-    } catch (err: any) {
-      if (testRunsSeqRef.current === seq) {
-        console.warn("Failed to load test runs from Gateway:", err);
-        setError("Could not load test runs for the active organization.");
-      }
-    } finally {
-      if (testRunsSeqRef.current === seq) {
-        setIsLoading(false);
-      }
-    }
+            return {
+              id: r.id,
+              repositoryId: r.repositoryId,
+              repositoryFullName: repoName,
+              commitSha: r.headSha || r.commitSha || "main",
+              branch: r.headBranch || r.branch || "main",
+              prNumber: r.pullRequestNumber ?? r.prNumber ?? undefined,
+              runNumber: r.runNumber ?? null,
+              workflowRunId: r.workflowRunId ?? null,
+              status,
+              conclusion: r.conclusion ?? null,
+              githubRunStatus: r.githubRunStatus ?? null,
+              passedCount: passed,
+              failedCount: failed,
+              skippedCount: skipped,
+              totalCount: total,
+              durationMs,
+              startedAt: r.runStartedAt || r.startedAt || null,
+              runTimestamp,
+              createdAt: runTimestamp || "",
+            } as TestRun;
+          });
+          setRuns(orderAndFilterTestRuns(mapped, "ALL"));
+        } else {
+          setRuns([]);
+        }
+      })
+      .catch((err: any) => {
+        if (isRunCurrent()) {
+          console.warn("Failed to load test runs from Gateway:", err);
+          setError("Could not load test runs for the active organization.");
+        }
+      })
+      .finally(() => {
+        if (isRunCurrent()) {
+          setIsLoading(false);
+        }
+      });
+
+    await Promise.allSettled([runsPromise, repoPromise]);
   }, [isTenantLoading, currentOrg?.id, activeWorkspace?.id, activeWorkspace?.type, activeWorkspace?.organizationId, user?.id]);
 
   useEffect(() => {
@@ -609,17 +654,46 @@ export default function TestRunsPage() {
     }
   };
 
-  const filteredRuns = orderAndFilterTestRuns(runs, selectedRepoFilter);
+  const repoNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of repositories) {
+      if (r.id) map.set(r.id, r.fullName || r.name);
+    }
+    return map;
+  }, [repositories]);
 
-  const totalRuns = filteredRuns.length;
-  const passedRuns = filteredRuns.filter((r) => r.status === "PASSED").length;
-  const failedRuns = filteredRuns.filter((r) => r.status === "FAILED").length;
-  const passRate = totalRuns > 0 ? ((passedRuns / totalRuns) * 100).toFixed(1) : "100.0";
-  const meanDurationMs = totalRuns > 0
-    ? filteredRuns.reduce((acc, r) => acc + (r.durationMs || 0), 0) / totalRuns
-    : 0;
-  const meanDurationFormatted = (meanDurationMs / 1000).toFixed(1) + "s";
-  const hasRecentFailures = hasRecentTestRunFailures(filteredRuns);
+  const enrichedRuns = useMemo(
+    () =>
+      runs.map((r) => ({
+        ...r,
+        repositoryFullName:
+          (r.repositoryId && repoNameById.get(r.repositoryId)) || r.repositoryFullName,
+      })),
+    [runs, repoNameById]
+  );
+
+  const filteredRuns = orderAndFilterTestRuns(enrichedRuns, selectedRepoFilter);
+  const metricsSummary = computeTestRunMetricsSummary(filteredRuns);
+  const {
+    totalRuns,
+    passedRuns,
+    failedRuns,
+    verifiedRuns,
+    passRateDisplay,
+    meanDurationFormatted,
+    bannerState,
+    bannerLabel,
+  } = metricsSummary;
+
+  const activeSelectedRun = useMemo(() => {
+    if (!selectedRun) return null;
+    return {
+      ...selectedRun,
+      repositoryFullName:
+        (selectedRun.repositoryId && repoNameById.get(selectedRun.repositoryId)) ||
+        selectedRun.repositoryFullName,
+    };
+  }, [selectedRun, repoNameById]);
 
   return (
     <div className="space-y-6">
@@ -721,9 +795,23 @@ export default function TestRunsPage() {
       )}
 
       {error && (
-        <div className="flex items-center gap-2 rounded-md border border-rose-900/60 bg-rose-950/20 p-3 text-xs text-rose-300">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-rose-900/60 bg-rose-950/20 p-3 text-xs text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => fetchRuns(true)} className="h-7 text-xs border-rose-800/70">
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {reposError && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-2.5 text-xs text-amber-300">
+          <span>{reposError} Showing run history while repository metadata is unavailable.</span>
+          <Button variant="outline" size="sm" onClick={() => fetchRuns(true)} className="h-6 text-[11px] border-amber-800/70">
+            Retry Repositories
+          </Button>
         </div>
       )}
 
@@ -736,8 +824,12 @@ export default function TestRunsPage() {
         </div>
         <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
           <div className="text-xs text-zinc-400">Pass Rate</div>
-          <div className="text-xl font-semibold text-emerald-400 font-mono tabular-nums">{passRate}%</div>
-          <div className="text-[11px] text-zinc-500 font-mono">{passedRuns} passed / {failedRuns} failed</div>
+          <div className={`text-xl font-semibold font-mono tabular-nums ${verifiedRuns === 0 ? "text-zinc-400" : passedRuns === verifiedRuns ? "text-emerald-400" : "text-amber-300"}`}>
+            {passRateDisplay}
+          </div>
+          <div className="text-[11px] text-zinc-500 font-mono">
+            {verifiedRuns === 0 ? "0 verified suites" : `${passedRuns} passed / ${failedRuns} failed (${verifiedRuns} verified)`}
+          </div>
         </div>
         <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
           <div className="text-xs text-zinc-400">Mean Duration</div>
@@ -747,13 +839,21 @@ export default function TestRunsPage() {
         <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
           <div className="text-xs text-zinc-400">CI Health Status</div>
           <div className="flex items-center gap-1.5 mt-0.5">
-            {hasRecentFailures ? (
+            {bannerState === "REGRESSIONS" ? (
               <span className="text-xs font-semibold text-rose-400 flex items-center gap-1 font-mono">
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-400" /> Regressions Detected
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-400" /> {bannerLabel}
+              </span>
+            ) : bannerState === "ALL_GREEN" ? (
+              <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 font-mono">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> {bannerLabel}
+              </span>
+            ) : bannerState === "NO_RUNS" ? (
+              <span className="text-xs font-semibold text-zinc-400 flex items-center gap-1 font-mono">
+                <Clock className="h-3.5 w-3.5 text-zinc-400" /> {bannerLabel}
               </span>
             ) : (
-              <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 font-mono">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> All Suites Green
+              <span className="text-xs font-semibold text-amber-400 flex items-center gap-1 font-mono">
+                <AlertCircle className="h-3.5 w-3.5 text-amber-400" /> {bannerLabel}
               </span>
             )}
           </div>
@@ -769,7 +869,7 @@ export default function TestRunsPage() {
               <Clock className="h-3.5 w-3.5 text-zinc-400" />
               CI Verification Run History (Most Recent First)
             </span>
-            <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono">
+            <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono flex-wrap">
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" /> Passed
               </span>
@@ -777,27 +877,35 @@ export default function TestRunsPage() {
                 <span className="h-2 w-2 rounded-full bg-rose-400" /> Failed
               </span>
               <span className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-zinc-400" /> Cancelled / Unverified
+              </span>
+              <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-amber-400" /> Running
               </span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-            {filteredRuns.slice(0, 24).map((r, idx) => (
+            {filteredRuns.slice(0, 24).map((r, idx) => {
+              const displayRunLabel = formatTestRunDisplayNumber(r);
+              return (
               <button
                 key={r.id || idx}
                 onClick={() => openInspector(r)}
-                title={`Run ${r.id.substring(0, 8)} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
-                className={`h-6 flex-1 min-w-[26px] max-w-[36px] rounded flex items-center justify-center transition-all cursor-pointer ${
+                title={`Run ${displayRunLabel} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
+                className={`h-6 flex-1 min-w-[30px] max-w-[44px] rounded flex items-center justify-center transition-all cursor-pointer px-1 ${
                   r.status === "PASSED"
                     ? "bg-emerald-950/40 border border-emerald-900 text-emerald-300 hover:bg-emerald-900/50"
                     : r.status === "FAILED"
                     ? "bg-rose-950/40 border border-rose-900 text-rose-300 hover:bg-rose-900/50"
+                    : r.status === "CANCELLED" || r.status === "SKIPPED" || r.status === "NEUTRAL" || r.status === "UNVERIFIED"
+                    ? "bg-zinc-900/60 border border-zinc-700 text-zinc-300 hover:bg-zinc-800/60"
                     : "bg-amber-950/40 border border-amber-900 text-amber-300 hover:bg-amber-900/50"
-                }`}
+                  }`}
               >
-                <span className="text-[10px] font-mono font-bold">#{filteredRuns.length - idx}</span>
+                <span className="text-[10px] font-mono font-bold truncate">{displayRunLabel}</span>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -831,7 +939,7 @@ export default function TestRunsPage() {
           <Table>
             <TableHeader>
               <TableRow className="border-[#1C1C21] hover:bg-transparent">
-                <TableHead className="text-xs font-medium text-zinc-400">Run ID</TableHead>
+                <TableHead className="text-xs font-medium text-zinc-400">Run</TableHead>
                 <TableHead className="text-xs font-medium text-zinc-400">Repository</TableHead>
                 <TableHead className="text-xs font-medium text-zinc-400">Branch / PR</TableHead>
                 <TableHead className="text-xs font-medium text-zinc-400">Commit SHA</TableHead>
@@ -849,7 +957,7 @@ export default function TestRunsPage() {
                   onClick={() => openInspector(run)}
                 >
                   <TableCell className="font-mono text-xs font-semibold text-zinc-200">
-                    {run.id.length > 12 ? `${run.id.substring(0, 10)}...` : run.id}
+                    {formatTestRunDisplayNumber(run)}
                   </TableCell>
                   <TableCell className="text-xs font-medium text-zinc-200">
                     {run.repositoryFullName}
@@ -863,14 +971,20 @@ export default function TestRunsPage() {
                   <TableCell>
                     <Badge
                       variant={
-                        run.status === "PASSED"
-                          ? "outline"
-                          : run.status === "FAILED"
-                          ? "destructive"
-                          : "outline"
+                        run.status === "FAILED"
+                            ? "destructive"
+                            : "outline"
                       }
                       className={`text-[10px] font-mono ${
-                        run.status === "PASSED" ? "text-emerald-400 border-emerald-900 bg-emerald-950/20" : ""
+                        run.status === "PASSED"
+                          ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                          : run.status === "CANCELLED"
+                          ? "text-zinc-300 border-zinc-700 bg-zinc-900/60"
+                          : run.status === "SKIPPED" || run.status === "NEUTRAL" || run.status === "UNVERIFIED"
+                          ? "text-amber-300 border-amber-800/60 bg-amber-950/20"
+                          : run.status === "RUNNING" || run.status === "QUEUED"
+                          ? "text-sky-300 border-sky-800/60 bg-sky-950/20"
+                          : ""
                       }`}
                     >
                       {run.status}
@@ -894,14 +1008,15 @@ export default function TestRunsPage() {
       </Card>
 
       {/* Inspector Modal with AI Failure Diagnosis & Fix PR */}
-      {selectedRun && (
-        <Dialog open={!!selectedRun} onOpenChange={(open) => !open && setSelectedRun(null)}>
+      {activeSelectedRun && (
+        <Dialog open={!!activeSelectedRun} onOpenChange={(open) => !open && setSelectedRun(null)}>
           <DialogHeader>
             <div className="flex items-center justify-between w-full">
               <div>
-                <DialogTitle>Verification Run: {selectedRun.id}</DialogTitle>
+                <DialogTitle>Verification Run {formatTestRunDisplayNumber(activeSelectedRun)}</DialogTitle>
                 <DialogDescription>
-                  Detailed test results ingested from JUnit XML report.
+                  Status: {activeSelectedRun.status}
+                  {activeSelectedRun.conclusion ? ` (${activeSelectedRun.conclusion})` : ""} · Run UUID {activeSelectedRun.id.substring(0, 8)}
                 </DialogDescription>
               </div>
               <DialogClose onClose={() => setSelectedRun(null)} />
@@ -912,16 +1027,16 @@ export default function TestRunsPage() {
             <div className="grid grid-cols-3 gap-2 text-xs bg-[#141418] p-3 rounded-md border border-[#1C1C21]">
               <div>
                 <span className="text-zinc-500">Repository: </span>
-                <span className="text-zinc-200 font-mono">{selectedRun.repositoryFullName}</span>
+                <span className="text-zinc-200 font-mono">{activeSelectedRun.repositoryFullName}</span>
               </div>
               <div>
                 <span className="text-zinc-500">Commit: </span>
-                <span className="text-zinc-200 font-mono">{selectedRun.commitSha.substring(0, 8)}</span>
+                <span className="text-zinc-200 font-mono">{activeSelectedRun.commitSha.substring(0, 8)}</span>
               </div>
               <div>
                 <span className="text-zinc-500">Duration: </span>
                 <span className="text-zinc-200 font-mono">
-                  {selectedRun.durationMs && selectedRun.durationMs > 0 ? `${(selectedRun.durationMs / 1000).toFixed(2)}s` : "—"}
+                  {activeSelectedRun.durationMs && activeSelectedRun.durationMs > 0 ? `${(activeSelectedRun.durationMs / 1000).toFixed(2)}s` : "—"}
                 </span>
               </div>
             </div>
@@ -1372,11 +1487,10 @@ export default function TestRunsPage() {
                     {verifiedResults.results.map((r, rIdx) => (
                       <div
                         key={rIdx}
-                        className={`p-3 rounded border text-xs space-y-2 ${
-                          r.status === "PASSED"
-                            ? "bg-[#09090B] border-[#1C1C21]"
-                            : "bg-rose-950/20 border-rose-900"
-                        }`}
+                        className={`p-3 rounded border text-xs space-y-2 ${r.status === "PASSED"
+                          ? "bg-[#09090B] border-[#1C1C21]"
+                          : "bg-rose-950/20 border-rose-900"
+                          }`}
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">

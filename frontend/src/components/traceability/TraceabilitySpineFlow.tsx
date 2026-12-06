@@ -20,6 +20,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { TraceabilityInspectionSheet } from "./TraceabilityInspectionSheet";
+import {
+  formatTestRunDisplayNumber,
+  mapApiTestRunStatus,
+  TruthfulTestRunStatus,
+} from "@/lib/test-run-helpers";
 
 interface TraceabilitySpineFlowProps {
   chains?: TraceabilitySpineChain[];
@@ -35,18 +40,20 @@ function convertChainToNode(chain: TraceabilitySpineChain): TraceabilityNode {
   const testRun = chain.testRuns && chain.testRuns.length > 0 ? chain.testRuns[0] : null;
   const ai = chain.aiAnalyses && chain.aiAnalyses.length > 0 ? chain.aiAnalyses[0] : null;
 
-  // Determine verification stats
-  let testStatus: "PASSED" | "FAILED" | "RUNNING" = "PASSED";
+  // Determine verification stats truthfully from backend run status/conclusion + test cases
+  let testStatus: TruthfulTestRunStatus = "UNVERIFIED";
   let passedTests = chain.testCases.filter((tc) => tc.latestStatus === "PASSED").length;
   let totalTests = chain.testCases.length;
 
   if (testRun) {
     totalTests = testRun.totalTests || totalTests;
     passedTests = testRun.passedTests || passedTests;
-    testStatus = (testRun.status === "COMPLETED" || testRun.status === "PASSED")
-      ? (testRun.failedTests && testRun.failedTests > 0 ? "FAILED" : "PASSED")
-      : (testRun.status === "FAILED" ? "FAILED" : "RUNNING");
-  } else if (totalTests === 0) {
+    testStatus = mapApiTestRunStatus(testRun as any);
+  } else if (totalTests > 0) {
+    const anyFailed = chain.testCases.some((tc) => tc.latestStatus === "FAILED");
+    const allPassed = passedTests === totalTests;
+    testStatus = anyFailed ? "FAILED" : allPassed ? "PASSED" : "UNVERIFIED";
+  } else {
     testStatus = "FAILED";
   }
 
@@ -88,8 +95,9 @@ function convertChainToNode(chain: TraceabilitySpineChain): TraceabilityNode {
       author: commit?.authorName || (pr ? "author" : "system"),
     },
     verification: {
-      testRunId: testRun?.id ? `TR-${testRun.id.substring(0, 6)}` : (totalTests > 0 ? "Test Suite" : "No Test Evidence"),
+      testRunId: testRun ? formatTestRunDisplayNumber(testRun as any) : (totalTests > 0 ? "Test Suite" : "No Test Evidence"),
       status: testStatus,
+      conclusion: (testRun as any)?.conclusion ?? null,
       passedTests,
       totalTests: Math.max(totalTests, passedTests),
     },
@@ -309,10 +317,14 @@ export const TraceabilitySpineFlow: React.FC<TraceabilitySpineFlowProps> = ({
                     </span>
                     {node.verification.status === "PASSED" ? (
                       <Badge variant="success">PASSED</Badge>
-                    ) : node.verification.status === "RUNNING" ? (
-                      <Badge variant="warning">RUNNING</Badge>
-                    ) : (
+                    ) : node.verification.status === "FAILED" ? (
                       <Badge variant="destructive">FAILED</Badge>
+                    ) : node.verification.status === "RUNNING" || node.verification.status === "QUEUED" ? (
+                      <Badge variant="warning">{node.verification.status}</Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] font-mono text-amber-300 border-amber-800/70 bg-amber-950/20">
+                        {node.verification.status}
+                      </Badge>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-zinc-300 font-mono text-[11px]">

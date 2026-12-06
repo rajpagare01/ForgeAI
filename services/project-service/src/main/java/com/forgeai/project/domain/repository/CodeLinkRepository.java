@@ -18,5 +18,6 @@ public interface CodeLinkRepository {
     List<CodeLink> findAllByTaskIdIn(Collection<UUID> taskIds);
     List<CodeLink> findAllByLinkTypeAndExternalRef(CodeLinkType linkType, String externalRef);
     boolean existsByTaskIdAndLinkTypeAndExternalRef(UUID taskId, CodeLinkType linkType, String externalRef);
+    boolean existsByTaskIdAndLinkTypeAndExternalRefAndRepositoryId(UUID taskId, CodeLinkType linkType, String externalRef, UUID repositoryId);
 }
 

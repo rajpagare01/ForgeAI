@@ -21,7 +21,7 @@ export function mapAndSortRepositories(data: any[]): Repository[] {
     name: r.name,
     fullName: r.fullName,
     defaultBranch: r.defaultBranch || "main",
-    isPrivate: r.isPrivate ?? false,
+    isPrivate: typeof r.isPrivate === "boolean" ? r.isPrivate : null,
     webhookInstalled: r.webhookInstalled ?? true,
     openPullRequestsCount: r.openPullRequestsCount ?? 0,
     lastSyncAt: r.lastSyncAt || r.lastSyncedAt || "",
@@ -89,6 +89,23 @@ export function deriveRepoSelectorViewState(params: {
   const showEmpty = !showLoading && !showError && repoLoadStatus === "loaded" && repositories.length === 0;
   const showSelector = !showLoading && !showError && repositories.length > 0;
   return { showLoading, showError, showEmpty, showSelector };
+}
+
+export interface RepositoryVisibilityPresentation {
+  state: "PRIVATE" | "PUBLIC" | "UNKNOWN";
+  label: "Private" | "Public" | "Unknown";
+}
+
+export function resolveRepositoryVisibilityPresentation(
+  isPrivate: boolean | null | undefined
+): RepositoryVisibilityPresentation {
+  if (isPrivate === true) {
+    return { state: "PRIVATE", label: "Private" };
+  }
+  if (isPrivate === false) {
+    return { state: "PUBLIC", label: "Public" };
+  }
+  return { state: "UNKNOWN", label: "Unknown" };
 }
 
 export interface WorkspaceRepoStoreState {
