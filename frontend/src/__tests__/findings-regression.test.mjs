@@ -31,6 +31,10 @@ const {
   orderAndFilterTestRuns,
 } = await import("../lib/test-run-helpers.ts");
 
+const {
+  derivePatchValidationMetrics,
+} = await import("../lib/patch-validation-display.ts");
+
 // ---------------------------------------------------------------------------
 // Finding 3: Project repository resolver enforces projectId & project-scoped verification
 // ---------------------------------------------------------------------------
@@ -303,4 +307,51 @@ test("Finding 7: Repository visibility preserves null as Unknown rather than coe
   assert.deepEqual(resolveRepositoryVisibilityPresentation(false), { state: "PUBLIC", label: "Public" });
   assert.deepEqual(resolveRepositoryVisibilityPresentation(null), { state: "UNKNOWN", label: "Unknown" });
   assert.deepEqual(resolveRepositoryVisibilityPresentation(undefined), { state: "UNKNOWN", label: "Unknown" });
+});
+
+// ---------------------------------------------------------------------------
+// Frontend Sprint Hardening Regressions (Role Fallback, Patch Display, Mermaid/DOMPurify)
+// ---------------------------------------------------------------------------
+
+test("Frontend hardening: auth-context never falls back to ROLE_ADMIN and patch validation reflects failure state", () => {
+  const authCtxSrc = fs.readFileSync(path.resolve(process.cwd(), "src/lib/auth-context.tsx"), "utf8");
+  assert.doesNotMatch(authCtxSrc, /\|\|\s*\[\s*"ROLE_ADMIN"\s*\]/);
+
+  const viewerSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/ai/MarkdownMermaidViewer.tsx"), "utf8");
+  assert.doesNotMatch(viewerSrc, /cdn\.jsdelivr\.net/);
+  assert.doesNotMatch(viewerSrc, /new Function\(/);
+  assert.match(viewerSrc, /DOMPurify\.sanitize\(/);
+  assert.match(viewerSrc, /USE_PROFILES:\s*\{\s*svg:\s*true,\s*svgFilters:\s*true\s*\}/);
+
+  const aiInsightsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/app/(dashboard)/ai-insights/page.tsx"), "utf8");
+  assert.match(aiInsightsSrc, /derivePatchValidationMetrics\(validationResult\)/);
+  assert.doesNotMatch(aiInsightsSrc, /AST Valid:\s*<strong className="text-emerald-400">Yes<\/strong>/);
+  assert.doesNotMatch(aiInsightsSrc, /Secrets Detected:\s*<strong className="text-emerald-400">0<\/strong>/);
+
+  const failedAstAndSecret = derivePatchValidationMetrics({
+    valid: false,
+    error: "Suspected raw secret detected",
+    details: { syntax_valid: false, secrets_detected: 2, applied_hunks: 1, changed_lines: 3 },
+  });
+  assert.equal(failedAstAndSecret.astValidLabel, "No");
+  assert.equal(failedAstAndSecret.astValidClassName, "text-rose-400");
+  assert.equal(failedAstAndSecret.secretsLabel, "2");
+  assert.equal(failedAstAndSecret.secretsClassName, "text-rose-400");
+
+  const failedWithoutCounts = derivePatchValidationMetrics({
+    valid: false,
+    error: "AST parse failure",
+    details: { applied_hunks: 1, changed_lines: 2 },
+  });
+  assert.equal(failedWithoutCounts.astValidLabel, "No");
+  assert.equal(failedWithoutCounts.secretsLabel, "N/A");
+
+  const passed = derivePatchValidationMetrics({
+    valid: true,
+    details: { syntax_valid: true, applied_hunks: 1, changed_lines: 2 },
+  });
+  assert.equal(passed.astValidLabel, "Yes");
+  assert.equal(passed.astValidClassName, "text-emerald-400");
+  assert.equal(passed.secretsLabel, "0");
+  assert.equal(passed.secretsClassName, "text-emerald-400");
 });

@@ -74,11 +74,17 @@ class SEC_03_WorkflowRunIngestionSecurityTest {
                         .content(objectMapper.writeValueAsString(sampleRequest())))
                 .andExpect(status().isForbidden());
 
+        mockMvc.perform(post("/internal/workflow-runs")
+                        .header("X-ForgeAI-Internal", "attested")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(sampleRequest())))
+                .andExpect(status().isForbidden());
+
         verifyNoInteractions(workflowRunIngestionService);
     }
 
     @Test
-    @DisplayName("SEC-03: Accepts internal workflow-run ingestion with X-ForgeAI-Internal: attested")
+    @DisplayName("SEC-03: Accepts internal workflow-run ingestion with configured X-ForgeAI-Internal secret")
     void acceptsAttestedInternalMarker() throws Exception {
         WorkflowRunIngestionRequest req = sampleRequest();
         TestRun returned = new TestRun();
@@ -88,7 +94,7 @@ class SEC_03_WorkflowRunIngestionSecurityTest {
                 .thenReturn(returned);
 
         mockMvc.perform(post("/api/v1/internal/workflow-runs")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isOk())

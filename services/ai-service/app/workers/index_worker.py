@@ -93,6 +93,7 @@ class DurableIndexWorker:
 
     async def _process_loop(self):
         while self._running:
+            job: Optional[IndexJob] = None
             try:
                 job = await self.job_repo.acquire_next_queued_job()
                 if job is None:
@@ -132,11 +133,16 @@ class DurableIndexWorker:
                 break
             except Exception as e:
                 logger.error("Error processing index job: %s", e, exc_info=True)
-                if 'job' in locals() and job is not None:
+                if job is not None:
                     try:
-                        await self.job_repo.mark_job_status(job.id, "FAILED", str(e))
+                        next_status = (
+                            "QUEUED"
+                            if job.attempt_count < job.max_attempts
+                            else "FAILED"
+                        )
+                        await self.job_repo.mark_job_status(job.id, next_status, str(e))
                     except Exception as me:
-                        logger.error("Could not update job status to FAILED: %s", me)
+                        logger.error("Could not update job status to %s: %s", next_status, me)
                 await asyncio.sleep(1.0)
 
 

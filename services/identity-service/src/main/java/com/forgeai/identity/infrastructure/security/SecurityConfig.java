@@ -1,8 +1,13 @@
 package com.forgeai.identity.infrastructure.security;
 
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.Customizer;
@@ -18,6 +23,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +32,31 @@ import java.util.UUID;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    @Autowired(required = false)
+    private Environment environment;
+
+    @PostConstruct
+    void validateInternalSecret() {
+        if (environment != null
+                && environment.acceptsProfiles(Profiles.of("prod", "production"))
+                && (internalSecret == null || internalSecret.isBlank())) {
+            throw new IllegalStateException("FORGEAI_INTERNAL_SECRET (forgeai.security.internal-secret) must be set in production");
+        }
+    }
+
+    public static boolean isValidInternalSecret(String expected, String provided) {
+        if (expected == null || expected.isBlank() || provided == null || provided.isBlank()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                expected.trim().getBytes(StandardCharsets.UTF_8),
+                provided.trim().getBytes(StandardCharsets.UTF_8)
+        );
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -40,7 +72,7 @@ public class SecurityConfig {
                 .requestMatchers("/.well-known/jwks.json", "/api/v1/auth/**", "/error", "/actuator/health").permitAll()
                 .requestMatchers("/internal/**", "/api/v1/internal/**").access((authentication, context) ->
                     new org.springframework.security.authorization.AuthorizationDecision(
-                        "attested".equalsIgnoreCase(context.getRequest().getHeader("X-ForgeAI-Internal"))
+                        isValidInternalSecret(internalSecret, context.getRequest().getHeader("X-ForgeAI-Internal"))
                     ))
                 .anyRequest().authenticated()
             )

@@ -84,9 +84,19 @@ forgeai:
     exchange: forgeai.events.exchange
     dlx: forgeai.events.dlx
     dlq: forgeai.events.dlq
+  security:
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:}
   github:
     client-id: ${GITHUB_CLIENT_ID:}
     client-secret: ${GITHUB_CLIENT_SECRET:}
     redirect-uri: ${GITHUB_REDIRECT_URI:http://localhost:3000/auth/github/callback}
-    token-encryption-key: ${GITHUB_TOKEN_ENCRYPTION_KEY:${JWT_SECRET_KEY:default-32-byte-encryption-key-for-dev}}
+    token-encryption-key: ${GITHUB_TOKEN_ENCRYPTION_KEY:${JWT_SECRET_KEY:}}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!prod & !production"
+forgeai:
+  security:
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
 

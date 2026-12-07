@@ -138,7 +138,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         String createdJson = mockMvc.perform(post("/api/v1/projects/" + orgProject.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(createCmd)))
                 .andExpect(status().isCreated())
@@ -152,7 +152,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(get("/api/v1/projects/" + orgProject.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].assigneeId").value(devId.toString()))
                 .andExpect(jsonPath("$[0].assigneeName").value("Dana Dev"));
@@ -163,7 +163,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", devId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(qaId))))
                 .andExpect(status().isForbidden());
@@ -173,7 +173,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(outsiderActiveUserId))))
                 .andExpect(status().isUnprocessableEntity());
@@ -183,7 +183,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(viewerId))))
                 .andExpect(status().isUnprocessableEntity());
@@ -195,7 +195,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(qaId))))
                 .andExpect(status().isServiceUnavailable());
@@ -207,7 +207,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(qaId))))
                 .andExpect(status().isOk())
@@ -222,7 +222,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(null))))
                 .andExpect(status().isForbidden());
@@ -234,7 +234,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(null))))
                 .andExpect(status().isOk())
@@ -284,7 +284,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         String createdTeamTaskJson = mockMvc.perform(post("/api/v1/projects/" + projectTeamA.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(cmd)))
                 .andExpect(status().isCreated())
@@ -296,7 +296,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + teamTaskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(outsideTeamDevId))))
                 .andExpect(status().isUnprocessableEntity());
@@ -306,7 +306,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(patch("/api/v1/tasks/" + teamTaskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(outsideTeamDevId))))
                 .andExpect(status().isOk())
@@ -318,7 +318,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(post("/api/v1/projects")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateProjectCommand("Invalid Team", "INVTM", "Desc", null, teamBId))))
                 .andExpect(status().isBadRequest());
@@ -327,7 +327,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(get("/api/v1/projects/" + projectTeamA.getId() + "/assignable-members")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.canAssign").value(true))
                 .andExpect(jsonPath("$.members[0].displayName").value("Dana Dev"))
@@ -337,7 +337,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(post("/api/v1/projects/" + projectTeamB.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(null, "TEAM-2", "Blocked team B", null, TaskPriority.MEDIUM, devId))))
                 .andExpect(status().isForbidden());
@@ -345,7 +345,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(post("/api/v1/projects/" + projectNoTeam.getId() + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(null, "TEAM-3", "Blocked no team", null, TaskPriority.MEDIUM, devId))))
                 .andExpect(status().isForbidden());
@@ -354,7 +354,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         mockMvc.perform(post("/api/v1/projects/" + projectTeamA.getId() + "/tasks")
                         .header("X-Org-Id", otherOrgId.toString())
                         .header("X-User-Id", teamLeadAId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(null, "TEAM-4", "Cross org", null, TaskPriority.MEDIUM, devId))))
                 .andExpect(status().isNotFound());
@@ -380,7 +380,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         CreateProjectCommand projCmd = new CreateProjectCommand("Solo App", "SOLO", "Personal", personalWsId, null);
         String projJson = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(projCmd)))
                 .andExpect(status().isCreated())
@@ -394,7 +394,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         // Assign to self succeeds
         String taskJson = mockMvc.perform(post("/api/v1/projects/" + personalProject.getId() + "/tasks")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(null, "SOLO-1", "Self task", null, TaskPriority.MEDIUM, personalOwnerId))))
                 .andExpect(status().isCreated())
@@ -406,7 +406,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         // Assign to stranger fails with 422
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(strangerId))))
                 .andExpect(status().isUnprocessableEntity());
@@ -414,7 +414,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         // Unassign succeeds
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(null))))
                 .andExpect(status().isOk())
@@ -423,7 +423,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         // Non-owner cannot assign -> 403
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-User-Id", strangerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(personalOwnerId))))
                 .andExpect(status().isForbidden());
@@ -432,7 +432,7 @@ class TaskAssignmentSecurityAndPolicyIT {
         CreateProjectCommand personalTeamCmd = new CreateProjectCommand("Solo Team", "SOLOT", "Invalid team", personalWsId, teamAId);
         mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(personalTeamCmd)))
                 .andExpect(status().isBadRequest());
@@ -474,7 +474,7 @@ class TaskAssignmentSecurityAndPolicyIT {
                         .header("X-Org-Id", organizationId.toString())
                         .header("X-User-Id", actorId.toString())
                         .header("X-Permissions", "PROJECT_CREATE,PROJECT_READ")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(cmd)))
                 .andExpect(status().isCreated())

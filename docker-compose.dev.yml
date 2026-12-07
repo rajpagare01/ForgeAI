@@ -98,6 +98,7 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       JWT_ISSUER: ${JWT_ISSUER:-forgeai-identity}
+      GITHUB_TOKEN_ENCRYPTION_KEY: ${GITHUB_TOKEN_ENCRYPTION_KEY:-forgeai-local-dev-encryption-key-32b!}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       SECURITY_JWT_RSA_PUBLIC_KEY_PATH: /app/secrets/jwt-rsa-public.pem
@@ -294,6 +295,7 @@ services:
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
       ALLOW_TEST_FALLBACK: ${ALLOW_TEST_FALLBACK:-false}
       ENFORCE_INTERNAL_MARKER: "true"
+      JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
       ENABLE_EMAIL_ALERTS: ${ENABLE_EMAIL_ALERTS:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

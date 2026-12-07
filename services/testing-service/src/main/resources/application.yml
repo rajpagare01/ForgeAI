@@ -70,3 +70,12 @@ forgeai:
     max-attempts: 5
   security:
     enforce-internal-marker: ${ENFORCE_INTERNAL_MARKER:true}
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!prod & !production"
+forgeai:
+  security:
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}

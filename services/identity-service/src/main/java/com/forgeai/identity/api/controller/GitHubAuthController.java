@@ -9,6 +9,7 @@ import com.forgeai.identity.api.dto.LoginResponse;
 import com.forgeai.identity.application.port.in.GitHubAuthenticationUseCase;
 import com.forgeai.identity.domain.exception.InvalidCredentialsException;
 import com.forgeai.identity.infrastructure.security.JwtService;
+import com.forgeai.identity.infrastructure.security.SecurityConfig;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,9 @@ public class GitHubAuthController {
 
     @org.springframework.beans.factory.annotation.Value("${forgeai.security.enforce-internal-marker:true}")
     private boolean enforceInternalMarker;
+
+    @org.springframework.beans.factory.annotation.Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
 
     @Autowired
     public GitHubAuthController(
@@ -204,8 +208,9 @@ public class GitHubAuthController {
             return authUserId;
         }
 
-        // 3. Internal attested gateway / unit-test mode when no JWT principal is present
-        boolean isAttested = "attested".equalsIgnoreCase(internalAttestation);
+        // 3. Internal attested gateway / unit-test mode when no JWT principal is
+        // present
+        boolean isAttested = SecurityConfig.isValidInternalSecret(internalSecret, internalAttestation);
         if ((!enforceInternalMarker || isAttested) && headerUserId != null && !headerUserId.isBlank()) {
             try {
                 return UUID.fromString(headerUserId.trim());

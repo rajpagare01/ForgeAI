@@ -54,10 +54,11 @@ class SEC_GatewayHardeningTest {
     private static final String USER_ID = UUID.randomUUID().toString();
     private static final String VICTIM_WS_ID = UUID.randomUUID().toString();
     private static final String OWN_WS_ID = UUID.randomUUID().toString();
+    private static final String TEST_INTERNAL_SECRET = "forgeai-test-internal-secret";
 
     private GatewayTenantFilter buildFilter(ExchangeFunction exchangeFunction) {
         WebClient.Builder builder = WebClient.builder().exchangeFunction(exchangeFunction);
-        return new GatewayTenantFilter(jwtDecoder, redisOperations, builder);
+        return new GatewayTenantFilter(jwtDecoder, redisOperations, builder, TEST_INTERNAL_SECRET);
     }
 
     private Jwt createUserJwt(String token) {
@@ -114,7 +115,7 @@ class SEC_GatewayHardeningTest {
         ServerWebExchange downstream = captor.getValue();
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Workspace-Id")).isEqualTo(OWN_WS_ID);
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Workspace-Scope")).isEqualTo("PERSONAL");
-        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo("attested");
+        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.FORBIDDEN);
     }
 
@@ -260,7 +261,9 @@ class SEC_GatewayHardeningTest {
 
         StepVerifier.create(filter.filter(exchange, filterChain)).verifyComplete();
 
-        verify(filterChain).filter(any());
+        ArgumentCaptor<ServerWebExchange> captor = ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(filterChain).filter(captor.capture());
+        assertThat(captor.getValue().getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("OWNER");
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.FORBIDDEN);
     }
 }

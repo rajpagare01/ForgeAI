@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -25,6 +26,7 @@ public class SimpleCircuitBreaker {
 
     private final AtomicInteger consecutiveFailures = new AtomicInteger(0);
     private final AtomicReference<State> state = new AtomicReference<>(State.CLOSED);
+    private final AtomicBoolean halfOpenProbeInFlight = new AtomicBoolean(false);
     private volatile Instant openedAt = null;
 
     private Consumer<String> onOpenListener;
@@ -53,10 +55,26 @@ public class SimpleCircuitBreaker {
 
         if (current == State.OPEN) {
             log.warn("[CircuitBreaker:{}] Circuit OPEN — fast-failing request to protect downstream", serviceName);
-            if (onFastFailListener != null) {
-                try { onFastFailListener.accept(serviceName); } catch (Exception ignored) {}
-            }
+            notifyFastFail();
             return fallback;
+        }
+
+        boolean isHalfOpenProbe = false;
+        if (current == State.HALF_OPEN) {
+            if (!halfOpenProbeInFlight.compareAndSet(false, true)) {
+                log.warn("[CircuitBreaker:{}] Circuit HALF_OPEN probe already in flight — fast-failing request to protect downstream", serviceName);
+                notifyFastFail();
+                return fallback;
+            }
+            if (state.get() != State.HALF_OPEN) {
+                halfOpenProbeInFlight.set(false);
+                if (state.get() == State.OPEN) {
+                    notifyFastFail();
+                    return fallback;
+                }
+            } else {
+                isHalfOpenProbe = true;
+            }
         }
 
         try {
@@ -64,8 +82,18 @@ public class SimpleCircuitBreaker {
             onSuccess();
             return result;
         } catch (Exception e) {
-            onFailure(e);
+            onFailure(e, isHalfOpenProbe);
             return fallback;
+        } finally {
+            if (isHalfOpenProbe) {
+                halfOpenProbeInFlight.set(false);
+            }
+        }
+    }
+
+    private void notifyFastFail() {
+        if (onFastFailListener != null) {
+            try { onFastFailListener.accept(serviceName); } catch (Exception ignored) {}
         }
     }
 
@@ -101,12 +129,12 @@ public class SimpleCircuitBreaker {
         }
     }
 
-    private void onFailure(Exception e) {
+    private void onFailure(Exception e, boolean isHalfOpenProbe) {
         int failures = consecutiveFailures.incrementAndGet();
         log.warn("[CircuitBreaker:{}] Failure {} of {} threshold: {}", serviceName, failures, failureThreshold, e.getMessage());
 
-        if (failures >= failureThreshold) {
-            if (state.compareAndSet(State.CLOSED, State.OPEN) || state.compareAndSet(State.HALF_OPEN, State.OPEN)) {
+        if (isHalfOpenProbe || failures >= failureThreshold) {
+            if (state.compareAndSet(State.HALF_OPEN, State.OPEN) || state.compareAndSet(State.CLOSED, State.OPEN)) {
                 openedAt = Instant.now();
                 log.error("[CircuitBreaker:{}] Circuit OPENED after {} consecutive failures. Will retry in {}",
                         serviceName, failures, resetTimeout);

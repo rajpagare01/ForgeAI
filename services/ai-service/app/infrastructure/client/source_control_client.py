@@ -14,8 +14,9 @@ class SourceControlClient:
     def _headers(self, organization_id: Optional[UUID] = None, accept: str = "application/json") -> Dict[str, str]:
         hdrs = {
             "Accept": accept,
-            "X-ForgeAI-Internal": "attested",
         }
+        if settings.INTERNAL_MARKER_EXPECTED:
+            hdrs[settings.INTERNAL_MARKER_HEADER] = settings.INTERNAL_MARKER_EXPECTED
         if organization_id:
             hdrs[settings.ORG_HEADER_NAME] = str(organization_id)
             hdrs["X-Workspace-Id"] = str(organization_id)

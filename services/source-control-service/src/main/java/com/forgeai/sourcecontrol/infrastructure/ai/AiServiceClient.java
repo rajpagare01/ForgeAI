@@ -22,6 +22,13 @@ public class AiServiceClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public AiServiceClient(
             @Value("${forgeai.services.ai-service.url:http://ai-service:8084}") String aiServiceUrl,
             ObjectMapper objectMapper) {
@@ -65,16 +72,18 @@ public class AiServiceClient {
                     repositoryId, commitSha, ref, files, authorName, authorEmail, commitMessage, true);
             String jsonBody = objectMapper.writeValueAsString(payload);
 
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(aiServiceUrl + "/api/v1/ai/sync/push"))
                     .timeout(Duration.ofSeconds(60))
                     .header("Content-Type", "application/json")
                     .header("X-Org-Id", organizationId.toString())
                     .header("X-Workspace-Id", organizationId.toString())
-                    .header("X-ForgeAI-Internal", "attested")
                     .header("X-Trace-Id", UUID.randomUUID().toString())
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-                    .build();
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                reqBuilder.header("X-ForgeAI-Internal", internalSecret);
+            }
+            HttpRequest request = reqBuilder.build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 

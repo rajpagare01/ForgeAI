@@ -1,5 +1,6 @@
 package com.forgeai.gateway.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -17,6 +18,16 @@ import java.util.List;
 @Configuration
 @EnableWebFluxSecurity
 public class SecurityConfig {
+
+    @Value("${forgeai.cors.allowed-origin-patterns:${CORS_ALLOWED_ORIGINS:}}")
+    private String allowedOriginPatternsRaw = "";
+
+    public SecurityConfig() {
+    }
+
+    SecurityConfig(String allowedOriginPatternsRaw) {
+        this.allowedOriginPatternsRaw = allowedOriginPatternsRaw != null ? allowedOriginPatternsRaw : "";
+    }
 
     @Bean
     public SecurityWebFilterChain springSecurityFilterChain(ServerHttpSecurity http) {
@@ -41,10 +52,11 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of(
-                "http://localhost:[*]",
-                "http://127.0.0.1:[*]"
-        ));
+        List<String> patterns = Arrays.stream((allowedOriginPatternsRaw != null ? allowedOriginPatternsRaw : "").split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        config.setAllowedOriginPatterns(patterns);
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "HEAD"));
         config.setAllowedHeaders(Arrays.asList("*"));
         config.setExposedHeaders(Arrays.asList(

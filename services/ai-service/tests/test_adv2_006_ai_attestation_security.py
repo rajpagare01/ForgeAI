@@ -66,16 +66,26 @@ def test_adv2_006_direct_request_with_invalid_attestation_returns_403(test_clien
 
 def test_adv2_006_attested_request_passes_attestation_gate(test_client):
     """
-    ADV2-006: Attested requests with 'X-ForgeAI-Internal: attested' pass through
-    the internal attestation gate to normal tenant processing.
+    ADV2-006: Attested requests with configured X-ForgeAI-Internal secret pass through
+    the internal attestation gate to normal tenant processing, whereas legacy static 'attested'
+    is rejected with 403.
     """
+    legacy_resp = test_client.post(
+        "/api/v1/ai/search",
+        json={"query": "test query"},
+        headers={
+            "X-ForgeAI-Internal": "attested",
+        }
+    )
+    assert legacy_resp.status_code == 403
+
     # For a route with missing tenant header, it should now reach get_tenant_org_id (400)
     # instead of getting blocked by attestation check (403).
     response = test_client.post(
         "/api/v1/ai/search",
         json={"query": "test query"},
         headers={
-            "X-ForgeAI-Internal": "attested",
+            settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED,
             # deliberately omitting X-Org-Id to verify it passed the 403 check
         }
     )
@@ -102,3 +112,43 @@ def test_adv2_006_public_health_and_metrics_remain_accessible_without_attestatio
 
     metrics_resp = test_client.get("/metrics")
     assert metrics_resp.status_code == 200
+
+
+def test_health_endpoints_return_503_when_database_is_down(test_client, monkeypatch):
+    from unittest.mock import MagicMock
+    from app.core.database import db_pool
+
+    failing_pool = MagicMock()
+    failing_pool.acquire.side_effect = RuntimeError("db unavailable")
+    monkeypatch.setattr(db_pool, "_pool", failing_pool)
+
+    for endpoint in ("/health", "/healthz"):
+        resp = test_client.get(endpoint)
+        assert resp.status_code == 503
+        assert resp.json()["status"] == "DOWN"
+
+
+def test_get_tenant_user_id_ignores_query_param():
+    from starlette.requests import Request
+    from app.presentation.dependencies import get_tenant_user_id
+
+    spoofed_user = str(uuid4())
+    header_user = uuid4()
+
+    req_query_only = Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/ai/search",
+        "query_string": f"userId={spoofed_user}".encode("latin-1"),
+        "headers": [],
+    })
+    assert get_tenant_user_id(req_query_only) is None
+
+    req_with_header = Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/ai/search",
+        "query_string": f"userId={spoofed_user}".encode("latin-1"),
+        "headers": [(b"x-user-id", str(header_user).encode("latin-1"))],
+    })
+    assert get_tenant_user_id(req_with_header) == header_user

@@ -28,6 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({SecurityConfig.class, GlobalExceptionHandler.class})
 class InternalOrganizationAuthorizationControllerTest {
 
+    private static final String TEST_INTERNAL_SECRET = "forgeai-dev-internal-secret";
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -50,6 +52,11 @@ class InternalOrganizationAuthorizationControllerTest {
         mockMvc.perform(get("/internal/v1/organizations/" + orgId + "/assignment-members")
                         .param("actorUserId", actorId.toString())
                         .header("X-ForgeAI-Internal", "forged"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/internal/v1/organizations/" + orgId + "/assignment-members")
+                        .param("actorUserId", actorId.toString())
+                        .header("X-ForgeAI-Internal", "attested"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -77,7 +84,7 @@ class InternalOrganizationAuthorizationControllerTest {
                 .thenReturn(new OrganizationAssignmentMembersResponse(orgId, null, true, true, true, List.of(assigneeDto)));
 
         mockMvc.perform(get("/internal/v1/organizations/" + orgId + "/assignment-context")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", TEST_INTERNAL_SECRET)
                         .param("actorUserId", actorId.toString())
                         .param("assigneeUserId", assigneeId.toString()))
                 .andExpect(status().isOk())
@@ -85,7 +92,7 @@ class InternalOrganizationAuthorizationControllerTest {
                 .andExpect(jsonPath("$.assignee.canReceiveTasks").value(true));
 
         mockMvc.perform(get("/internal/v1/organizations/" + orgId + "/assignment-members")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", TEST_INTERNAL_SECRET)
                         .param("actorUserId", actorId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.canAssign").value(true))

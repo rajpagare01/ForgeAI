@@ -151,6 +151,21 @@ public class RepositoryRepositoryAdapter implements RepositoryRepository {
     }
 
     @Override
+    public List<Repository> findPage(int page, int size) {
+        if (page < 0 || size <= 0) {
+            return List.of();
+        }
+        return jpaRepository.findAll(
+                org.springframework.data.domain.PageRequest.of(
+                        page,
+                        size,
+                        org.springframework.data.domain.Sort.by("id").ascending()))
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
     public void deleteById(UUID id) {
         jpaRepository.deleteById(id);
     }

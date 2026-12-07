@@ -1,6 +1,9 @@
 package com.forgeai.identity.infrastructure.security;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Cipher;
@@ -24,13 +27,28 @@ public class TokenEncryptor {
     private static final String ALGORITHM = "AES/GCM/NoPadding";
     private static final int GCM_TAG_LENGTH_BITS = 128;
     private static final int IV_LENGTH_BYTES = 12;
+    private static final int MIN_KEY_MATERIAL_LENGTH = 32;
 
     private final SecretKey secretKey;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    public TokenEncryptor(String keyMaterial) {
+        this(keyMaterial, null);
+    }
+
+    @Autowired
     public TokenEncryptor(
-            @Value("${forgeai.github.token-encryption-key:${security.jwt.secret-key:forgeai-default-secure-encryption-key-32}}")
-            String keyMaterial) {
+            @Value("${forgeai.github.token-encryption-key:${security.jwt.secret-key:}}")
+            String keyMaterial,
+            @Autowired(required = false) Environment environment) {
+        boolean isTestProfile = environment != null && environment.acceptsProfiles(Profiles.of("test"));
+        if (!isTestProfile && (keyMaterial == null || keyMaterial.isBlank() || keyMaterial.length() < MIN_KEY_MATERIAL_LENGTH)) {
+            throw new IllegalStateException(
+                    "GITHUB_TOKEN_ENCRYPTION_KEY (forgeai.github.token-encryption-key) must be set and at least 32 characters in non-test profiles");
+        }
+        if (keyMaterial == null || keyMaterial.isBlank()) {
+            throw new IllegalStateException("Token encryption key material must not be blank");
+        }
         this.secretKey = deriveKey(keyMaterial);
     }
 

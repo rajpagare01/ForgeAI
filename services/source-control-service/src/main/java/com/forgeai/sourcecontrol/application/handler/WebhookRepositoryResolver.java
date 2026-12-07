@@ -14,7 +14,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -25,8 +24,23 @@ import java.util.function.Supplier;
 final class WebhookRepositoryResolver {
 
     static final UUID QUARANTINE_ORG_ID = UUID.fromString("00000000-0000-0000-0000-000000000000");
-    private static final int MAX_MAP_ENTRIES = 10_000;
-    private static final ConcurrentHashMap<String, Object> LOCKS = new ConcurrentHashMap<>();
+    static final int LOCK_STRIPE_COUNT = 256;
+    private static final Object[] LOCK_STRIPES = new Object[LOCK_STRIPE_COUNT];
+
+    static {
+        for (int i = 0; i < LOCK_STRIPE_COUNT; i++) {
+            LOCK_STRIPES[i] = new Object();
+        }
+    }
+
+    static Object lockForRepo(Long githubRepoId) {
+        int hash = githubRepoId != null ? Long.hashCode(githubRepoId) : 0;
+        return LOCK_STRIPES[Math.floorMod(hash, LOCK_STRIPE_COUNT)];
+    }
+
+    static Object lockForInstallation(long installationId) {
+        return LOCK_STRIPES[Math.floorMod(Long.hashCode(installationId), LOCK_STRIPE_COUNT)];
+    }
 
     private WebhookRepositoryResolver() {
     }
@@ -85,10 +99,7 @@ final class WebhookRepositoryResolver {
         final String finalScope = scope;
         final Long finalInstId = installationId;
 
-        if (LOCKS.size() > MAX_MAP_ENTRIES) {
-            LOCKS.clear();
-        }
-        synchronized (LOCKS.computeIfAbsent("repo:" + githubRepoId, k -> new Object())) {
+        synchronized (lockForRepo(githubRepoId)) {
             return repositoryRepository.findByGithubRepoId(githubRepoId).orElseGet(() -> {
                 Repository repo = Repository.builder()
                         .organizationId(finalOrgId)
@@ -118,10 +129,7 @@ final class WebhookRepositoryResolver {
             long effectiveInstId,
             String fullName) {
 
-        if (LOCKS.size() > MAX_MAP_ENTRIES) {
-            LOCKS.clear();
-        }
-        synchronized (LOCKS.computeIfAbsent("inst:" + effectiveInstId, k -> new Object())) {
+        synchronized (lockForInstallation(effectiveInstId)) {
             if (installationRepository.findByInstallationId(effectiveInstId).isPresent()) {
                 return;
             }

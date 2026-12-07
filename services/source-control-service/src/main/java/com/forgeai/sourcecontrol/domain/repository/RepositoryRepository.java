@@ -16,6 +16,17 @@ public interface RepositoryRepository {
     List<Repository> findAllByWorkspaceId(UUID workspaceId);
     List<Repository> findAllByInstallationId(Long installationId);
     List<Repository> findAll();
+    default List<Repository> findPage(int page, int size) {
+        List<Repository> all = findAll();
+        if (all == null || all.isEmpty() || page < 0 || size <= 0) {
+            return List.of();
+        }
+        int fromIndex = page * size;
+        if (fromIndex >= all.size()) {
+            return List.of();
+        }
+        return all.subList(fromIndex, Math.min(fromIndex + size, all.size()));
+    }
     void deleteById(UUID id);
 }
 

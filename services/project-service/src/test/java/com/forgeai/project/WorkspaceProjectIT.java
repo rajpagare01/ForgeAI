@@ -94,7 +94,7 @@ public class WorkspaceProjectIT {
 
         String createRes = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", ownerUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -109,7 +109,7 @@ public class WorkspaceProjectIT {
         // Owner can access project
         mockMvc.perform(get("/api/v1/projects/" + projectId)
                         .header("X-User-Id", ownerUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(projectId.toString()))
                 .andExpect(jsonPath("$.workspaceId").value(personalWorkspaceId.toString()));
@@ -127,7 +127,7 @@ public class WorkspaceProjectIT {
 
         String createRes = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", ownerUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -139,7 +139,7 @@ public class WorkspaceProjectIT {
         // Another user tries to access -> MUST fail with 403 Forbidden
         mockMvc.perform(get("/api/v1/projects/" + projectId)
                         .header("X-User-Id", otherUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isForbidden());
     }
 
@@ -157,7 +157,7 @@ public class WorkspaceProjectIT {
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", ownerUserId.toString())
                         .header("X-Permissions", "PROJECT_CREATE,PROJECT_VIEW")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -172,7 +172,7 @@ public class WorkspaceProjectIT {
         mockMvc.perform(get("/api/v1/projects/" + projectId)
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", ownerUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(projectId.toString()));
     }
@@ -193,7 +193,7 @@ public class WorkspaceProjectIT {
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", ownerUserId.toString())
                         .header("X-Permissions", "PROJECT_CREATE")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -206,7 +206,7 @@ public class WorkspaceProjectIT {
         mockMvc.perform(get("/api/v1/projects/" + projectId)
                         .header("X-Org-Id", foreignOrgId.toString())
                         .header("X-User-Id", otherUserId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isNotFound());
     }
 }

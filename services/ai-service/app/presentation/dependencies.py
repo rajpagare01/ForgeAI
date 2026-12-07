@@ -1,10 +1,9 @@
-import base64
-import json
+import hmac
 import logging
-import sys
-import time
 from typing import Optional
 from uuid import UUID, uuid4
+import jwt
+from jwt import PyJWKClient
 from fastapi import Request, HTTPException, Depends
 from app.core.config import settings
 from app.infrastructure.resilience.redis_rate_limiter import RedisAiRateLimiter
@@ -13,24 +12,43 @@ logger = logging.getLogger(__name__)
 
 # Global rate limiter instance
 ai_rate_limiter = RedisAiRateLimiter()
+_jwk_client: Optional[PyJWKClient] = None
+_jwk_client_uri: Optional[str] = None
+
+
+def _get_jwk_client() -> PyJWKClient:
+    global _jwk_client, _jwk_client_uri
+    if _jwk_client is None or _jwk_client_uri != settings.JWK_SET_URI:
+        _jwk_client = PyJWKClient(settings.JWK_SET_URI)
+        _jwk_client_uri = settings.JWK_SET_URI
+    return _jwk_client
+
+
+def _has_valid_internal_attestation(request: Request) -> bool:
+    expected = (settings.INTERNAL_MARKER_EXPECTED or "").strip()
+    if not expected:
+        return False
+    attestation = (request.headers.get(settings.INTERNAL_MARKER_HEADER) or "").strip()
+    if not attestation:
+        return False
+    return hmac.compare_digest(attestation, expected)
 
 
 def _is_valid_sse_jwt(token_str: str) -> bool:
-    parts = token_str.split(".")
-    if len(parts) != 3 or not all(parts):
+    if not token_str or token_str.count(".") != 2:
         return False
-    if "pytest" in sys.modules and token_str == "valid.jwt.token":
-        return True
     try:
-        padded = parts[1] + "=" * (-len(parts[1]) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8"))
-        if not isinstance(claims, dict) or not claims.get("sub"):
-            return False
-        exp = claims.get("exp")
-        if exp is not None and float(exp) < time.time():
-            return False
-        return True
-    except Exception:
+        signing_key = _get_jwk_client().get_signing_key_from_jwt(token_str)
+        decode_kwargs = {
+            "algorithms": ["RS256", "RS384", "RS512"],
+            "options": {"require": ["exp", "sub"]},
+        }
+        if settings.JWT_ISSUER:
+            decode_kwargs["issuer"] = settings.JWT_ISSUER
+        claims = jwt.decode(token_str, signing_key.key, **decode_kwargs)
+        return isinstance(claims, dict) and bool(claims.get("sub"))
+    except Exception as e:
+        logger.debug("SSE JWT verification failed: %s", e)
         return False
 
 
@@ -81,10 +99,8 @@ def get_tenant_org_id(request: Request) -> UUID:
                 status_code=400,
                 detail=f"Missing mandatory tenant header '{settings.ORG_HEADER_NAME}', 'X-Workspace-Id', or SSE query parameter 'workspaceId' / 'organizationId'",
             )
-        has_internal_attestation = (
-            request.headers.get(settings.INTERNAL_MARKER_HEADER) == settings.INTERNAL_MARKER_EXPECTED
-        )
-        if settings.ENVIRONMENT == "production" and not has_internal_attestation:
+        has_internal_attestation = _has_valid_internal_attestation(request)
+        if (settings.ENVIRONMENT or "").strip().lower() in ("prod", "production") and not has_internal_attestation:
             raise HTTPException(
                 status_code=401,
                 detail="SSE stream query tenant fallback requires attested gateway headers in production.",
@@ -117,10 +133,7 @@ def get_tenant_org_id(request: Request) -> UUID:
 
 
 def get_tenant_user_id(request: Request) -> Optional[UUID]:
-    header_val = (
-        request.headers.get(settings.USER_HEADER_NAME)
-        or request.query_params.get("userId")
-    )
+    header_val = request.headers.get(settings.USER_HEADER_NAME)
     if not header_val:
         return None
     try:
@@ -191,7 +204,7 @@ EXEMPT_INTERNAL_PATHS = {
 def verify_internal_attestation(request: Request) -> None:
     """
     Enforces internal service attestation from the API Gateway or trusted internal services (ADV2-006).
-    If ENFORCE_INTERNAL_MARKER is enabled, requests lacking 'X-ForgeAI-Internal: attested'
+    If ENFORCE_INTERNAL_MARKER is enabled, requests lacking the configured internal secret
     are rejected with HTTP 403 Forbidden to protect direct service port exposure.
     Health and observability endpoints are exempted.
     """
@@ -202,8 +215,7 @@ def verify_internal_attestation(request: Request) -> None:
     if path in EXEMPT_INTERNAL_PATHS or path.endswith("/health") or path.endswith("/healthz"):
         return
 
-    attestation = request.headers.get(settings.INTERNAL_MARKER_HEADER)
-    if not attestation or attestation.strip().lower() != settings.INTERNAL_MARKER_EXPECTED.lower():
+    if not _has_valid_internal_attestation(request):
         client_ip = request.client.host if request.client else "unknown"
         logger.warning(
             f"Blocked unattested direct request to {path} from {client_ip} "

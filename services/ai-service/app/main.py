@@ -20,6 +20,12 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    env = (settings.ENVIRONMENT or "").strip().lower()
+    if settings.ENFORCE_INTERNAL_MARKER and env in ("prod", "production") and not settings.INTERNAL_MARKER_EXPECTED:
+        raise RuntimeError(
+            "FORGEAI_INTERNAL_SECRET must be set in production when ENFORCE_INTERNAL_MARKER=true"
+        )
+
     # Initialize database connection pool
     logger.info("Initializing AI Service database pool...")
     try:
@@ -46,6 +52,8 @@ async def lifespan(app: FastAPI):
     # Teardown
     if ai_router.index_worker:
         await ai_router.index_worker.stop_worker()
+    from app.presentation.dependencies import ai_rate_limiter
+    await ai_rate_limiter.close()
     await db_pool.close()
     logger.info("AI Service shutdown complete.")
 
@@ -126,7 +134,7 @@ async def health_check():
     provider_status = "UP" if has_gemini else ("DEGRADED" if has_groq else "UNCONFIGURED")
     overall_status = "UP" if db_status == "UP" else "DOWN"
 
-    return {
+    payload = {
         "status": overall_status,
         "service": "ai-service",
         "version": settings.VERSION,
@@ -137,6 +145,9 @@ async def health_check():
             "provider": {"status": provider_status}
         }
     }
+    if overall_status != "UP":
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 @app.get("/metrics", response_class=PlainTextResponse, tags=["Observability"])
 async def get_metrics():

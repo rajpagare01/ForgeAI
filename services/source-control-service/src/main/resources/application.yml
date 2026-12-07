@@ -68,6 +68,7 @@ forgeai:
     max-attempts: 5
   security:
     enforce-internal-marker: ${ENFORCE_INTERNAL_MARKER:true}
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:}
   github:
     # Numeric GitHub App ID — required for GitHub integration
     # Set via GITHUB_APP_ID environment variable
@@ -90,4 +91,12 @@ forgeai:
       url: ${TESTING_SERVICE_URL:http://testing-service:8083}
     ai-service:
       url: ${AI_SERVICE_URL:http://ai-service:8084}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!prod & !production"
+forgeai:
+  security:
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
 

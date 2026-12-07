@@ -123,7 +123,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         String projJson = mockMvc.perform(post("/api/v1/projects")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateProjectCommand("FQA Project", "FQA", "Desc", orgId, null))))
                 .andExpect(status().isCreated())
@@ -134,7 +134,7 @@ class GitSyncAndCodeLinkIntegrityIT {
             mockMvc.perform(post("/api/v1/projects/" + projectId + "/repositories")
                             .header("X-Org-Id", orgId.toString())
                             .header("X-User-Id", userId.toString())
-                            .header("X-ForgeAI-Internal", "attested")
+                            .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(new CreateProjectRepositoryLinkRequest(
                                     repoId, repoId.equals(repoA) ? "org/repo-a" : "org/repo-b"))))
@@ -146,7 +146,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         String json = mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(null, key, "Title " + key, "Desc", TaskPriority.MEDIUM, null))))
                 .andExpect(status().isCreated())
@@ -170,7 +170,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/projects/" + projectId + "/sync-git-activity")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(syncPayload)))
                 .andExpect(status().isOk());
@@ -206,7 +206,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/projects/" + projectId + "/sync-git-activity")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(syncPayload)))
                 .andExpect(status().isOk());
@@ -255,7 +255,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/tasks/" + task201.getId() + "/links")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LinkCodeArtifactCommand(
                                 CodeLinkType.PULL_REQUEST, "PR-#12", repoA, "MANUAL"))))
@@ -264,7 +264,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/tasks/" + task201.getId() + "/links")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LinkCodeArtifactCommand(
                                 CodeLinkType.PULL_REQUEST, "PR-#12", repoB, "MANUAL"))))
@@ -274,7 +274,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/tasks/" + task201.getId() + "/links")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LinkCodeArtifactCommand(
                                 CodeLinkType.PULL_REQUEST, "PR-#12", repoA, "MANUAL"))))
@@ -288,7 +288,7 @@ class GitSyncAndCodeLinkIntegrityIT {
         mockMvc.perform(post("/api/v1/projects/" + projectId + "/sync-git-activity")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(syncPayload)))
                 .andExpect(status().isOk());

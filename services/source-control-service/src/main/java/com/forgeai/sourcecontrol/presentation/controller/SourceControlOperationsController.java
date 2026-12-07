@@ -6,8 +6,10 @@ import com.forgeai.sourcecontrol.infrastructure.persistence.entity.AuditEventEnt
 import com.forgeai.sourcecontrol.infrastructure.persistence.entity.OutboxEventEntity;
 import com.forgeai.sourcecontrol.infrastructure.persistence.repository.SpringDataOutboxEventRepository;
 import com.forgeai.sourcecontrol.infrastructure.security.TenantContext;
+import com.forgeai.sourcecontrol.infrastructure.security.TenantContextFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,13 +33,20 @@ public class SourceControlOperationsController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.forgeai.sourcecontrol.infrastructure.persistence.repository.SpringDataWorkspaceRepository workspaceRepository;
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     @GetMapping("/outbox/stats")
     public ResponseEntity<Map<String, Object>> getOutboxStats(
             @RequestHeader(value = "X-Organization-Id", required = false) String orgHeader,
             @RequestHeader(value = "X-Org-Id", required = false) String altOrgHeader,
             @RequestHeader(value = "X-Workspace-Id", required = false) String wsHeader,
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader) {
-        if (internalHeader == null || !internalHeader.equals("attested")) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Untrusted internal context"));
         }
 
@@ -95,7 +104,7 @@ public class SourceControlOperationsController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
 
-        if (internalHeader == null || !internalHeader.equals("attested")) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -140,7 +149,7 @@ public class SourceControlOperationsController {
             @RequestHeader(value = "X-Permissions", required = false) String permissionsHeader,
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader) {
 
-        if (internalHeader == null || !internalHeader.equals("attested")) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                     "error", "Forbidden: untrusted internal context"));
         }
@@ -342,7 +351,7 @@ public class SourceControlOperationsController {
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader,
             @RequestParam(defaultValue = "50") int limit) {
 
-        if (internalHeader == null || !internalHeader.equals("attested")) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 

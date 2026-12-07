@@ -510,6 +510,7 @@ public class SourceControlWorkspaceSecurityE2ETest {
         when(pullRequestRepository.findByRepositoryIdAndNumber(repoId, 7)).thenReturn(Optional.of(pr));
         when(repositoryRepository.findAllByWorkspaceId(personalWsId)).thenReturn(List.of(personalRepo));
         when(pullRequestRepository.findAllByRepositoryId(repoId)).thenReturn(List.of(pr));
+        when(pullRequestRepository.findAllByRepositoryIdIn(List.of(repoId))).thenReturn(List.of(pr));
 
         // 1. Get PR via personal workspace
         PullRequest fetchedPr = repositoryApplicationService.getPullRequest(null, personalWsId, repoId, 7);

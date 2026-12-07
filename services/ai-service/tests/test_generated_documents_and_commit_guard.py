@@ -3,6 +3,7 @@ import hashlib
 from uuid import uuid4, UUID
 import pytest
 from fastapi import HTTPException
+from app.core.config import settings
 
 from app.domain.models import (
     DocumentType,
@@ -721,7 +722,7 @@ def test_router_apply_document_returns_valid_dto_without_attribute_error():
             headers={
                 "X-Org-Id": str(org_id),
                 "X-User-Id": "developer-1",
-                "X-ForgeAI-Internal": "attested",
+                settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED,
             },
         )
 
@@ -774,7 +775,7 @@ def test_router_reject_document_with_json_body():
             headers={
                 "X-Org-Id": str(org_id),
                 "X-User-Id": "reviewer-1",
-                "X-ForgeAI-Internal": "attested",
+                settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED,
             },
         )
 
@@ -856,7 +857,7 @@ def test_router_validate_post_pr_test_execution_with_empty_executed_tests():
             },
             headers={
                 "X-Org-Id": str(org_id),
-                "X-ForgeAI-Internal": "attested",
+                settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED,
             },
         )
 
@@ -1004,7 +1005,7 @@ def test_notifications_test_email_endpoint_reflects_enabled_and_smtp_status(monk
     res_disabled = client.post(
         "/api/v1/ai/notifications/test-email",
         json={"to_email": "owner@example.com"},
-        headers={"X-Org-Id": str(org_id), "X-ForgeAI-Internal": "attested"},
+        headers={"X-Org-Id": str(org_id), settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED},
     )
     assert res_disabled.status_code == 200
     body_disabled = res_disabled.json()
@@ -1030,7 +1031,7 @@ def test_notifications_test_email_endpoint_reflects_enabled_and_smtp_status(monk
         res_enabled = client.post(
             "/api/v1/ai/notifications/test-email",
             json={"to_email": "owner@example.com"},
-            headers={"X-Org-Id": str(org_id), "X-ForgeAI-Internal": "attested"},
+            headers={"X-Org-Id": str(org_id), settings.INTERNAL_MARKER_HEADER: settings.INTERNAL_MARKER_EXPECTED},
         )
     assert res_enabled.status_code == 200
     body_enabled = res_enabled.json()

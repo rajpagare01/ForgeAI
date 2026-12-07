@@ -58,6 +58,7 @@ class SourceControlOperationsSecurityTest {
         metrics = new SourceControlMetrics(meterRegistry);
         reconciler = new InstallationTelemetryReconciler(installationRepository, metrics);
         controller = new SourceControlOperationsController(outboxEventRepository, metrics, auditService);
+        controller.setInternalSecret("forgeai-test-internal-secret");
     }
 
     @Test
@@ -73,8 +74,12 @@ class SourceControlOperationsSecurityTest {
     @DisplayName("Dead-letter list: missing tenant context returns HTTP 403 Forbidden")
     void getDeadLetterMissingTenantReturns403() {
         ResponseEntity<List<OutboxEventEntity>> response = controller.getDeadLetterEvents(
-                null, null, "attested", 0, 20);
+                null, null, "forgeai-test-internal-secret", 0, 20);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        ResponseEntity<List<OutboxEventEntity>> legacyMarkerResponse = controller.getDeadLetterEvents(
+                orgB.toString(), null, "attested", 0, 20);
+        assertThat(legacyMarkerResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verifyNoInteractions(outboxEventRepository);
     }
 
@@ -93,7 +98,7 @@ class SourceControlOperationsSecurityTest {
                 .thenReturn(List.of(eventA));
 
         ResponseEntity<List<OutboxEventEntity>> response = controller.getDeadLetterEvents(
-                orgA.toString(), null, "attested", 0, 20);
+                orgA.toString(), null, "forgeai-test-internal-secret", 0, 20);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).hasSize(1);
@@ -105,7 +110,7 @@ class SourceControlOperationsSecurityTest {
                 .thenReturn(List.of());
 
         ResponseEntity<List<OutboxEventEntity>> responseB = controller.getDeadLetterEvents(
-                orgB.toString(), null, "attested", 0, 20);
+                orgB.toString(), null, "forgeai-test-internal-secret", 0, 20);
         assertThat(responseB.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(responseB.getBody()).isEmpty();
     }
@@ -124,7 +129,7 @@ class SourceControlOperationsSecurityTest {
         when(outboxEventRepository.findById(eventId)).thenReturn(Optional.of(nullOrgEvent));
 
         ResponseEntity<Map<String, Object>> response = controller.replayOutboxEvent(
-                eventId, orgA.toString(), null, "admin-1", "ROLE_ADMIN", "outbox:replay", "attested");
+                eventId, orgA.toString(), null, "admin-1", "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).containsEntry("error", "Forbidden: outbox event has no tenant ownership");
@@ -147,7 +152,7 @@ class SourceControlOperationsSecurityTest {
 
         // Org B caller attempting replay on Org A event
         ResponseEntity<Map<String, Object>> response = controller.replayOutboxEvent(
-                eventId, orgB.toString(), null, "operator-b", "ROLE_ADMIN", "outbox:replay", "attested");
+                eventId, orgB.toString(), null, "operator-b", "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).containsEntry("error", "Forbidden: outbox event does not belong to your organization");
@@ -160,7 +165,7 @@ class SourceControlOperationsSecurityTest {
     void caseC_developerReplayDenied403() {
         UUID eventId = UUID.randomUUID();
         ResponseEntity<Map<String, Object>> response = controller.replayOutboxEvent(
-                eventId, orgA.toString(), null, "dev-user", "DEVELOPER", "project:read", "attested");
+                eventId, orgA.toString(), null, "dev-user", "DEVELOPER", "project:read", "forgeai-test-internal-secret");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).containsEntry("error", "Forbidden: operational replay requires operator or organization admin privileges");
@@ -194,7 +199,7 @@ class SourceControlOperationsSecurityTest {
                 .thenReturn(auditEvent);
 
         ResponseEntity<Map<String, Object>> response = controller.replayOutboxEvent(
-                eventId, orgA.toString(), null, "admin-user", "ROLE_ADMIN", "outbox:replay", "attested");
+                eventId, orgA.toString(), null, "admin-user", "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).containsEntry("status", "REPLAY_SCHEDULED");
@@ -225,7 +230,7 @@ class SourceControlOperationsSecurityTest {
     void replayMissingTenantReturns403() {
         UUID eventId = UUID.randomUUID();
         ResponseEntity<Map<String, Object>> response = controller.replayOutboxEvent(
-                eventId, null, null, "user-1", "ROLE_ADMIN", "outbox:replay", "attested");
+                eventId, null, null, "user-1", "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verifyNoInteractions(outboxEventRepository);

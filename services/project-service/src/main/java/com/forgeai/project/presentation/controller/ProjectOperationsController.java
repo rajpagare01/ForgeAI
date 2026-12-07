@@ -5,8 +5,10 @@ import com.forgeai.project.infrastructure.client.CircuitBreakerRegistry;
 import com.forgeai.project.infrastructure.client.SimpleCircuitBreaker;
 import com.forgeai.project.infrastructure.metrics.ProjectMetrics;
 import com.forgeai.project.infrastructure.persistence.entity.AuditEventEntity;
+import com.forgeai.project.infrastructure.security.TenantContextFilter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -21,6 +23,9 @@ public class ProjectOperationsController {
     private final CircuitBreakerRegistry circuitBreakerRegistry;
     private final AuditService auditService;
     private final ProjectMetrics projectMetrics;
+
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
 
     public ProjectOperationsController(CircuitBreakerRegistry circuitBreakerRegistry,
                                        AuditService auditService) {
@@ -83,7 +88,7 @@ public class ProjectOperationsController {
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader,
             @RequestParam(defaultValue = "50") int limit) {
 
-        if (!"attested".equals(internalHeader)) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 

@@ -33,11 +33,13 @@ services:
   redis:
     image: redis:7-alpine
     container_name: forgeai-redis-prod
-    command: redis-server --appendonly yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}"]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -64,8 +66,8 @@ services:
       - "127.0.0.1:15672:15672"
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-forgeai}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-password}
-      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-forgeai_secret_cookie_2026}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?RABBITMQ_ERLANG_COOKIE must be set in production}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq/mnesia
     healthcheck:
@@ -87,21 +89,24 @@ services:
       dockerfile: services/identity-service/Dockerfile
     container_name: forgeai-identity-prod
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/forgeai_identity
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-forgeai}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
       SERVER_PORT: 8081
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
       SECURITY_JWT_RSA_PRIVATE_KEY_PATH: /secrets/jwt-rsa-private.pem
       SECURITY_JWT_RSA_PUBLIC_KEY_PATH: /secrets/jwt-rsa-public.pem
       GITHUB_TOKEN_ENCRYPTION_KEY: ${GITHUB_TOKEN_ENCRYPTION_KEY:?GITHUB_TOKEN_ENCRYPTION_KEY must be set in production}
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
     volumes:
       - ./secrets:/secrets:ro
@@ -111,7 +116,7 @@ services:
       redis:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health"]
       interval: 10s
@@ -136,6 +141,7 @@ services:
       dockerfile: services/project-service/Dockerfile
     container_name: forgeai-project-prod
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/forgeai_project
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-forgeai}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
@@ -145,16 +151,17 @@ services:
       AI_SERVICE_URL: http://ai-service:8084
       IDENTITY_SERVICE_URL: http://identity-service:8081
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8085/actuator/health"]
       interval: 10s
@@ -179,6 +186,7 @@ services:
       dockerfile: services/source-control-service/Dockerfile
     container_name: forgeai-source-control-prod
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: source_control_db
@@ -187,6 +195,7 @@ services:
       SERVER_PORT: 8082
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
       # GitHub App credentials — inject these to enable GitHub integration
       # Leave unset to run in unconfigured mode (GitHub features return 503)
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
@@ -196,10 +205,11 @@ services:
       GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-/app/secrets/github-app-private-key.pem}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
     volumes:
       - ./secrets:/app/secrets:ro
@@ -209,7 +219,7 @@ services:
       redis:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8082/actuator/health"]
       interval: 10s
@@ -234,6 +244,7 @@ services:
       dockerfile: services/testing-service/Dockerfile
     container_name: forgeai-testing-prod
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: testing_db
@@ -241,16 +252,17 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
       SERVER_PORT: 8083
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8083/actuator/health"]
       interval: 10s
@@ -276,16 +288,18 @@ services:
     container_name: forgeai-ai-prod
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-forgeai}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}@postgres:5432/ai_db
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}@redis:6379/0
       PORT: 8084
       ENVIRONMENT: ${ENVIRONMENT:-production}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-pro}
-      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-models/text-embedding-004}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-models/gemini-embedding-001}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
       ALLOW_TEST_FALLBACK: ${ALLOW_TEST_FALLBACK:-false}
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
+      JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
       ENABLE_EMAIL_ALERTS: ${ENABLE_EMAIL_ALERTS:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -325,15 +339,19 @@ services:
     ports:
       - "8080:8080"
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: 8080
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
       IDENTITY_SERVICE_URI: http://identity-service:8081
       PROJECT_SERVICE_URI: http://project-service:8085
       SOURCE_CONTROL_SERVICE_URI: http://source-control-service:8082
       TESTING_SERVICE_URI: http://testing-service:8083
       AI_SERVICE_URI: http://ai-service:8084
       JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:?FORGEAI_INTERNAL_SECRET must be set in production}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set in production}
     depends_on:
       redis:
         condition: service_healthy
@@ -369,12 +387,14 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-http://localhost:8080}
     container_name: forgeai-frontend-prod
     ports:
       - "0.0.0.0:3000:3000"
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_GATEWAY_URL: http://localhost:8080
+      NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-http://localhost:8080}
       PORT: 3000
     depends_on:
       api-gateway:

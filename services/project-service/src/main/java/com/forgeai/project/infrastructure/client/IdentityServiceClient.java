@@ -36,6 +36,13 @@ public class IdentityServiceClient {
     private final SimpleCircuitBreaker circuitBreaker =
             new SimpleCircuitBreaker("identity-service", 3, Duration.ofSeconds(30));
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public IdentityServiceClient(
             @Value("${services.identity.url:http://localhost:8081}") String baseUrl,
             ObjectMapper objectMapper) {
@@ -125,9 +132,11 @@ public class IdentityServiceClient {
         CallOutcome<T> outcome = circuitBreaker.execute(() -> {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + path))
-                    .header("X-ForgeAI-Internal", "attested")
                     .timeout(Duration.ofSeconds(5))
                     .GET();
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                builder.header("X-ForgeAI-Internal", internalSecret);
+            }
             String corrId = MDC.get("correlationId");
             if (corrId != null && !corrId.isBlank()) {
                 builder.header("X-Correlation-Id", corrId);

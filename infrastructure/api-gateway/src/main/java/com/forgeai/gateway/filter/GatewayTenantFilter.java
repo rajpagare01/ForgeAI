@@ -2,12 +2,16 @@ package com.forgeai.gateway.filter;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.data.redis.core.ReactiveRedisOperations;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -22,27 +26,61 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 public class GatewayTenantFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayTenantFilter.class);
-    private static final String REDIS_USER_ORGS_PREFIX = "user:orgs:";
 
     private final ReactiveJwtDecoder jwtDecoder;
     private final ReactiveRedisOperations<String, String> redisOperations;
     private final WebClient webClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Environment environment;
 
     @Value("${IDENTITY_SERVICE_URI:http://identity-service:8081}")
     private String identityServiceUri;
 
+    private String internalSecret;
+
     public GatewayTenantFilter(ReactiveJwtDecoder jwtDecoder,
                                ReactiveRedisOperations<String, String> redisOperations,
                                WebClient.Builder webClientBuilder) {
+        this(jwtDecoder, redisOperations, webClientBuilder, "", null);
+    }
+
+    public GatewayTenantFilter(ReactiveJwtDecoder jwtDecoder,
+                               ReactiveRedisOperations<String, String> redisOperations,
+                               WebClient.Builder webClientBuilder,
+                               String internalSecret) {
+        this(jwtDecoder, redisOperations, webClientBuilder, internalSecret, null);
+    }
+
+    @Autowired
+    public GatewayTenantFilter(ReactiveJwtDecoder jwtDecoder,
+                               ReactiveRedisOperations<String, String> redisOperations,
+                               WebClient.Builder webClientBuilder,
+                               @Value("${forgeai.security.internal-secret:}") String internalSecret,
+                               @Autowired(required = false) Environment environment) {
         this.jwtDecoder = jwtDecoder;
         this.redisOperations = redisOperations;
         this.webClient = webClientBuilder.build();
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+        this.environment = environment;
+    }
+
+    @PostConstruct
+    void validateConfiguration() {
+        if (environment != null
+                && environment.acceptsProfiles(Profiles.of("prod", "production"))
+                && (internalSecret == null || internalSecret.isBlank())) {
+            throw new IllegalStateException("FORGEAI_INTERNAL_SECRET (forgeai.security.internal-secret) must be configured in production");
+        }
+    }
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
     }
 
     public static boolean isPublicRoute(ServerHttpRequest request) {
@@ -123,7 +161,18 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
         Mono<org.springframework.security.oauth2.jwt.Jwt> jwtMono =
                 preDecoded != null ? Mono.just(preDecoded) : jwtDecoder.decode(token);
         return jwtMono
-                .flatMap(jwt -> {
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty())
+                .onErrorResume(e -> {
+                    log.warn("Invalid JWT presented at Gateway: {}", e.getMessage());
+                    return Mono.just(Optional.empty());
+                })
+                .flatMap(optJwt -> {
+                    if (optJwt.isEmpty()) {
+                        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+                        return exchange.getResponse().setComplete();
+                    }
+                    org.springframework.security.oauth2.jwt.Jwt jwt = optJwt.get();
                     String userId = jwt.getSubject();
                     String jwtOrgId = jwt.getClaimAsString("org_id");
                     String role = jwt.getClaimAsString("role");
@@ -171,7 +220,7 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                                         exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
                                         return exchange.getResponse().setComplete();
                                     }
-                                    String effectiveRole = (role != null && !role.isBlank()) ? role : resolvedRole;
+                                    String effectiveRole = (resolvedRole != null && !resolvedRole.isBlank()) ? resolvedRole : role;
                                     return forwardDownstream(exchange, chain, sanitizedRequest, userId, targetOrg, effectiveRole, permissions, null, "ORGANIZATION");
                                 });
                     }
@@ -201,11 +250,6 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
 
                     // No org and no workspace context
                     return forwardDownstream(exchange, chain, sanitizedRequest, userId, null, role, permissions, null, null);
-                })
-                .onErrorResume(e -> {
-                    log.warn("Invalid JWT presented at Gateway: {}", e.getMessage());
-                    exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-                    return exchange.getResponse().setComplete();
                 });
     }
 
@@ -382,23 +426,16 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
         if (permissions != null && !permissions.isEmpty()) {
             requestBuilder.header("X-Permissions", String.join(",", permissions));
         }
-        requestBuilder.header("X-ForgeAI-Internal", "attested");
+        if (internalSecret == null || internalSecret.isBlank()) {
+            throw new IllegalStateException("FORGEAI_INTERNAL_SECRET (forgeai.security.internal-secret) is not configured");
+        }
+        requestBuilder.header("X-ForgeAI-Internal", internalSecret);
 
         ServerHttpRequest downstreamRequest = requestBuilder.build();
         log.debug("Attested tenant context propagated downstream: user={}, org={}, ws={}, scope={}, role={}", 
                 userId, orgId, workspaceId, workspaceScope, role);
 
         return chain.filter(exchange.mutate().request(downstreamRequest).build());
-    }
-
-    private Mono<Void> forwardDownstream(ServerWebExchange exchange,
-                                        GatewayFilterChain chain,
-                                        ServerHttpRequest sanitizedRequest,
-                                        String userId,
-                                        String orgId,
-                                        String role,
-                                        List<String> permissions) {
-        return forwardDownstream(exchange, chain, sanitizedRequest, userId, orgId, role, permissions, orgId, orgId != null ? "ORGANIZATION" : null);
     }
 
     @Override

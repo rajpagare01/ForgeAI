@@ -156,7 +156,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
 
         String responseJson = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -185,7 +185,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
 
         String res = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -197,7 +197,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         CreateRequirementCommand reqCmd = new CreateRequirementCommand("REQ-01", "Core Auth", "Must authenticate securely");
         mockMvc.perform(post("/api/v1/projects/" + projectA.getId() + "/requirements")
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(reqCmd)))
                 .andExpect(status().isCreated());
@@ -205,20 +205,20 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         // 3. User B attempts to access User A project -> 403 Forbidden
         mockMvc.perform(get("/api/v1/projects/" + projectA.getId())
                         .header("X-User-Id", userB.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isForbidden());
 
         // 4. User B attempts to list User A requirements -> 403 Forbidden
         mockMvc.perform(get("/api/v1/projects/" + projectA.getId() + "/requirements")
                         .header("X-User-Id", userB.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isForbidden());
 
         // 5. User B attempts to create requirement in User A project -> 403 Forbidden
         CreateRequirementCommand rogueReq = new CreateRequirementCommand("REQ-HACK", "Injected", "Unauthorized");
         mockMvc.perform(post("/api/v1/projects/" + projectA.getId() + "/requirements")
                         .header("X-User-Id", userB.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(rogueReq)))
                 .andExpect(status().isForbidden());
@@ -226,7 +226,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         // 6. User B attempts to list User A tasks -> 403 Forbidden
         mockMvc.perform(get("/api/v1/projects/" + projectA.getId() + "/tasks")
                         .header("X-User-Id", userB.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isForbidden());
     }
 
@@ -244,7 +244,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
                         .header("X-Org-Id", orgA.toString())
                         .header("X-User-Id", userA.toString())
                         .header("X-Permissions", "PROJECT_CREATE,PROJECT_VIEW")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -261,7 +261,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         mockMvc.perform(post("/api/v1/projects/" + project.getId() + "/requirements")
                         .header("X-Org-Id", orgA.toString())
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(reqCmd)))
                 .andExpect(status().isCreated())
@@ -283,7 +283,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
                         .header("X-Org-Id", orgA.toString())
                         .header("X-User-Id", userA.toString())
                         .header("X-Permissions", "PROJECT_CREATE")
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command)))
                 .andExpect(status().isCreated())
@@ -295,7 +295,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         mockMvc.perform(get("/api/v1/projects/" + projectA.getId())
                         .header("X-Org-Id", orgB.toString())
                         .header("X-User-Id", userB.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
                 .andExpect(status().isNotFound());
     }
 
@@ -313,7 +313,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         mockMvc.perform(post("/api/v1/projects")
                         .header("X-Org-Id", orgA.toString())
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command1)))
                 .andExpect(status().isBadRequest());
@@ -328,7 +328,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
 
         mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command2)))
                 .andExpect(status().isBadRequest());
@@ -344,7 +344,7 @@ public class WorkspaceSecurityAndIntegrityE2ETest {
         mockMvc.perform(post("/api/v1/projects")
                         .header("X-Org-Id", orgB.toString())
                         .header("X-User-Id", userA.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(command3)))
                 .andExpect(status().isBadRequest());

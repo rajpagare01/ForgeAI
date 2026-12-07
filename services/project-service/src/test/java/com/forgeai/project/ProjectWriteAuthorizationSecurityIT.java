@@ -168,7 +168,7 @@ class ProjectWriteAuthorizationSecurityIT {
         String projJson = mockMvc.perform(post("/api/v1/projects")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(projCmd)))
                 .andExpect(status().isCreated())
@@ -181,7 +181,7 @@ class ProjectWriteAuthorizationSecurityIT {
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", devId.toString())
                         .header("Idempotency-Key", reqKey)
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(reqCmd)))
                 .andExpect(status().isCreated())
@@ -190,7 +190,7 @@ class ProjectWriteAuthorizationSecurityIT {
         String taskJson = mockMvc.perform(post("/api/v1/projects/" + projectId + "/tasks")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", devId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(
                                 null, "TAUTH-101", "Work Item", "Desc", TaskPriority.HIGH, null))))
@@ -209,7 +209,7 @@ class ProjectWriteAuthorizationSecurityIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/status")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", viewerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.DONE, null))))
                 .andExpect(status().isForbidden());
@@ -221,7 +221,7 @@ class ProjectWriteAuthorizationSecurityIT {
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", viewerId.toString())
                         .header("Idempotency-Key", reqKey)
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(reqCmd)))
                 .andExpect(status().isForbidden());
@@ -229,7 +229,7 @@ class ProjectWriteAuthorizationSecurityIT {
         mockMvc.perform(post("/api/v1/projects/" + projectId + "/requirements")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", viewerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateRequirementCommand("REQ-VIEWER", "No", "No"))))
                 .andExpect(status().isForbidden());
@@ -240,7 +240,7 @@ class ProjectWriteAuthorizationSecurityIT {
             mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/status")
                             .header("X-Org-Id", orgId.toString())
                             .header("X-User-Id", badActor.toString())
-                            .header("X-ForgeAI-Internal", "attested")
+                            .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.IN_PROGRESS, null))))
                     .andExpect(status().isForbidden());
@@ -248,7 +248,7 @@ class ProjectWriteAuthorizationSecurityIT {
             mockMvc.perform(post("/api/v1/projects/" + projectId + "/requirements")
                             .header("X-Org-Id", orgId.toString())
                             .header("X-User-Id", badActor.toString())
-                            .header("X-ForgeAI-Internal", "attested")
+                            .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(new CreateRequirementCommand("REQ-BAD", "No", "No"))))
                     .andExpect(status().isForbidden());
@@ -257,13 +257,13 @@ class ProjectWriteAuthorizationSecurityIT {
         // Missing actor (no X-User-Id) -> 403
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/status")
                         .header("X-Org-Id", orgId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.IN_PROGRESS, null))))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/projects/" + projectId + "/requirements")
                         .header("X-Org-Id", orgId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateRequirementCommand("REQ-NO-ACTOR", "No", "No"))))
                 .andExpect(status().isForbidden());
@@ -275,7 +275,7 @@ class ProjectWriteAuthorizationSecurityIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/status")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", devId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.DONE, null))))
                 .andExpect(status().isOk())
@@ -285,7 +285,7 @@ class ProjectWriteAuthorizationSecurityIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/assignee")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", devId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new AssignTaskCommand(pmId))))
                 .andExpect(status().isForbidden());
@@ -298,7 +298,7 @@ class ProjectWriteAuthorizationSecurityIT {
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
                         .header("Idempotency-Key", reqKey)
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(reqCmd)))
                 .andExpect(status().isServiceUnavailable());
@@ -306,7 +306,7 @@ class ProjectWriteAuthorizationSecurityIT {
         mockMvc.perform(patch("/api/v1/tasks/" + taskId + "/status")
                         .header("X-Org-Id", orgId.toString())
                         .header("X-User-Id", pmId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.IN_PROGRESS, null))))
                 .andExpect(status().isServiceUnavailable());
@@ -315,7 +315,7 @@ class ProjectWriteAuthorizationSecurityIT {
         // 6. Personal workspace owner retains full write access; outsider receives 403
         String soloProjJson = mockMvc.perform(post("/api/v1/projects")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateProjectCommand(
                                 "Solo Project", "SOLO1", "Desc", personalWorkspaceId, null))))
@@ -325,14 +325,14 @@ class ProjectWriteAuthorizationSecurityIT {
 
         mockMvc.perform(post("/api/v1/projects/" + soloProjId + "/requirements")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateRequirementCommand("REQ-SOLO", "Solo Req", "Desc"))))
                 .andExpect(status().isCreated());
 
         String soloTaskJson = mockMvc.perform(post("/api/v1/projects/" + soloProjId + "/tasks")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateTaskCommand(
                                 null, "SOLO1-1", "Solo Task", "Desc", TaskPriority.LOW, null))))
@@ -342,7 +342,7 @@ class ProjectWriteAuthorizationSecurityIT {
 
         mockMvc.perform(patch("/api/v1/tasks/" + soloTaskId + "/status")
                         .header("X-User-Id", personalOwnerId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new UpdateTaskStatusCommand(TaskStatus.DONE, null))))
                 .andExpect(status().isOk())
@@ -350,7 +350,7 @@ class ProjectWriteAuthorizationSecurityIT {
 
         mockMvc.perform(post("/api/v1/projects/" + soloProjId + "/requirements")
                         .header("X-User-Id", outsiderId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateRequirementCommand("REQ-INTRUDER", "No", "No"))))
                 .andExpect(status().isForbidden());

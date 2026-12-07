@@ -53,10 +53,11 @@ class ADV2_004_GatewayWorkspaceAndRevocationSecurityTest {
     private static final String USER_ID = UUID.randomUUID().toString();
     private static final String ORG_ID = UUID.randomUUID().toString();
     private static final String WS_ID = UUID.randomUUID().toString();
+    private static final String TEST_INTERNAL_SECRET = "forgeai-test-internal-secret";
 
     @BeforeEach
     void setUp() {
-        tenantFilter = new GatewayTenantFilter(jwtDecoder, redisOperations, WebClient.builder());
+        tenantFilter = new GatewayTenantFilter(jwtDecoder, redisOperations, WebClient.builder(), TEST_INTERNAL_SECRET);
         revocationFilter = new JwtRevocationGatewayFilter(jwtDecoder, redisOperations);
         revocationFilter.setFailClosed(true);
     }
@@ -97,7 +98,7 @@ class ADV2_004_GatewayWorkspaceAndRevocationSecurityTest {
         assertThat(downstream.getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo(USER_ID);
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Workspace-Id")).isEqualTo(WS_ID);
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Workspace-Scope")).isEqualTo("PERSONAL");
-        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo("attested");
+        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.FORBIDDEN);
     }
 
@@ -159,7 +160,7 @@ class ADV2_004_GatewayWorkspaceAndRevocationSecurityTest {
         ServerWebExchange downstream = captor.getValue();
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Org-Id")).isEqualTo(ORG_ID);
         assertThat(downstream.getRequest().getHeaders().getFirst("X-Workspace-Id")).isNull();
-        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo("attested");
+        assertThat(downstream.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
     }
 
     @Test

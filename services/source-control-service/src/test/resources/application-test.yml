@@ -21,5 +21,6 @@ forgeai:
     enabled: false
   security:
     enforce-internal-marker: false
+    internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
   github:
     webhook-secret: test-webhook-secret-key-xyz

@@ -5,7 +5,9 @@ import com.forgeai.identity.api.dto.OrganizationAssignmentContextResponse;
 import com.forgeai.identity.api.dto.OrganizationAssignmentMembersResponse;
 import com.forgeai.identity.application.service.OrganizationService;
 import com.forgeai.identity.domain.exception.OrganizationAccessDeniedException;
+import com.forgeai.identity.infrastructure.security.SecurityConfig;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +19,9 @@ import java.util.UUID;
 public class InternalOrganizationAuthorizationController {
 
     private final OrganizationService organizationService;
+
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
 
     @GetMapping("/organizations/{organizationId}/assignment-context")
     public ResponseEntity<OrganizationAssignmentContextResponse> getOrganizationAssignmentContext(
@@ -50,7 +55,7 @@ public class InternalOrganizationAuthorizationController {
     }
 
     private void requireInternalMarker(String internalMarker) {
-        if (!"attested".equalsIgnoreCase(internalMarker)) {
+        if (!SecurityConfig.isValidInternalSecret(internalSecret, internalMarker)) {
             throw new OrganizationAccessDeniedException("Internal service attestation header is required");
         }
     }

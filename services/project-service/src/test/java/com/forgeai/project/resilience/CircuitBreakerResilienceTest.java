@@ -5,6 +5,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -88,5 +95,77 @@ public class CircuitBreakerResilienceTest {
         assertThat(res).isEqualTo("recovered");
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.CLOSED);
         assertThat(cb.isOpen()).isFalse();
+    }
+
+    @Test
+    @DisplayName("HALF_OPEN permits only a single concurrent probe while other callers fast-fail, and re-opens immediately on probe failure")
+    void testHalfOpenSingleProbeUnderConcurrencyAndReopenOnFailure() throws Exception {
+        SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 3, Duration.ofMillis(40));
+
+        // Trip breaker with 3 consecutive failures
+        for (int i = 0; i < 3; i++) {
+            cb.execute(() -> { throw new RuntimeException("initial outage"); }, "fallback");
+        }
+        assertThat(cb.isOpen()).isTrue();
+
+        // Wait past reset timeout -> transitions to HALF_OPEN
+        Thread.sleep(60);
+
+        int threads = 8;
+        CountDownLatch probeEntered = new CountDownLatch(1);
+        CountDownLatch releaseProbe = new CountDownLatch(1);
+        CountDownLatch allQueued = new CountDownLatch(threads);
+        AtomicInteger executionCount = new AtomicInteger(0);
+        AtomicInteger fallbackCount = new AtomicInteger(0);
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<String>> futures = new ArrayList<>();
+            futures.add(pool.submit(() -> {
+                allQueued.countDown();
+                return cb.execute(() -> {
+                    executionCount.incrementAndGet();
+                    probeEntered.countDown();
+                    releaseProbe.await(5, TimeUnit.SECONDS);
+                    throw new RuntimeException("probe failed");
+                }, "fallback");
+            }));
+
+            assertThat(probeEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            for (int i = 1; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    allQueued.countDown();
+                    return cb.execute(() -> {
+                        executionCount.incrementAndGet();
+                        return "should-not-run";
+                    }, "fallback");
+                }));
+            }
+
+            assertThat(allQueued.await(5, TimeUnit.SECONDS)).isTrue();
+            // Let concurrent callers attempt execute() while probe is still blocked
+            Thread.sleep(50);
+            releaseProbe.countDown();
+
+            for (Future<String> f : futures) {
+                if ("fallback".equals(f.get(5, TimeUnit.SECONDS))) {
+                    fallbackCount.incrementAndGet();
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Only 1 probe ran while in HALF_OPEN; all others fast-failed; probe failure immediately re-opened circuit
+        assertThat(executionCount.get()).isEqualTo(1);
+        assertThat(fallbackCount.get()).isEqualTo(threads);
+        assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.OPEN);
+
+        // Wait past reset timeout again -> halfOpenProbeInFlight was reset in finally, so next single probe succeeds and closes
+        Thread.sleep(60);
+        String recovered = cb.execute(() -> "recovered-after-reopen", "fallback");
+        assertThat(recovered).isEqualTo("recovered-after-reopen");
+        assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.CLOSED);
     }
 }

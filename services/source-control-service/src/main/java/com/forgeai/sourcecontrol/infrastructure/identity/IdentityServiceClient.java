@@ -25,6 +25,13 @@ public class IdentityServiceClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public IdentityServiceClient(
             @Value("${forgeai.services.identity-service.url:${IDENTITY_SERVICE_URL:${IDENTITY_SERVICE_URI:http://identity-service:8081}}}") String identityServiceUrl,
             ObjectMapper objectMapper) {
@@ -52,14 +59,16 @@ public class IdentityServiceClient {
         if (userId == null) return Optional.empty();
 
         String url = identityServiceUrl + "/api/v1/auth/github/status";
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .header("Accept", "application/json")
                 .header("X-User-Id", userId.toString())
-                .header("X-ForgeAI-Internal", "attested")
                 .GET()
-                .timeout(Duration.ofSeconds(5))
-                .build();
+                .timeout(Duration.ofSeconds(5));
+        if (internalSecret != null && !internalSecret.isBlank()) {
+            reqBuilder.header("X-ForgeAI-Internal", internalSecret);
+        }
+        HttpRequest request = reqBuilder.build();
 
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());

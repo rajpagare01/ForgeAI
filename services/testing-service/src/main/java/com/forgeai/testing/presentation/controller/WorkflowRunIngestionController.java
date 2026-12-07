@@ -3,6 +3,7 @@ package com.forgeai.testing.presentation.controller;
 import com.forgeai.testing.application.dto.WorkflowRunIngestionRequest;
 import com.forgeai.testing.application.service.WorkflowRunIngestionService;
 import com.forgeai.testing.domain.model.TestRun;
+import com.forgeai.testing.infrastructure.security.TenantContextFilter;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,11 +32,14 @@ public class WorkflowRunIngestionController {
     @Value("${forgeai.security.enforce-internal-marker:true}")
     private boolean enforceInternalMarker;
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
     @PostMapping({"/api/v1/internal/workflow-runs", "/internal/workflow-runs"})
     public ResponseEntity<TestRun> ingestWorkflowRun(
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader,
             @Valid @RequestBody WorkflowRunIngestionRequest request) {
-        if (enforceInternalMarker && (internalHeader == null || !"attested".equalsIgnoreCase(internalHeader.trim()))) {
+        if (enforceInternalMarker && !TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
             log.warn("Rejected unattested request to internal workflow-runs ingestion endpoint");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }

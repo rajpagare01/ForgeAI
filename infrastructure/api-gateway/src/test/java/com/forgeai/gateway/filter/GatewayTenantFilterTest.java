@@ -10,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.data.redis.core.ReactiveRedisOperations;
 import org.springframework.data.redis.core.ReactiveSetOperations;
+import org.springframework.data.redis.core.ReactiveValueOperations;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -44,12 +45,14 @@ class GatewayTenantFilterTest {
     @Mock
     private GatewayFilterChain filterChain;
 
+    private static final String TEST_INTERNAL_SECRET = "forgeai-test-internal-secret";
+
     private GatewayTenantFilter filter;
 
     @BeforeEach
     void setUp() {
         WebClient.Builder webClientBuilder = WebClient.builder();
-        filter = new GatewayTenantFilter(jwtDecoder, redisOperations, webClientBuilder);
+        filter = new GatewayTenantFilter(jwtDecoder, redisOperations, webClientBuilder, TEST_INTERNAL_SECRET);
     }
 
     @Test
@@ -137,7 +140,7 @@ class GatewayTenantFilterTest {
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-Organization-Id")).isEqualTo(orgId);
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("ROLE_USER");
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-Permissions")).isEqualTo("project:read");
-        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo("attested");
+        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
     }
 
     @Test
@@ -332,7 +335,75 @@ class GatewayTenantFilterTest {
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-Workspace-Id")).isNull();
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo(userId);
         assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-Org-Id")).isNull();
-        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo("attested");
+        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
+    }
+
+    @Test
+    @DisplayName("Regression Test: Downstream filter error propagates without being masked as 401 Unauthorized")
+    void downstreamErrorNotMaskedAs401() {
+        String token = "valid.jwt.token";
+        Jwt jwt = new Jwt(
+                token,
+                Instant.now(),
+                Instant.now().plusSeconds(3600),
+                Map.of("alg", "RS256"),
+                Map.of("sub", "user-123", "org_id", "org-456", "role", "ROLE_USER")
+        );
+
+        when(jwtDecoder.decode(token)).thenReturn(Mono.just(jwt));
+        when(filterChain.filter(any())).thenReturn(Mono.error(new java.net.ConnectException("Connection refused: project-service:8085")));
+
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/v1/projects")
+                .header("Authorization", "Bearer " + token)
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        StepVerifier.create(filter.filter(exchange, filterChain))
+                .expectErrorMatches(err -> err instanceof java.net.ConnectException
+                        && err.getMessage().contains("Connection refused"))
+                .verify();
+
+        assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    @DisplayName("Regression Test: Org-specific role resolved from identity-service overrides generic JWT role claim")
+    @SuppressWarnings("unchecked")
+    void orgSpecificRoleOverridesGenericJwtRole() {
+        String token = "valid.jwt.token";
+        String userId = "user-123";
+        String orgId = java.util.UUID.randomUUID().toString();
+
+        Jwt jwt = new Jwt(
+                token,
+                Instant.now(),
+                Instant.now().plusSeconds(3600),
+                Map.of("alg", "RS256"),
+                Map.of("sub", userId, "role", "ROLE_ADMIN")
+        );
+
+        ReactiveValueOperations<String, String> valueOps = mock(ReactiveValueOperations.class);
+        when(redisOperations.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get("user:role:" + userId + ":" + orgId)).thenReturn(Mono.just("VIEWER"));
+        when(jwtDecoder.decode(token)).thenReturn(Mono.just(jwt));
+        when(filterChain.filter(any())).thenReturn(Mono.empty());
+
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/v1/projects")
+                .header("Authorization", "Bearer " + token)
+                .header("X-Org-Id", orgId)
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        StepVerifier.create(filter.filter(exchange, filterChain))
+                .verifyComplete();
+
+        ArgumentCaptor<ServerWebExchange> captor = ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(filterChain).filter(captor.capture());
+
+        ServerWebExchange downstreamExchange = captor.getValue();
+        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-Org-Id")).isEqualTo(orgId);
+        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("VIEWER");
+        assertThat(downstreamExchange.getRequest().getHeaders().getFirst("X-ForgeAI-Internal")).isEqualTo(TEST_INTERNAL_SECRET);
     }
 }
 

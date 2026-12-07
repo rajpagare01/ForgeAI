@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 
@@ -47,7 +48,27 @@ class Settings(BaseSettings):
     # Internal attestation settings (ADV2-006)
     ENFORCE_INTERNAL_MARKER: bool = True
     INTERNAL_MARKER_HEADER: str = "X-ForgeAI-Internal"
-    INTERNAL_MARKER_EXPECTED: str = "attested"
+    FORGEAI_INTERNAL_SECRET: Optional[str] = None
+    INTERNAL_MARKER_EXPECTED: str = ""
+    JWK_SET_URI: str = "http://identity-service:8081/.well-known/jwks.json"
+    JWT_ISSUER: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _resolve_internal_secret(self):
+        env = (self.ENVIRONMENT or "").strip().lower()
+        secret = (self.FORGEAI_INTERNAL_SECRET or self.INTERNAL_MARKER_EXPECTED or "").strip()
+        if secret and secret.lower() != "attested":
+            self.FORGEAI_INTERNAL_SECRET = secret
+            self.INTERNAL_MARKER_EXPECTED = secret
+            return self
+        if env in ("prod", "production"):
+            self.FORGEAI_INTERNAL_SECRET = ""
+            self.INTERNAL_MARKER_EXPECTED = ""
+            return self
+        dev_secret = "forgeai-dev-internal-secret"
+        self.FORGEAI_INTERNAL_SECRET = dev_secret
+        self.INTERNAL_MARKER_EXPECTED = dev_secret
+        return self
 
     # Cross-Repository & Distributed Intelligence Settings
     MAX_CROSS_REPO_DEPTH: int = 2

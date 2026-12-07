@@ -42,6 +42,13 @@ public class SourceControlClient {
     private final SimpleCircuitBreaker circuitBreaker =
             new SimpleCircuitBreaker("source-control-service", 3, Duration.ofSeconds(30));
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public SourceControlClient(
             @Value("${services.source-control.url:http://localhost:8082}") String baseUrl,
             ObjectMapper objectMapper) {
@@ -219,11 +226,13 @@ public class SourceControlClient {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + path))
                 .header("Accept", "application/json")
-                .header("X-ForgeAI-Internal", "attested")
                 .header("X-Correlation-Id", correlationId)
                 .header("traceparent", traceparent)
                 .timeout(Duration.ofSeconds(5))
                 .GET();
+        if (internalSecret != null && !internalSecret.isBlank()) {
+            builder.header("X-ForgeAI-Internal", internalSecret);
+        }
 
         if (organizationId != null) {
             builder.header("X-Org-Id", organizationId.toString());

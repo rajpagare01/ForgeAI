@@ -34,11 +34,12 @@ class IdentityServiceClientBoundaryTest {
     }
 
     @Test
-    @DisplayName("Sends X-ForgeAI-Internal: attested and deserializes assignment context and members over HTTP")
+    @DisplayName("Sends X-ForgeAI-Internal shared secret and deserializes assignment context and members over HTTP")
     void sendsAttestedHeaderAndDeserializesResponses() throws Exception {
         UUID orgId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
         UUID assigneeId = UUID.randomUUID();
+        String expectedSecret = "forgeai-dev-internal-secret";
         AtomicReference<String> seenHeader = new AtomicReference<>();
 
         server = HttpServer.create(new InetSocketAddress(0), 0);
@@ -137,9 +138,10 @@ class IdentityServiceClientBoundaryTest {
         String baseUrl = "http://localhost:" + server.getAddress().getPort();
         IdentityServiceClient client = new IdentityServiceClient(
                 baseUrl, new ObjectMapper(), new CircuitBreakerRegistry(), null);
+        client.setInternalSecret(expectedSecret);
 
         RemoteOrganizationAssignmentContextDto ctx = client.getOrganizationAssignmentContext(orgId, actorId, assigneeId, null);
-        assertThat(seenHeader.get()).isEqualTo("attested");
+        assertThat(seenHeader.get()).isEqualTo(expectedSecret);
         assertThat(ctx.actor().canAssignTasks()).isTrue();
         assertThat(ctx.assignee().displayName()).isEqualTo("Dana Dev");
 

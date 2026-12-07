@@ -40,6 +40,13 @@ public class TestingServiceClient {
     private final SimpleCircuitBreaker circuitBreaker =
             new SimpleCircuitBreaker("testing-service", 3, Duration.ofSeconds(30));
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public TestingServiceClient(
             @Value("${services.testing.url:http://localhost:8083}") String baseUrl,
             ObjectMapper objectMapper) {
@@ -177,11 +184,13 @@ public class TestingServiceClient {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + path))
                 .header("Accept", "application/json")
-                .header("X-ForgeAI-Internal", "attested")
                 .header("X-Correlation-Id", correlationId)
                 .header("traceparent", traceparent)
                 .timeout(Duration.ofSeconds(5))
                 .GET();
+        if (internalSecret != null && !internalSecret.isBlank()) {
+            builder.header("X-ForgeAI-Internal", internalSecret);
+        }
 
         if (organizationId != null) {
             builder.header("X-Org-Id", organizationId.toString());

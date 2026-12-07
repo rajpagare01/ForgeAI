@@ -145,6 +145,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
                 metrics,
                 auditService
         );
+        operationsController.setInternalSecret("forgeai-test-internal-secret");
 
         // Seed workspaces:
         // WS_A is PERSONAL owned by USER_A
@@ -220,7 +221,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
         when(metrics.getRateLimitRemaining()).thenReturn(4900);
 
         ResponseEntity<Map<String, Object>> response = operationsController.getOutboxStats(
-                null, null, WS_A.toString(), "attested"
+                null, null, WS_A.toString(), "forgeai-test-internal-secret"
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -248,7 +249,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
                 .thenReturn(List.of(deadLetterEvent));
 
         ResponseEntity<List<OutboxEventEntity>> response = operationsController.getDeadLetterEvents(
-                null, null, WS_A.toString(), "attested", 0, 20
+                null, null, WS_A.toString(), "forgeai-test-internal-secret", 0, 20
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -284,7 +285,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
         ResponseEntity<Map<String, Object>> attackResponse = operationsController.replayOutboxEvent(
                 eventId,
                 null, null, WS_B.toString(),
-                USER_B.toString(), "ROLE_ADMIN", "outbox:replay", "attested"
+                USER_B.toString(), "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret"
         );
         assertThat(attackResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(attackResponse.getBody().get("error").toString())
@@ -294,7 +295,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
         ResponseEntity<Map<String, Object>> orgAttackResponse = operationsController.replayOutboxEvent(
                 eventId,
                 UUID.randomUUID().toString(), null, null,
-                USER_B.toString(), "ROLE_ADMIN", "outbox:replay", "attested"
+                USER_B.toString(), "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret"
         );
         assertThat(orgAttackResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
@@ -302,7 +303,7 @@ public class ADV2_003_CrossUserPersonalRepoAccessSecurityTest {
         ResponseEntity<Map<String, Object>> successResponse = operationsController.replayOutboxEvent(
                 eventId,
                 null, null, WS_A.toString(),
-                USER_A.toString(), "ROLE_ADMIN", "outbox:replay", "attested"
+                USER_A.toString(), "ROLE_ADMIN", "outbox:replay", "forgeai-test-internal-secret"
         );
 
         assertThat(successResponse.getStatusCode()).isEqualTo(HttpStatus.OK);

@@ -25,6 +25,7 @@ class TenantContextFilterTest {
     void setUp() {
         filter = new TenantContextFilter();
         org.springframework.test.util.ReflectionTestUtils.setField(filter, "enforceInternalMarker", true);
+        filter.setInternalSecret("forgeai-test-internal-secret");
         TenantContext.clear();
     }
 
@@ -67,7 +68,7 @@ class TenantContextFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         UUID validOrg = UUID.randomUUID();
         UUID validUser = UUID.randomUUID();
-        request.addHeader("X-ForgeAI-Internal", "attested");
+        request.addHeader("X-ForgeAI-Internal", "forgeai-test-internal-secret");
         request.addHeader("X-Org-Id", validOrg.toString());
         request.addHeader("X-User-Id", validUser.toString());
         request.addHeader("X-Permissions", "project:read,project:write");

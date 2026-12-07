@@ -1,3 +1,4 @@
+import datetime
 import uuid
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
@@ -61,24 +62,50 @@ async def test_in_memory_fallback_daily_token_limit():
 async def test_redis_quota_exceeded():
     limiter = RedisAiRateLimiter(redis_url="redis://localhost:6379/0")
     org_id = uuid.uuid4()
+    expected_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
     mock_redis = MagicMock()
-    mock_pipeline = MagicMock()
-    mock_redis.pipeline.return_value = mock_pipeline
-
-    # Pipeline 1: [zremrangebyscore, zcard, get_daily]
-    # Simulate 10 requests out of 60 limit, but daily quota used is 99,500 / 100,000
-    mock_pipeline.execute = AsyncMock(return_value=[0, 10, "99500"])
+    # Lua script returns {0, 2} when daily token limit is exceeded
+    mock_redis.eval = AsyncMock(return_value=[0, 2])
     limiter.get_redis = AsyncMock(return_value=mock_redis)
 
-    # Request with 1000 tokens exceeds 100,000 daily limit (99,500 + 1,000 = 100,500)
     allowed, retry_after = await limiter.check_and_consume_quota(
         org_id=org_id, estimated_tokens=1000, max_requests_per_minute=60, daily_token_limit=100000
     )
 
     assert allowed is False
     assert retry_after is not None
-    assert retry_after > 0
+    assert retry_after >= 60
+
+    eval_args = mock_redis.eval.call_args.args
+    assert eval_args[1] == 2
+    assert eval_args[2] == f"llm:ratelimit:{org_id}"
+    assert eval_args[3] == f"llm:quota:{org_id}:{expected_date}"
+    assert eval_args[11] == 90000
+
+
+@pytest.mark.asyncio
+async def test_redis_rpm_and_allowed_lua_evaluation():
+    limiter = RedisAiRateLimiter(redis_url="redis://localhost:6379/0")
+    org_id = uuid.uuid4()
+
+    mock_redis = MagicMock()
+    limiter.get_redis = AsyncMock(return_value=mock_redis)
+
+    mock_redis.eval = AsyncMock(return_value=[1, 0])
+    allowed, retry_after = await limiter.check_and_consume_quota(
+        org_id=org_id, estimated_tokens=200, max_requests_per_minute=10, daily_token_limit=5000
+    )
+    assert allowed is True
+    assert retry_after is None
+
+    mock_redis.eval = AsyncMock(return_value=[0, 1])
+    blocked, retry_rpm = await limiter.check_and_consume_quota(
+        org_id=org_id, estimated_tokens=200, max_requests_per_minute=10, daily_token_limit=5000
+    )
+    assert blocked is False
+    assert retry_rpm is not None
+    assert 1 <= retry_rpm <= 60
 
 
 @pytest.mark.asyncio

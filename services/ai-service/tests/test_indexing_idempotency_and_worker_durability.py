@@ -170,3 +170,86 @@ async def test_worker_successful_completion():
     assert done.status == IndexJobStatus.COMPLETED
     assert done.last_error is None
     assert done.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_worker_loop_resets_job_reference_between_iterations_and_bounds_retries():
+    """
+    1) Exception during acquire_next_queued_job on a subsequent iteration must NOT
+       overwrite the previously completed job as FAILED.
+    2) Failure during processing requeues ('QUEUED') when attempt_count < max_attempts
+       and marks 'FAILED' once attempt_count >= max_attempts.
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    completed_job = IndexJob(
+        id=uuid4(),
+        organization_id=uuid4(),
+        repository_id=uuid4(),
+        commit_sha="7" * 40,
+        status=IndexJobStatus.PROCESSING,
+        attempt_count=1,
+        max_attempts=3,
+        files=[],
+    )
+    retryable_job = IndexJob(
+        id=uuid4(),
+        organization_id=uuid4(),
+        repository_id=uuid4(),
+        commit_sha="8" * 40,
+        status=IndexJobStatus.PROCESSING,
+        attempt_count=1,
+        max_attempts=3,
+        files=[{"file_path": "a.py", "content": "x = 1"}],
+    )
+    terminal_job = IndexJob(
+        id=uuid4(),
+        organization_id=uuid4(),
+        repository_id=uuid4(),
+        commit_sha="9" * 40,
+        status=IndexJobStatus.PROCESSING,
+        attempt_count=3,
+        max_attempts=3,
+        files=[{"file_path": "b.py", "content": "y = 2"}],
+    )
+
+    mock_indexing = MagicMock()
+    mock_indexing.index_file = AsyncMock(side_effect=[RuntimeError("transient"), RuntimeError("fatal")])
+
+    mock_repo = MagicMock()
+    call_idx = {"n": 0}
+
+    async def fake_acquire():
+        call_idx["n"] += 1
+        if call_idx["n"] == 1:
+            return completed_job
+        if call_idx["n"] == 2:
+            raise RuntimeError("transient db acquire error")
+        if call_idx["n"] == 3:
+            return retryable_job
+        if call_idx["n"] == 4:
+            return terminal_job
+        worker._running = False
+        return None
+
+    mock_repo.acquire_next_queued_job = AsyncMock(side_effect=fake_acquire)
+    mock_repo.mark_job_status = AsyncMock()
+
+    worker = DurableIndexWorker(mock_indexing, job_repo=mock_repo)
+    worker._poll_interval = 0.0
+
+    original_sleep = asyncio.sleep
+
+    async def fast_sleep(_delay):
+        await original_sleep(0)
+
+    worker._running = True
+    from unittest.mock import patch
+    with patch("app.workers.index_worker.asyncio.sleep", side_effect=fast_sleep):
+        await worker._process_loop()
+
+    assert mock_repo.mark_job_status.await_args_list == [
+        ((completed_job.id, "COMPLETED"), {}),
+        ((retryable_job.id, "QUEUED", "transient"), {}),
+        ((terminal_job.id, "FAILED", "fatal"), {}),
+    ]

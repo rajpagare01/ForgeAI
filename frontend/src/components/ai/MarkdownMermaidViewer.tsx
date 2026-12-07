@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import DOMPurify from "dompurify";
 
 interface MarkdownMermaidViewerProps {
   content: string;
@@ -24,13 +25,10 @@ interface MarkdownMermaidViewerProps {
 }
 
 function sanitizeSvg(rawSvg: string): string {
-  if (!rawSvg) return "";
-  return rawSvg
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, "")
-    .replace(/<(iframe|object|embed)\b[\s\S]*?(?:\/>|>[\s\S]*?<\/\1>)/gi, "")
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:text\/html)[^"']*["']/gi, "");
+  if (!rawSvg || typeof window === "undefined") return "";
+  return DOMPurify.sanitize(rawSvg, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+  });
 }
 
 export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
@@ -97,11 +95,7 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
 
     const renderDiagrams = async () => {
       try {
-        // Load Mermaid via dynamic runtime ESM import without static TS module resolution error
-        const dynamicImport = new Function("specifier", "return import(specifier)");
-        const mermaidModule = (await dynamicImport(
-          "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs"
-        )) as { default: any };
+        const mermaidModule = await import("mermaid");
         const mermaid = mermaidModule.default;
         mermaid.initialize({
           startOnLoad: false,
@@ -124,7 +118,7 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
           try {
             const { svg } = await mermaid.render(`svg-${m.id}-${Date.now()}`, m.code);
             svgs[m.id] = sanitizeSvg(svg);
-          } catch (diagramErr: any) {
+          } catch (diagramErr: unknown) {
             console.warn(`Mermaid render failed for ${m.id}:`, diagramErr);
             svgs[m.id] = `<div class="p-3 bg-red-950/40 border border-red-800 rounded text-red-300 text-xs font-mono">Failed to render Mermaid diagram. Click 'Raw Source' to view diagram code.</div>`;
           }

@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ? `${userData.firstName} ${userData.lastName || ""}`.trim()
             : userData.username || identifier,
           username: userData.username,
-          roles: userData.roles || ["ROLE_ADMIN"],
+          roles: userData.roles || [],
         };
         setUser(mappedUser);
         localStorage.setItem("forgeai_user", JSON.stringify(mappedUser));
@@ -132,7 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? `${userData.firstName} ${userData.lastName || ""}`.trim()
               : userData.username || userData.email,
             username: userData.username,
-            roles: userData.roles || ["ROLE_ADMIN"],
+            roles: userData.roles || [],
           };
           setUser(mappedUser);
           localStorage.setItem("forgeai_user", JSON.stringify(mappedUser));

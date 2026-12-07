@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
+import { derivePatchValidationMetrics } from "@/lib/patch-validation-display";
 import {
   RepoLoadStatus,
   deriveRepoSelectorViewState,
@@ -6428,14 +6429,22 @@ function AiInsightsContent() {
                                   </span>
                                   <span className="text-[10px] text-zinc-400">Zero Shell Script Execution</span>
                                 </div>
-                                {validationResult.details && (
-                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-zinc-300 pt-1 tabular-nums">
-                                    <div>AST Valid: <strong className="text-emerald-400">Yes</strong></div>
-                                    <div>Hunks: <strong className="text-zinc-100">{validationResult.details.applied_hunks}</strong></div>
-                                    <div>Lines Changed: <strong className="text-zinc-100">{validationResult.details.changed_lines}</strong></div>
-                                    <div>Secrets Detected: <strong className="text-emerald-400">0</strong></div>
-                                  </div>
+                                {!validationResult.valid && validationResult.error && (
+                                  <p className="text-[11px] text-rose-300/90 break-words">
+                                    {validationResult.error}
+                                  </p>
                                 )}
+                                {validationResult.details && (() => {
+                                  const metrics = derivePatchValidationMetrics(validationResult);
+                                  return (
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-zinc-300 pt-1 tabular-nums">
+                                      <div>AST Valid: <strong className={metrics.astValidClassName}>{metrics.astValidLabel}</strong></div>
+                                      <div>Hunks: <strong className="text-zinc-100">{validationResult.details.applied_hunks}</strong></div>
+                                      <div>Lines Changed: <strong className="text-zinc-100">{validationResult.details.changed_lines}</strong></div>
+                                      <div>Secrets Detected: <strong className={metrics.secretsClassName}>{metrics.secretsLabel}</strong></div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
 

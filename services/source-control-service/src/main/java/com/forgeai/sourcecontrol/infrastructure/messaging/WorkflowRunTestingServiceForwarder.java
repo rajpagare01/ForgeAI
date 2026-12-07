@@ -29,6 +29,13 @@ public class WorkflowRunTestingServiceForwarder {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
+
+    public void setInternalSecret(String internalSecret) {
+        this.internalSecret = internalSecret != null ? internalSecret.trim() : "";
+    }
+
     public WorkflowRunTestingServiceForwarder(
             @Value("${forgeai.services.testing-service.url:${TESTING_SERVICE_URL:http://testing-service:8083}}") String testingServiceUrl) {
         this.testingServiceUrl = testingServiceUrl.endsWith("/")
@@ -72,8 +79,10 @@ public class WorkflowRunTestingServiceForwarder {
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .header("X-Trace-Id", envelope.getTraceId() != null ? envelope.getTraceId() : "")
-                .header("X-ForgeAI-Internal", "attested");
+                .header("X-Trace-Id", envelope.getTraceId() != null ? envelope.getTraceId() : "");
+        if (internalSecret != null && !internalSecret.isBlank()) {
+            requestBuilder.header("X-ForgeAI-Internal", internalSecret);
+        }
 
         if (event.getOrganizationId() != null) {
             requestBuilder.header("X-Org-Id", event.getOrganizationId().toString());

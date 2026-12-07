@@ -35,6 +35,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({SecurityConfig.class, RsaKeyPropertiesConfig.class})
 class GitHubAuthControllerTest {
 
+    private static final String TEST_INTERNAL_SECRET = "forgeai-dev-internal-secret";
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -118,7 +120,7 @@ class GitHubAuthControllerTest {
 
         mockMvc.perform(post("/api/v1/auth/github/link")
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested")
+                        .header("X-ForgeAI-Internal", TEST_INTERNAL_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
@@ -133,7 +135,7 @@ class GitHubAuthControllerTest {
 
         mockMvc.perform(post("/api/v1/auth/github/disconnect")
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", TEST_INTERNAL_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("GitHub account unlinked successfully"));
 
@@ -153,7 +155,7 @@ class GitHubAuthControllerTest {
 
         mockMvc.perform(get("/api/v1/auth/github/status")
                         .header("X-User-Id", userId.toString())
-                        .header("X-ForgeAI-Internal", "attested"))
+                        .header("X-ForgeAI-Internal", TEST_INTERNAL_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.linked").value(true))
                 .andExpect(jsonPath("$.identity.githubLogin").value("coder"));

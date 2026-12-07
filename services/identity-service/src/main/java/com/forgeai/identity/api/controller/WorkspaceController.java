@@ -4,8 +4,10 @@ import com.forgeai.identity.api.dto.WorkspaceResponse;
 import com.forgeai.identity.application.service.WorkspaceService;
 import com.forgeai.identity.domain.exception.InvalidCredentialsException;
 import com.forgeai.identity.domain.model.Workspace;
+import com.forgeai.identity.infrastructure.security.SecurityConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -24,6 +26,9 @@ import java.util.stream.Collectors;
 public class WorkspaceController {
 
     private final WorkspaceService workspaceService;
+
+    @Value("${forgeai.security.internal-secret:}")
+    private String internalSecret = "";
 
     public record UpdateWorkspaceRequest(String name) {}
 
@@ -136,7 +141,7 @@ public class WorkspaceController {
         }
 
         // 2. Verified internal inter-service call marker
-        if ("attested".equalsIgnoreCase(internalAttestation) && internalUserId != null && !internalUserId.isBlank()) {
+        if (SecurityConfig.isValidInternalSecret(internalSecret, internalAttestation) && internalUserId != null && !internalUserId.isBlank()) {
             try {
                 return UUID.fromString(internalUserId.trim());
             } catch (IllegalArgumentException ignored) {}
