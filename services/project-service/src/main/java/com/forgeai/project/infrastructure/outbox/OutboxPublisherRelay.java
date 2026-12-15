@@ -50,17 +50,17 @@ public class OutboxPublisherRelay {
     private int maxAttempts = 5;
 
     public OutboxPublisherRelay(SpringDataOutboxEventRepository outboxEventRepository,
-                                EventPublisher eventPublisher,
-                                ObjectMapper objectMapper) {
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper) {
         this(outboxEventRepository, eventPublisher, objectMapper, null, null);
     }
 
     @Autowired
     public OutboxPublisherRelay(SpringDataOutboxEventRepository outboxEventRepository,
-                                EventPublisher eventPublisher,
-                                ObjectMapper objectMapper,
-                                @Autowired(required = false) ProjectMetrics projectMetrics,
-                                @Autowired(required = false) StructuredLogger structuredLogger) {
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) ProjectMetrics projectMetrics,
+            @Autowired(required = false) StructuredLogger structuredLogger) {
         this.outboxEventRepository = outboxEventRepository;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
@@ -231,7 +231,8 @@ public class OutboxPublisherRelay {
                 eventEntity.setNextRetryAt(null);
                 saveEntityState(eventEntity);
 
-                log.error("HIGH SEVERITY ALERT: Outbox event reached max retry attempts ({}/{}). Transitioned to DEAD_LETTER: id={}, type={}, error={}",
+                log.error(
+                        "HIGH SEVERITY ALERT: Outbox event reached max retry attempts ({}/{}). Transitioned to DEAD_LETTER: id={}, type={}, error={}",
                         currentAttempts, maxAttempts, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
 
                 if (projectMetrics != null) {
@@ -239,7 +240,8 @@ public class OutboxPublisherRelay {
                 }
                 if (structuredLogger != null) {
                     structuredLogger.logEvent("ERROR", "outbox.event.dead_letter", "publishSingleEvent", "DEAD_LETTER",
-                            latency, ex.getClass().getSimpleName(), "Outbox event moved to dead-letter: " + ex.getMessage(),
+                            latency, ex.getClass().getSimpleName(),
+                            "Outbox event moved to dead-letter: " + ex.getMessage(),
                             Map.of("eventId", eventEntity.getId().toString(), "eventType", eventEntity.getEventType(),
                                     "attempts", currentAttempts, "maxAttempts", maxAttempts));
                 }
@@ -249,7 +251,8 @@ public class OutboxPublisherRelay {
                 eventEntity.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
                 saveEntityState(eventEntity);
 
-                log.warn("Failed to dispatch outbox event (attempt {}/{}). Will retry with backoff: id={}, type={}, error={}",
+                log.warn(
+                        "Failed to dispatch outbox event (attempt {}/{}). Will retry with backoff: id={}, type={}, error={}",
                         currentAttempts, maxAttempts, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
 
                 if (projectMetrics != null) {
@@ -257,7 +260,8 @@ public class OutboxPublisherRelay {
                 }
                 if (structuredLogger != null) {
                     structuredLogger.logEvent("WARN", "outbox.event.retry", "publishSingleEvent", "RETRYING",
-                            latency, ex.getClass().getSimpleName(), "Outbox event scheduled for retry: " + ex.getMessage(),
+                            latency, ex.getClass().getSimpleName(),
+                            "Outbox event scheduled for retry: " + ex.getMessage(),
                             Map.of("eventId", eventEntity.getId().toString(), "eventType", eventEntity.getEventType(),
                                     "attempts", currentAttempts, "nextRetrySeconds", backoffSeconds));
                 }

@@ -42,7 +42,8 @@ public class TenantContextFilter extends OncePerRequestFilter {
         if (environment != null
                 && environment.acceptsProfiles(Profiles.of("prod", "production"))
                 && (internalSecret == null || internalSecret.isBlank())) {
-            throw new IllegalStateException("FORGEAI_INTERNAL_SECRET (forgeai.security.internal-secret) must be set in production");
+            throw new IllegalStateException(
+                    "FORGEAI_INTERNAL_SECRET (forgeai.security.internal-secret) must be set in production");
         }
     }
 
@@ -56,8 +57,7 @@ public class TenantContextFilter extends OncePerRequestFilter {
         }
         return MessageDigest.isEqual(
                 expected.trim().getBytes(StandardCharsets.UTF_8),
-                provided.trim().getBytes(StandardCharsets.UTF_8)
-        );
+                provided.trim().getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
@@ -103,24 +103,26 @@ public class TenantContextFilter extends OncePerRequestFilter {
                 effectiveRequest = new HttpServletRequestWrapper(request) {
                     @Override
                     public String getHeader(String name) {
-                        if (isIdentityHeader(name)) return null;
+                        if (isIdentityHeader(name))
+                            return null;
                         return super.getHeader(name);
                     }
 
                     @Override
                     public Enumeration<String> getHeaders(String name) {
-                        if (isIdentityHeader(name)) return Collections.emptyEnumeration();
+                        if (isIdentityHeader(name))
+                            return Collections.emptyEnumeration();
                         return super.getHeaders(name);
                     }
 
                     private boolean isIdentityHeader(String name) {
                         return "X-User-Id".equalsIgnoreCase(name) ||
-                               "X-Org-Id".equalsIgnoreCase(name) ||
-                               "X-Organization-Id".equalsIgnoreCase(name) ||
-                               "X-Workspace-Id".equalsIgnoreCase(name) ||
-                               "X-Workspace-Scope".equalsIgnoreCase(name) ||
-                               "X-User-Roles".equalsIgnoreCase(name) ||
-                               "X-Permissions".equalsIgnoreCase(name);
+                                "X-Org-Id".equalsIgnoreCase(name) ||
+                                "X-Organization-Id".equalsIgnoreCase(name) ||
+                                "X-Workspace-Id".equalsIgnoreCase(name) ||
+                                "X-Workspace-Scope".equalsIgnoreCase(name) ||
+                                "X-User-Roles".equalsIgnoreCase(name) ||
+                                "X-Permissions".equalsIgnoreCase(name);
                     }
                 };
             }

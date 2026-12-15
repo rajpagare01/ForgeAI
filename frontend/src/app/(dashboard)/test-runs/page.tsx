@@ -303,8 +303,8 @@ export default function TestRunsPage() {
             const repoName = r.repositoryFullName
               ? r.repositoryFullName
               : r.repositoryId
-              ? `repo-${r.repositoryId.substring(0, 8)}`
-              : "Unlinked Repository";
+                ? `repo-${r.repositoryId.substring(0, 8)}`
+                : "Unlinked Repository";
 
             const runTimestamp = resolveTestRunTimestamp(r);
 
@@ -888,22 +888,21 @@ export default function TestRunsPage() {
             {filteredRuns.slice(0, 24).map((r, idx) => {
               const displayRunLabel = formatTestRunDisplayNumber(r);
               return (
-              <button
-                key={r.id || idx}
-                onClick={() => openInspector(r)}
-                title={`Run ${displayRunLabel} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
-                className={`h-6 flex-1 min-w-[30px] max-w-[44px] rounded flex items-center justify-center transition-all cursor-pointer px-1 ${
-                  r.status === "PASSED"
+                <button
+                  key={r.id || idx}
+                  onClick={() => openInspector(r)}
+                  title={`Run ${displayRunLabel} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
+                  className={`h-6 flex-1 min-w-[30px] max-w-[44px] rounded flex items-center justify-center transition-all cursor-pointer px-1 ${r.status === "PASSED"
                     ? "bg-emerald-950/40 border border-emerald-900 text-emerald-300 hover:bg-emerald-900/50"
                     : r.status === "FAILED"
-                    ? "bg-rose-950/40 border border-rose-900 text-rose-300 hover:bg-rose-900/50"
-                    : r.status === "CANCELLED" || r.status === "SKIPPED" || r.status === "NEUTRAL" || r.status === "UNVERIFIED"
-                    ? "bg-zinc-900/60 border border-zinc-700 text-zinc-300 hover:bg-zinc-800/60"
-                    : "bg-amber-950/40 border border-amber-900 text-amber-300 hover:bg-amber-900/50"
-                  }`}
-              >
-                <span className="text-[10px] font-mono font-bold truncate">{displayRunLabel}</span>
-              </button>
+                      ? "bg-rose-950/40 border border-rose-900 text-rose-300 hover:bg-rose-900/50"
+                      : r.status === "CANCELLED" || r.status === "SKIPPED" || r.status === "NEUTRAL" || r.status === "UNVERIFIED"
+                        ? "bg-zinc-900/60 border border-zinc-700 text-zinc-300 hover:bg-zinc-800/60"
+                        : "bg-amber-950/40 border border-amber-900 text-amber-300 hover:bg-amber-900/50"
+                    }`}
+                >
+                  <span className="text-[10px] font-mono font-bold truncate">{displayRunLabel}</span>
+                </button>
               );
             })}
           </div>
@@ -972,20 +971,19 @@ export default function TestRunsPage() {
                     <Badge
                       variant={
                         run.status === "FAILED"
-                            ? "destructive"
-                            : "outline"
+                          ? "destructive"
+                          : "outline"
                       }
-                      className={`text-[10px] font-mono ${
-                        run.status === "PASSED"
-                          ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                          : run.status === "CANCELLED"
+                      className={`text-[10px] font-mono ${run.status === "PASSED"
+                        ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                        : run.status === "CANCELLED"
                           ? "text-zinc-300 border-zinc-700 bg-zinc-900/60"
                           : run.status === "SKIPPED" || run.status === "NEUTRAL" || run.status === "UNVERIFIED"
-                          ? "text-amber-300 border-amber-800/60 bg-amber-950/20"
-                          : run.status === "RUNNING" || run.status === "QUEUED"
-                          ? "text-sky-300 border-sky-800/60 bg-sky-950/20"
-                          : ""
-                      }`}
+                            ? "text-amber-300 border-amber-800/60 bg-amber-950/20"
+                            : run.status === "RUNNING" || run.status === "QUEUED"
+                              ? "text-sky-300 border-sky-800/60 bg-sky-950/20"
+                              : ""
+                        }`}
                     >
                       {run.status}
                     </Badge>

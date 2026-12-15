@@ -136,7 +136,7 @@ export default function OverviewDashboardPage() {
 
   const loadOverview = useCallback(
     (forceRefresh = false) => {
-      if (isTenantLoading || !activeWorkspace?.id) return () => {};
+      if (isTenantLoading || !activeWorkspace?.id) return () => { };
       let isMounted = true;
       const wsId = activeWorkspace.id;
       const seq = ++overviewSeqRef.current;
@@ -315,10 +315,10 @@ export default function OverviewDashboardPage() {
         projectsStatus === "loading"
           ? "Loading..."
           : projectsStatus === "error"
-          ? "Load failed"
-          : projectCount > 0
-          ? "Synchronized"
-          : "None initialized",
+            ? "Load failed"
+            : projectCount > 0
+              ? "Synchronized"
+              : "None initialized",
       icon: FolderGit2,
     },
     {
@@ -332,10 +332,10 @@ export default function OverviewDashboardPage() {
         reposStatus === "loading"
           ? "Loading..."
           : reposStatus === "error"
-          ? "Load failed"
-          : repoCount > 0
-          ? "Real-time delivery"
-          : "Pending setup",
+            ? "Load failed"
+            : repoCount > 0
+              ? "Real-time delivery"
+              : "Pending setup",
       icon: Radio,
     },
     {
@@ -349,10 +349,10 @@ export default function OverviewDashboardPage() {
         testRunsStatus === "loading"
           ? "Loading..."
           : testRunsStatus === "error"
-          ? "Load failed"
-          : testRunCount > 0
-          ? "Suites ingested"
-          : "Awaiting suites",
+            ? "Load failed"
+            : testRunCount > 0
+              ? "Suites ingested"
+              : "Awaiting suites",
       icon: CheckCircle2,
     },
     {
@@ -366,8 +366,8 @@ export default function OverviewDashboardPage() {
         insightsStatus === "loading"
           ? "Scanning PRs..."
           : insightsStatus === "error"
-          ? "Feed unavailable"
-          : "Live PR telemetry",
+            ? "Feed unavailable"
+            : "Live PR telemetry",
       icon: GitPullRequest,
     },
   ];
@@ -442,13 +442,12 @@ export default function OverviewDashboardPage() {
               <div className="mt-2.5 pt-2 border-t border-[#1C1C21] flex items-center justify-between gap-2 text-[11px] text-zinc-400 font-mono">
                 <span className="flex items-center gap-1.5">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      metric.status === "error"
-                        ? "bg-rose-500"
-                        : metric.status === "loading"
+                    className={`h-1.5 w-1.5 rounded-full ${metric.status === "error"
+                      ? "bg-rose-500"
+                      : metric.status === "loading"
                         ? "bg-amber-400 animate-pulse"
                         : "bg-emerald-500"
-                    }`}
+                      }`}
                   />
                   {metric.indicator}
                 </span>

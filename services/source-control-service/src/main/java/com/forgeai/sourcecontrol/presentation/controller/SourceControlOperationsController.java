@@ -54,7 +54,8 @@ public class SourceControlOperationsController {
         String rawWs = wsHeader != null && !wsHeader.isBlank() ? wsHeader : null;
         if ((rawOrg == null || rawOrg.isBlank()) && (rawWs == null || rawWs.isBlank())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                    "error", "Tenant context (X-Organization-Id or X-Workspace-Id) is required for operational stats; global fallback disabled"));
+                    "error",
+                    "Tenant context (X-Organization-Id or X-Workspace-Id) is required for operational stats; global fallback disabled"));
         }
 
         try {
@@ -158,7 +159,8 @@ public class SourceControlOperationsController {
         String rawWs = wsHeader != null && !wsHeader.isBlank() ? wsHeader : null;
         if ((rawOrg == null || rawOrg.isBlank()) && (rawWs == null || rawWs.isBlank())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                    "error", "Tenant context (X-Organization-Id or X-Workspace-Id) is required for operational replay"));
+                    "error",
+                    "Tenant context (X-Organization-Id or X-Workspace-Id) is required for operational replay"));
         }
         UUID organizationId = null;
         UUID workspaceId = null;
@@ -177,12 +179,16 @@ public class SourceControlOperationsController {
         UUID auditOrgId = organizationId;
         UUID auditWsId = workspaceId != null ? workspaceId : organizationId;
 
-        // Privileged operation authorization check (requires operator or admin role/permission)
+        // Privileged operation authorization check (requires operator or admin
+        // role/permission)
         boolean authorized = isAuthorizedOperatorOrAdmin(rolesHeader, permissionsHeader);
         if (!authorized && organizationId == null && workspaceId != null) {
             UUID resolvedUserId = null;
             if (userId != null && !userId.isBlank()) {
-                try { resolvedUserId = UUID.fromString(userId.trim()); } catch (IllegalArgumentException ignored) {}
+                try {
+                    resolvedUserId = UUID.fromString(userId.trim());
+                } catch (IllegalArgumentException ignored) {
+                }
             }
             if (resolvedUserId == null) {
                 resolvedUserId = TenantContext.getUserId();
@@ -208,8 +214,7 @@ public class SourceControlOperationsController {
                     id.toString(),
                     "REPLAY",
                     "DENIED",
-                    Map.of("reason", "Insufficient operator/admin permissions")
-            );
+                    Map.of("reason", "Insufficient operator/admin permissions"));
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                     "error", "Forbidden: operational replay requires operator or organization admin privileges"));
         }
@@ -233,8 +238,7 @@ public class SourceControlOperationsController {
                         id.toString(),
                         "REPLAY",
                         "DENIED",
-                        Map.of("reason", "Outbox event has no tenant ownership; replay denied")
-                );
+                        Map.of("reason", "Outbox event has no tenant ownership; replay denied"));
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                         "error", "Forbidden: outbox event has no tenant ownership"));
             }
@@ -250,13 +254,13 @@ public class SourceControlOperationsController {
                         id.toString(),
                         "REPLAY",
                         "DENIED",
-                        Map.of("reason", "Cross-tenant access attempted")
-                );
+                        Map.of("reason", "Cross-tenant access attempted"));
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                         "error", "Forbidden: outbox event does not belong to your organization"));
             }
         } else if (workspaceId != null) {
-            if (entity.getWorkspaceId() == null || entity.getOrganizationId() != null || !entity.getWorkspaceId().equals(workspaceId)) {
+            if (entity.getWorkspaceId() == null || entity.getOrganizationId() != null
+                    || !entity.getWorkspaceId().equals(workspaceId)) {
                 log.warn("Cross-workspace replay attempt blocked: caller ws {} does not match event ws {}",
                         workspaceId, entity.getWorkspaceId());
                 recordAudit(
@@ -268,8 +272,7 @@ public class SourceControlOperationsController {
                         id.toString(),
                         "REPLAY",
                         "DENIED",
-                        Map.of("reason", "Cross-tenant or cross-workspace access attempted")
-                );
+                        Map.of("reason", "Cross-tenant or cross-workspace access attempted"));
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
                         "error", "Forbidden: outbox event does not belong to your organization or workspace"));
             }
@@ -299,22 +302,23 @@ public class SourceControlOperationsController {
                 id.toString(),
                 "REPLAY",
                 "SUCCESS",
-                Map.of("previousStatus", "DEAD_LETTER", "resetTo", "PENDING")
-        );
+                Map.of("previousStatus", "DEAD_LETTER", "resetTo", "PENDING"));
 
         return ResponseEntity.ok(Map.of(
                 "status", "REPLAY_SCHEDULED",
                 "eventId", entity.getId(),
                 "auditEventId", auditEvent != null ? auditEvent.getId() : UUID.randomUUID(),
-                "message", "Outbox event successfully reset to PENDING and scheduled for immediate processing"
-        ));
+                "message", "Outbox event successfully reset to PENDING and scheduled for immediate processing"));
     }
 
-    private AuditEventEntity recordAudit(UUID organizationId, UUID workspaceId, String actorUserId, String eventType, String entityType, String entityId, String action, String outcome, Map<String, Object> metadata) {
+    private AuditEventEntity recordAudit(UUID organizationId, UUID workspaceId, String actorUserId, String eventType,
+            String entityType, String entityId, String action, String outcome, Map<String, Object> metadata) {
         if (organizationId != null) {
-            return auditService.recordEvent(organizationId, actorUserId, eventType, entityType, entityId, action, outcome, metadata);
+            return auditService.recordEvent(organizationId, actorUserId, eventType, entityType, entityId, action,
+                    outcome, metadata);
         } else {
-            return auditService.recordEvent(null, workspaceId, actorUserId, eventType, entityType, entityId, action, outcome, metadata);
+            return auditService.recordEvent(null, workspaceId, actorUserId, eventType, entityType, entityId, action,
+                    outcome, metadata);
         }
     }
 
@@ -323,7 +327,7 @@ public class SourceControlOperationsController {
             for (String role : rolesHeader.split(",")) {
                 String trimmed = role.trim().toUpperCase();
                 if (trimmed.equals("ROLE_ADMIN") || trimmed.equals("ROLE_OPERATOR") ||
-                    trimmed.equals("ADMIN") || trimmed.equals("OPERATOR") || trimmed.equals("OWNER")) {
+                        trimmed.equals("ADMIN") || trimmed.equals("OPERATOR") || trimmed.equals("OWNER")) {
                     return true;
                 }
             }
@@ -332,8 +336,8 @@ public class SourceControlOperationsController {
             for (String perm : permissionsHeader.split(",")) {
                 String trimmed = perm.trim().toLowerCase();
                 if (trimmed.equals("outbox:replay") || trimmed.equals("org:admin") ||
-                    trimmed.equals("org:owner") || trimmed.equals("operations:write") ||
-                    trimmed.equals("admin") || trimmed.equals("*")) {
+                        trimmed.equals("org:owner") || trimmed.equals("operations:write") ||
+                        trimmed.equals("admin") || trimmed.equals("*")) {
                     return true;
                 }
             }
@@ -382,7 +386,8 @@ public class SourceControlOperationsController {
         }
 
         if (!authorized) {
-            log.warn("Unauthorized audit events access: user lacks operator/admin privileges (roles={}, permissions={})",
+            log.warn(
+                    "Unauthorized audit events access: user lacks operator/admin privileges (roles={}, permissions={})",
                     rolesHeader, permissionsHeader);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
@@ -420,7 +425,8 @@ public class SourceControlOperationsController {
             String rolesHeader,
             String permissionsHeader,
             String internalHeader) {
-        return replayOutboxEvent(id, orgHeader, altOrgHeader, null, userId, rolesHeader, permissionsHeader, internalHeader);
+        return replayOutboxEvent(id, orgHeader, altOrgHeader, null, userId, rolesHeader, permissionsHeader,
+                internalHeader);
     }
 
     public ResponseEntity<List<AuditEventEntity>> getRecentAuditEvents(
@@ -430,6 +436,7 @@ public class SourceControlOperationsController {
             String permissionsHeader,
             String internalHeader,
             int limit) {
-        return getRecentAuditEvents(orgHeader, altOrgHeader, null, rolesHeader, permissionsHeader, internalHeader, limit);
+        return getRecentAuditEvents(orgHeader, altOrgHeader, null, rolesHeader, permissionsHeader, internalHeader,
+                limit);
     }
 }

@@ -35,7 +35,7 @@ public class WorkflowRunIngestionController {
     @Value("${forgeai.security.internal-secret:}")
     private String internalSecret = "";
 
-    @PostMapping({"/api/v1/internal/workflow-runs", "/internal/workflow-runs"})
+    @PostMapping({ "/api/v1/internal/workflow-runs", "/internal/workflow-runs" })
     public ResponseEntity<TestRun> ingestWorkflowRun(
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader,
             @Valid @RequestBody WorkflowRunIngestionRequest request) {
@@ -43,7 +43,8 @@ public class WorkflowRunIngestionController {
             log.warn("Rejected unattested request to internal workflow-runs ingestion endpoint");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-        log.info("Received internal workflow_run ingestion request: orgId={}, repoId={}, workflowRunId={}, status={}, conclusion={}",
+        log.info(
+                "Received internal workflow_run ingestion request: orgId={}, repoId={}, workflowRunId={}, status={}, conclusion={}",
                 request.getOrganizationId(), request.getRepositoryId(),
                 request.getWorkflowRunId(), request.getStatus(), request.getConclusion());
 

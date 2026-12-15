@@ -126,7 +126,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         this.transactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
         this.clientId = clientId != null ? clientId.trim() : "";
         this.clientSecret = clientSecret != null ? clientSecret.trim() : "";
-        this.defaultRedirectUri = defaultRedirectUri != null ? defaultRedirectUri.trim() : "http://localhost:3000/auth/github/callback";
+        this.defaultRedirectUri = defaultRedirectUri != null ? defaultRedirectUri.trim()
+                : "http://localhost:3000/auth/github/callback";
     }
 
     private <T> T executeInTransaction(Supplier<T> action) {
@@ -168,17 +169,18 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
                 clientId,
                 encodedRedirect,
                 state,
-                URLEncoder.encode("read:user user:email", StandardCharsets.UTF_8)
-        );
+                URLEncoder.encode("read:user user:email", StandardCharsets.UTF_8));
 
         return new GitHubAuthStartResponse(authorizationUrl, state);
     }
 
-    private record CallbackProvisioningResult(User user, boolean isNewUser, LoginResponse response) {}
+    private record CallbackProvisioningResult(User user, boolean isNewUser, LoginResponse response) {
+    }
 
     @Override
     public LoginResponse handleCallback(String code, String state, String redirectUri) {
-        // Phase 1 (Short Transaction #1): Validate state (without premature consumption)
+        // Phase 1 (Short Transaction #1): Validate state (without premature
+        // consumption)
         OAuthState oauthState = executeInTransaction(() -> validateState(state, null));
 
         String effectiveRedirect = (redirectUri != null && !redirectUri.isBlank())
@@ -192,7 +194,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         String email = resolveVerifiedEmail(profile, token.accessToken());
         String encryptedAccessToken = tokenEncryptor.encrypt(token.accessToken());
 
-        // Phase 3 (Short Transaction #2): Atomically consume state & provision user/identity/tokens
+        // Phase 3 (Short Transaction #2): Atomically consume state & provision
+        // user/identity/tokens
         CallbackProvisioningResult result = executeInTransaction(() -> {
             validateAndConsumeState(oauthState.getState(), null);
             return processUserAndIdentity(profile, email, encryptedAccessToken, token);
@@ -201,9 +204,11 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         // Phase 4 (Separate Transaction / Isolated Try-Catch): Workspace provisioning
         if (result.isNewUser() && workspaceService != null) {
             try {
-                workspaceService.getOrCreatePersonalWorkspace(result.user().getId(), result.user().getUsername().value());
+                workspaceService.getOrCreatePersonalWorkspace(result.user().getId(),
+                        result.user().getUsername().value());
             } catch (Exception e) {
-                log.warn("Personal workspace provisioning warning for user {}: {}", result.user().getId(), e.getMessage());
+                log.warn("Personal workspace provisioning warning for user {}: {}", result.user().getId(),
+                        e.getMessage());
             }
         }
 
@@ -357,7 +362,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
             throw new IllegalArgumentException("User ID is required to link GitHub account");
         }
 
-        // Phase 1 (Short Transaction #1): Validate state (without premature consumption)
+        // Phase 1 (Short Transaction #1): Validate state (without premature
+        // consumption)
         OAuthState oauthState = executeInTransaction(() -> validateState(state, userId));
 
         String effectiveRedirect = (redirectUri != null && !redirectUri.isBlank())
@@ -371,7 +377,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         String email = resolveVerifiedEmail(profile, token.accessToken());
         String encryptedAccessToken = tokenEncryptor.encrypt(token.accessToken());
 
-        // Phase 3 (Short Transaction #2): Atomically consume state & link identity in DB
+        // Phase 3 (Short Transaction #2): Atomically consume state & link identity in
+        // DB
         return executeInTransaction(() -> {
             validateAndConsumeState(oauthState.getState(), userId);
             Optional<GitHubIdentity> existingOpt = gitHubIdentityRepository.findByGithubUserId(profile.id());
@@ -435,7 +442,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found: " + userId));
 
-        // Lockout protection: ensure user has an established password before disconnecting GitHub
+        // Lockout protection: ensure user has an established password before
+        // disconnecting GitHub
         if (user.getPasswordHash() != null && user.getPasswordHash().startsWith(OAUTH_UNUSABLE_PASSWORD_PREFIX)) {
             throw new IllegalStateException(
                     "Cannot disconnect GitHub: You must set an account password in Settings before disconnecting GitHub to ensure you are not locked out.");
@@ -550,12 +558,12 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
 
     private String[] parseNames(String fullName, String login) {
         if (fullName == null || fullName.isBlank()) {
-            return new String[]{login, ""};
+            return new String[] { login, "" };
         }
         String[] parts = fullName.trim().split("\\s+", 2);
         String firstName = parts[0];
         String lastName = parts.length > 1 ? parts[1] : "";
-        return new String[]{firstName, lastName};
+        return new String[] { firstName, lastName };
     }
 
     private LoginResponse createSessionAndTokens(User user) {
@@ -577,7 +585,8 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         String token = null;
         try {
             token = tokenProvider.generateToken(user.getId(), session.getId());
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         if (token == null) {
             token = tokenProvider.generateToken(user.getId());
         }
@@ -592,9 +601,7 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
                         user.getUsername().value(),
                         user.getEmail().value(),
                         user.getFirstName(),
-                        user.getLastName()
-                )
-        );
+                        user.getLastName()));
     }
 
     private GitHubIdentityDto toDto(GitHubIdentity identity) {
@@ -609,8 +616,7 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
                 identity.getAvatarUrl(),
                 identity.getProfileUrl(),
                 identity.getCreatedAt(),
-                identity.getLastSyncedAt()
-        );
+                identity.getLastSyncedAt());
     }
 
     private String generateSecureToken(int byteLength) {

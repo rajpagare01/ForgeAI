@@ -118,7 +118,7 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
           try {
             const { svg } = await mermaid.render(`svg-${m.id}-${Date.now()}`, m.code);
             svgs[m.id] = sanitizeSvg(svg);
-          } catch (diagramErr: unknown) {
+          } catch (diagramErr: any) {
             console.warn(`Mermaid render failed for ${m.id}:`, diagramErr);
             svgs[m.id] = `<div class="p-3 bg-red-950/40 border border-red-800 rounded text-red-300 text-xs font-mono">Failed to render Mermaid diagram. Click 'Raw Source' to view diagram code.</div>`;
           }

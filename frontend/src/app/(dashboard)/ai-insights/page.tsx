@@ -2376,8 +2376,8 @@ function AiInsightsContent() {
           {/* Live Push Guard Status Pill */}
           <div
             className={`hidden md:flex items-center gap-2 px-2.5 h-8 rounded-md border text-[11px] font-mono transition-colors ${sseConnected
-                ? "border-emerald-900/60 bg-emerald-950/20 text-emerald-300"
-                : "border-amber-900/60 bg-amber-950/20 text-amber-300"
+              ? "border-emerald-900/60 bg-emerald-950/20 text-emerald-300"
+              : "border-amber-900/60 bg-amber-950/20 text-amber-300"
               }`}
           >
             <span
@@ -2405,14 +2405,14 @@ function AiInsightsContent() {
               ) : (
                 <span
                   className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${syncStatus?.syncStatus === "SYNCED"
-                      ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
-                      : syncStatus?.syncStatus === "SYNCING"
-                        ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
-                        : syncStatus?.syncStatus === "STALE"
-                          ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                          : syncStatus?.syncStatus === "FAILED"
-                            ? "bg-rose-950/30 text-rose-400 border-rose-900/60"
-                            : "bg-[#141418] text-zinc-400 border-[#26262C]"
+                    ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
+                    : syncStatus?.syncStatus === "SYNCING"
+                      ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
+                      : syncStatus?.syncStatus === "STALE"
+                        ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                        : syncStatus?.syncStatus === "FAILED"
+                          ? "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                          : "bg-[#141418] text-zinc-400 border-[#26262C]"
                     }`}
                 >
                   {syncStatus?.syncStatus === "SYNCED" && <CheckCircle2 className="h-3 w-3" />}
@@ -2501,14 +2501,14 @@ function AiInsightsContent() {
                   <Badge
                     variant="outline"
                     className={`text-[11px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 border ${secStatus.status === "CRITICAL / BLOCKED"
-                        ? "bg-rose-950/60 text-rose-300 border-rose-800/70"
-                        : secStatus.status === "HIGH RISK"
-                          ? "bg-amber-950/60 text-amber-300 border-amber-800/70"
-                          : secStatus.status === "PARTIAL EVIDENCE"
-                            ? "bg-sky-950/60 text-sky-300 border-sky-800/70"
-                            : secStatus.status === "WARNINGS"
-                              ? "bg-amber-950/40 text-amber-300 border-amber-800/60"
-                              : "bg-emerald-950/60 text-emerald-300 border-emerald-800/70"
+                      ? "bg-rose-950/60 text-rose-300 border-rose-800/70"
+                      : secStatus.status === "HIGH RISK"
+                        ? "bg-amber-950/60 text-amber-300 border-amber-800/70"
+                        : secStatus.status === "PARTIAL EVIDENCE"
+                          ? "bg-sky-950/60 text-sky-300 border-sky-800/70"
+                          : secStatus.status === "WARNINGS"
+                            ? "bg-amber-950/40 text-amber-300 border-amber-800/60"
+                            : "bg-emerald-950/60 text-emerald-300 border-emerald-800/70"
                       }`}
                   >
                     {secStatus.status}
@@ -2712,8 +2712,8 @@ function AiInsightsContent() {
                         setActiveHealthSection(tab.id as any);
                       }}
                       className={`px-2 py-0.5 rounded text-[11px] transition-colors ${activeHealthSection === tab.id
-                          ? "bg-zinc-100 text-zinc-950 font-medium"
-                          : "text-zinc-400 hover:text-zinc-100"
+                        ? "bg-zinc-100 text-zinc-950 font-medium"
+                        : "text-zinc-400 hover:text-zinc-100"
                         }`}
                     >
                       {tab.label}
@@ -2734,8 +2734,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("security");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "security"
-                      ? "border-rose-700/70 bg-rose-950/20"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-rose-700/70 bg-rose-950/20"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -2764,8 +2764,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("reliability");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "reliability"
-                      ? "border-amber-700/70 bg-amber-950/20"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-amber-700/70 bg-amber-950/20"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -2792,8 +2792,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("tests");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "tests"
-                      ? "border-zinc-400 bg-[#1A1A20]"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-zinc-400 bg-[#1A1A20]"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -2820,8 +2820,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("dependencies");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "dependencies"
-                      ? "border-sky-700/70 bg-sky-950/20"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-sky-700/70 bg-sky-950/20"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -2850,8 +2850,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("impact");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "impact"
-                      ? "border-zinc-400 bg-[#1A1A20]"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-zinc-400 bg-[#1A1A20]"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -2877,8 +2877,8 @@ function AiInsightsContent() {
                     setActiveHealthSection("merge");
                   }}
                   className={`p-3 rounded-md border transition-colors text-left flex flex-col justify-between gap-1 group ${activeHealthSection === "merge"
-                      ? "border-emerald-700/70 bg-emerald-950/20"
-                      : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
+                    ? "border-emerald-700/70 bg-emerald-950/20"
+                    : "border-[#1C1C21] bg-[#141418] hover:border-[#26262C]"
                     }`}
                 >
                   <div className="flex items-center justify-between">
@@ -3074,8 +3074,8 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("pr")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "pr"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <GitPullRequest className="h-3.5 w-3.5" />
@@ -3084,8 +3084,8 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("search")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "search"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <Search className="h-3.5 w-3.5" />
@@ -3094,8 +3094,8 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("impact")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "impact"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <Network className="h-3.5 w-3.5" />
@@ -3104,8 +3104,8 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("dependencies")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "dependencies"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <Share2 className="h-3.5 w-3.5" />
@@ -3114,16 +3114,16 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("remediation")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "remediation"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <Sliders className="h-3.5 w-3.5" />
           Controlled Remediation
           {localActions.length > 0 && (
             <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${activeTab === "remediation"
-                ? "bg-zinc-900/15 text-zinc-950"
-                : "bg-[#141418] text-zinc-300 border border-[#26262C]"
+              ? "bg-zinc-900/15 text-zinc-950"
+              : "bg-[#141418] text-zinc-300 border border-[#26262C]"
               }`}>
               {localActions.length}
             </span>
@@ -3132,16 +3132,16 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("autodocs")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "autodocs"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <BookOpen className="h-3.5 w-3.5" />
           System Design & Auto-Docs
           {latestDocs.length > 0 && (
             <span className={`ml-1 rounded px-1.5 py-0 text-[10px] font-mono tabular-nums ${activeTab === "autodocs"
-                ? "bg-zinc-900/15 text-zinc-950"
-                : "bg-[#141418] text-zinc-300 border border-[#26262C]"
+              ? "bg-zinc-900/15 text-zinc-950"
+              : "bg-[#141418] text-zinc-300 border border-[#26262C]"
               }`}>
               {latestDocs.length}
             </span>
@@ -3150,8 +3150,8 @@ function AiInsightsContent() {
         <button
           onClick={() => setActiveTab("commitguard")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${activeTab === "commitguard"
-              ? "bg-zinc-100 text-zinc-950"
-              : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
+            ? "bg-zinc-100 text-zinc-950"
+            : "text-zinc-400 hover:text-zinc-100 hover:bg-[#141418]"
             }`}
         >
           <ShieldAlert className="h-3.5 w-3.5" />
@@ -3277,10 +3277,10 @@ function AiInsightsContent() {
                             <span className="truncate max-w-xs">{file.filename}</span>
                             <span
                               className={`text-[9px] px-1 rounded uppercase font-semibold ${file.status === "added"
-                                  ? "text-emerald-400 bg-emerald-950/50"
-                                  : file.status === "removed"
-                                    ? "text-rose-400 bg-rose-950/50"
-                                    : "text-amber-400 bg-amber-950/50"
+                                ? "text-emerald-400 bg-emerald-950/50"
+                                : file.status === "removed"
+                                  ? "text-rose-400 bg-rose-950/50"
+                                  : "text-amber-400 bg-amber-950/50"
                                 }`}
                             >
                               {file.status}
@@ -3359,8 +3359,8 @@ function AiInsightsContent() {
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px] font-mono">
                 <div
                   className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "fetching"
-                      ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
-                      : "border-[#1C1C21] bg-[#141418] text-zinc-500"
+                    ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
+                    : "border-[#1C1C21] bg-[#141418] text-zinc-500"
                     }`}
                 >
                   <GitPullRequest className="h-3 w-3 shrink-0" />
@@ -3368,8 +3368,8 @@ function AiInsightsContent() {
                 </div>
                 <div
                   className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "deriving"
-                      ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
-                      : "border-[#1C1C21] bg-[#141418] text-zinc-500"
+                    ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
+                    : "border-[#1C1C21] bg-[#141418] text-zinc-500"
                     }`}
                 >
                   <Code2 className="h-3 w-3 shrink-0" />
@@ -3377,8 +3377,8 @@ function AiInsightsContent() {
                 </div>
                 <div
                   className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "indexing"
-                      ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
-                      : "border-[#1C1C21] bg-[#141418] text-zinc-500"
+                    ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
+                    : "border-[#1C1C21] bg-[#141418] text-zinc-500"
                     }`}
                 >
                   <Database className="h-3 w-3 shrink-0" />
@@ -3386,8 +3386,8 @@ function AiInsightsContent() {
                 </div>
                 <div
                   className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "graph"
-                      ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
-                      : "border-[#1C1C21] bg-[#141418] text-zinc-500"
+                    ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
+                    : "border-[#1C1C21] bg-[#141418] text-zinc-500"
                     }`}
                 >
                   <Network className="h-3 w-3 shrink-0" />
@@ -3395,8 +3395,8 @@ function AiInsightsContent() {
                 </div>
                 <div
                   className={`p-2 rounded-md border flex items-center gap-1.5 ${lifecycleStep === "reasoning"
-                      ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
-                      : "border-[#1C1C21] bg-[#141418] text-zinc-500"
+                    ? "border-zinc-400 bg-[#1A1A20] text-zinc-100"
+                    : "border-[#1C1C21] bg-[#141418] text-zinc-500"
                     }`}
                 >
                   <Cpu className="h-3 w-3 shrink-0" />
@@ -3459,12 +3459,12 @@ function AiInsightsContent() {
                       <Badge
                         variant="outline"
                         className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 uppercase tracking-wider border ${prAnalysisResult.risk_level === "LOW"
-                            ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
-                            : prAnalysisResult.risk_level === "MEDIUM"
-                              ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                              : prAnalysisResult.risk_level === "HIGH"
-                                ? "bg-orange-950/30 text-orange-400 border-orange-900/60"
-                                : "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                          ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
+                          : prAnalysisResult.risk_level === "MEDIUM"
+                            ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                            : prAnalysisResult.risk_level === "HIGH"
+                              ? "bg-orange-950/30 text-orange-400 border-orange-900/60"
+                              : "bg-rose-950/30 text-rose-400 border-rose-900/60"
                           }`}
                       >
                         Risk: {prAnalysisResult.risk_level}
@@ -3486,10 +3486,10 @@ function AiInsightsContent() {
                       <Badge
                         variant="outline"
                         className={`text-[11px] font-mono px-2 py-0.5 ${prAnalysisResult.confidence === "HIGH"
-                            ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                            : prAnalysisResult.confidence === "MEDIUM"
-                              ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                              : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                          ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                          : prAnalysisResult.confidence === "MEDIUM"
+                            ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                            : "text-amber-400 border-amber-900/60 bg-amber-950/20"
                           }`}
                         title={prAnalysisResult.impact_metadata?.confidence_reason}
                       >
@@ -3627,10 +3627,10 @@ function AiInsightsContent() {
                             <div className="flex items-baseline gap-1 font-mono tabular-nums">
                               <span
                                 className={`text-lg font-semibold ${prAnalysisResult.merge_readiness.readiness_score >= 80
-                                    ? "text-emerald-400"
-                                    : prAnalysisResult.merge_readiness.readiness_score >= 50
-                                      ? "text-amber-400"
-                                      : "text-rose-400"
+                                  ? "text-emerald-400"
+                                  : prAnalysisResult.merge_readiness.readiness_score >= 50
+                                    ? "text-amber-400"
+                                    : "text-rose-400"
                                   }`}
                               >
                                 {typeof prAnalysisResult.merge_readiness.readiness_score === "number"
@@ -3840,12 +3840,12 @@ function AiInsightsContent() {
                             <span className="text-[11px] uppercase text-zinc-500">Final Risk:</span>
                             <span
                               className={`text-lg font-semibold ${(prAnalysisResult.unified_risk.final_risk ?? 0) >= 75
-                                  ? "text-rose-400"
-                                  : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 50
-                                    ? "text-amber-400"
-                                    : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 25
-                                      ? "text-amber-300"
-                                      : "text-emerald-400"
+                                ? "text-rose-400"
+                                : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 50
+                                  ? "text-amber-400"
+                                  : (prAnalysisResult.unified_risk.final_risk ?? 0) >= 25
+                                    ? "text-amber-300"
+                                    : "text-emerald-400"
                                 }`}
                             >
                               {(prAnalysisResult.unified_risk.final_risk ?? 0).toFixed(1)}
@@ -3855,12 +3855,12 @@ function AiInsightsContent() {
                           <Badge
                             variant="outline"
                             className={`font-mono text-[10px] px-2 py-0.5 ${prAnalysisResult.unified_risk.final_risk_level === "CRITICAL"
-                                ? "text-rose-400 border-rose-900/60 bg-rose-950/30"
-                                : prAnalysisResult.unified_risk.final_risk_level === "HIGH"
-                                  ? "text-amber-400 border-amber-900/60 bg-amber-950/30"
-                                  : prAnalysisResult.unified_risk.final_risk_level === "MEDIUM"
-                                    ? "text-amber-300 border-amber-900/50 bg-amber-950/20"
-                                    : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                              ? "text-rose-400 border-rose-900/60 bg-rose-950/30"
+                              : prAnalysisResult.unified_risk.final_risk_level === "HIGH"
+                                ? "text-amber-400 border-amber-900/60 bg-amber-950/30"
+                                : prAnalysisResult.unified_risk.final_risk_level === "MEDIUM"
+                                  ? "text-amber-300 border-amber-900/50 bg-amber-950/20"
+                                  : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                               }`}
                           >
                             {prAnalysisResult.unified_risk.final_risk_level}
@@ -4038,10 +4038,10 @@ function AiInsightsContent() {
                             <div
                               key={fIdx}
                               className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${f.severity === "CRITICAL"
-                                  ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
-                                  : f.severity === "HIGH"
-                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
-                                    : "border-[#1C1C21] bg-[#0E0E11]"
+                                ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
+                                : f.severity === "HIGH"
+                                  ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
+                                  : "border-[#1C1C21] bg-[#0E0E11]"
                                 }`}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
@@ -4049,10 +4049,10 @@ function AiInsightsContent() {
                                   <Badge
                                     variant={f.severity === "CRITICAL" ? "destructive" : "outline"}
                                     className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${f.severity === "HIGH"
-                                        ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                        : f.severity === "MEDIUM"
-                                          ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
-                                          : ""
+                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                      : f.severity === "MEDIUM"
+                                        ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
+                                        : ""
                                       }`}
                                   >
                                     {f.severity}
@@ -4200,10 +4200,10 @@ function AiInsightsContent() {
                             <div
                               key={rIdx}
                               className={`p-3.5 rounded-md border text-xs space-y-2 transition-colors ${rf.severity === "CRITICAL"
-                                  ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
-                                  : rf.severity === "HIGH"
-                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
-                                    : "border-[#1C1C21] bg-[#0E0E11]"
+                                ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#0E0E11]"
+                                : rf.severity === "HIGH"
+                                  ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#0E0E11]"
+                                  : "border-[#1C1C21] bg-[#0E0E11]"
                                 }`}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
@@ -4211,10 +4211,10 @@ function AiInsightsContent() {
                                   <Badge
                                     variant={rf.severity === "CRITICAL" ? "destructive" : "outline"}
                                     className={`text-[9px] font-mono font-semibold uppercase tracking-wider ${rf.severity === "HIGH"
-                                        ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                        : rf.severity === "MEDIUM"
-                                          ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
-                                          : ""
+                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                      : rf.severity === "MEDIUM"
+                                        ? "text-amber-300 border-amber-900/50 bg-amber-950/15"
+                                        : ""
                                       }`}
                                   >
                                     {rf.severity}
@@ -4333,10 +4333,10 @@ function AiInsightsContent() {
                               <Badge
                                 variant="outline"
                                 className={`text-[10px] font-mono tabular-nums shrink-0 ${(rf.points ?? rf.score ?? 0) > 10
-                                    ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                    : (rf.points ?? rf.score ?? 0) > 0
-                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                      : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                  ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                  : (rf.points ?? rf.score ?? 0) > 0
+                                    ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                    : "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
                                   }`}
                               >
                                 +{(rf.points ?? rf.score ?? 0)} pts
@@ -4502,10 +4502,10 @@ function AiInsightsContent() {
                           <Badge
                             variant="outline"
                             className={`text-[11px] font-mono font-semibold px-2 py-0.5 border ${prAnalysisResult.impact_metadata.distributed_impact.contract_status === "COMPATIBLE"
-                                ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
-                                : prAnalysisResult.impact_metadata.distributed_impact.contract_status === "POTENTIALLY_BREAKING"
-                                  ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
-                                  : "bg-rose-950/30 text-rose-400 border-rose-900/60"
+                              ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
+                              : prAnalysisResult.impact_metadata.distributed_impact.contract_status === "POTENTIALLY_BREAKING"
+                                ? "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                                : "bg-rose-950/30 text-rose-400 border-rose-900/60"
                               }`}
                           >
                             Contract: {prAnalysisResult.impact_metadata.distributed_impact.contract_status}
@@ -4592,10 +4592,10 @@ function AiInsightsContent() {
                                     <Badge
                                       variant="outline"
                                       className={`text-[10px] font-mono ${(dep.confidence || (dep as any).dependency_confidence) === "HIGH"
-                                          ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                          : (dep.confidence || (dep as any).dependency_confidence) === "MEDIUM"
-                                            ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                            : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                        ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                        : (dep.confidence || (dep as any).dependency_confidence) === "MEDIUM"
+                                          ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                          : "text-amber-400 border-amber-900/60 bg-amber-950/20"
                                         }`}
                                     >
                                       Confidence: {dep.confidence || (dep as any).dependency_confidence || "LOW"}
@@ -4607,10 +4607,10 @@ function AiInsightsContent() {
                                     <Badge
                                       variant="outline"
                                       className={`text-[10px] font-semibold ${(dep.downstream_ci_status || (dep as any).ci_status) === "PASS" || (dep.downstream_ci_status || (dep as any).ci_status) === "PASSED"
-                                          ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                          : (dep.downstream_ci_status || (dep as any).ci_status) === "FAIL" || (dep.downstream_ci_status || (dep as any).ci_status) === "FAILED"
-                                            ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                            : "text-zinc-400 border-[#26262C] bg-[#141418]"
+                                        ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                        : (dep.downstream_ci_status || (dep as any).ci_status) === "FAIL" || (dep.downstream_ci_status || (dep as any).ci_status) === "FAILED"
+                                          ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                          : "text-zinc-400 border-[#26262C] bg-[#141418]"
                                         }`}
                                     >
                                       {dep.downstream_ci_status || (dep as any).ci_status || "NOT_FOUND"}
@@ -4760,8 +4760,8 @@ function AiInsightsContent() {
                             <Badge
                               variant="outline"
                               className={`text-[11px] font-mono px-2.5 py-0.5 flex items-center gap-1.5 ${coverageAvailable
-                                  ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
-                                  : "bg-[#0E0E11] text-zinc-300 border-[#26262C]"
+                                ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
+                                : "bg-[#0E0E11] text-zinc-300 border-[#26262C]"
                                 }`}
                             >
                               {coverageAvailable ? (
@@ -4781,10 +4781,10 @@ function AiInsightsContent() {
                             <Badge
                               variant="outline"
                               className={`text-[11px] font-mono px-2.5 py-0.5 ${overallConf === "HIGH"
-                                  ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
-                                  : overallConf === "MEDIUM"
-                                    ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
-                                    : "bg-amber-950/30 text-amber-400 border-amber-900/60"
+                                ? "bg-emerald-950/30 text-emerald-400 border-emerald-900/60"
+                                : overallConf === "MEDIUM"
+                                  ? "bg-sky-950/30 text-sky-400 border-sky-900/60"
+                                  : "bg-amber-950/30 text-amber-400 border-amber-900/60"
                                 }`}
                               title={strategy?.confidence_rationale}
                             >
@@ -4800,8 +4800,8 @@ function AiInsightsContent() {
                             type="button"
                             onClick={() => setTestBucketFilter("MUST_RUN")}
                             className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "MUST_RUN"
-                                ? "border-rose-700/70 bg-rose-950/20"
-                                : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
+                              ? "border-rose-700/70 bg-rose-950/20"
+                              : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -4821,8 +4821,8 @@ function AiInsightsContent() {
                             type="button"
                             onClick={() => setTestBucketFilter("SHOULD_RUN")}
                             className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "SHOULD_RUN"
-                                ? "border-amber-700/70 bg-amber-950/20"
-                                : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
+                              ? "border-amber-700/70 bg-amber-950/20"
+                              : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -4842,8 +4842,8 @@ function AiInsightsContent() {
                             type="button"
                             onClick={() => setTestBucketFilter("OPTIONAL")}
                             className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "OPTIONAL"
-                                ? "border-sky-700/70 bg-sky-950/20"
-                                : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
+                              ? "border-sky-700/70 bg-sky-950/20"
+                              : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -4863,8 +4863,8 @@ function AiInsightsContent() {
                             type="button"
                             onClick={() => setTestBucketFilter("ALL")}
                             className={`p-3 rounded-md border text-left transition-colors flex flex-col justify-between gap-1.5 ${testBucketFilter === "ALL"
-                                ? "border-zinc-400 bg-[#1A1A20]"
-                                : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
+                              ? "border-zinc-400 bg-[#1A1A20]"
+                              : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C]"
                               }`}
                           >
                             <div className="flex items-center justify-between">
@@ -4931,10 +4931,10 @@ function AiInsightsContent() {
                                       <Badge
                                         variant="outline"
                                         className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${rec.priority_bucket === "MUST_RUN"
-                                            ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
-                                            : rec.priority_bucket === "SHOULD_RUN"
-                                              ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
-                                              : "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                          ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
+                                          : rec.priority_bucket === "SHOULD_RUN"
+                                            ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
+                                            : "bg-sky-950/30 text-sky-300 border-sky-900/60"
                                           }`}
                                       >
                                         {rec.priority_bucket}
@@ -4954,10 +4954,10 @@ function AiInsightsContent() {
                                       <Badge
                                         variant="outline"
                                         className={`text-[10px] font-mono ${rec.confidence === "HIGH"
-                                            ? "text-emerald-400 border-emerald-900/60"
-                                            : rec.confidence === "MEDIUM"
-                                              ? "text-sky-400 border-sky-900/60"
-                                              : "text-amber-400 border-amber-900/60"
+                                          ? "text-emerald-400 border-emerald-900/60"
+                                          : rec.confidence === "MEDIUM"
+                                            ? "text-sky-400 border-sky-900/60"
+                                            : "text-amber-400 border-amber-900/60"
                                           }`}
                                       >
                                         {rec.confidence}
@@ -4992,10 +4992,10 @@ function AiInsightsContent() {
                                           key={sIdx}
                                           variant="outline"
                                           className={`text-[9px] uppercase ${src === "RUNTIME"
-                                              ? "text-emerald-400 border-emerald-900/60"
-                                              : src === "HISTORICAL"
-                                                ? "text-amber-400 border-amber-900/60"
-                                                : "text-zinc-300 border-[#26262C]"
+                                            ? "text-emerald-400 border-emerald-900/60"
+                                            : src === "HISTORICAL"
+                                              ? "text-amber-400 border-amber-900/60"
+                                              : "text-zinc-300 border-[#26262C]"
                                             }`}
                                         >
                                           {src}
@@ -5063,12 +5063,12 @@ function AiInsightsContent() {
                                         <Badge
                                           variant="outline"
                                           className={`text-[9px] ${run.conclusion === "success"
-                                              ? "text-emerald-400 border-emerald-900/60"
-                                              : run.conclusion === "failure"
-                                                ? "text-rose-400 border-rose-900/60"
-                                                : run.conclusion === "cancelled"
-                                                  ? "text-amber-400 border-amber-900/60"
-                                                  : "text-zinc-400 border-[#26262C]"
+                                            ? "text-emerald-400 border-emerald-900/60"
+                                            : run.conclusion === "failure"
+                                              ? "text-rose-400 border-rose-900/60"
+                                              : run.conclusion === "cancelled"
+                                                ? "text-amber-400 border-amber-900/60"
+                                                : "text-zinc-400 border-[#26262C]"
                                             }`}
                                         >
                                           {run.conclusion || run.status || "UNVERIFIED"}
@@ -5275,8 +5275,8 @@ function AiInsightsContent() {
                               key={sev}
                               onClick={() => setFindingSeverityFilter(sev)}
                               className={`px-2 py-0.5 rounded text-[10px] font-mono tabular-nums transition-colors flex items-center gap-1 ${findingSeverityFilter === sev
-                                  ? "bg-zinc-100 text-zinc-950 font-semibold"
-                                  : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
+                                ? "bg-zinc-100 text-zinc-950 font-semibold"
+                                : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
                                 }`}
                             >
                               <span>{sev}</span>
@@ -5308,10 +5308,10 @@ function AiInsightsContent() {
                               <div
                                 key={finding.id || fIdx}
                                 className={`rounded-md border p-4 space-y-3 transition-colors ${finding.severity === "CRITICAL"
-                                    ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#141418]"
-                                    : finding.severity === "HIGH"
-                                      ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#141418]"
-                                      : "border-[#26262C] bg-[#141418]"
+                                  ? "border-[#26262C] border-l-2 border-l-rose-500 bg-[#141418]"
+                                  : finding.severity === "HIGH"
+                                    ? "border-[#26262C] border-l-2 border-l-amber-500 bg-[#141418]"
+                                    : "border-[#26262C] bg-[#141418]"
                                   }`}
                               >
                                 {/* Header: Title, Severity, Observed/Inferred, Category */}
@@ -5321,14 +5321,14 @@ function AiInsightsContent() {
                                     <Badge
                                       variant="outline"
                                       className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${finding.severity === "CRITICAL"
-                                          ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                          : finding.severity === "HIGH"
-                                            ? "text-orange-400 border-orange-900/60 bg-orange-950/20"
-                                            : finding.severity === "MEDIUM"
-                                              ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                              : finding.severity === "LOW"
-                                                ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                                : "text-zinc-400 border-[#26262C] bg-[#0E0E11]"
+                                        ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                        : finding.severity === "HIGH"
+                                          ? "text-orange-400 border-orange-900/60 bg-orange-950/20"
+                                          : finding.severity === "MEDIUM"
+                                            ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                            : finding.severity === "LOW"
+                                              ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                              : "text-zinc-400 border-[#26262C] bg-[#0E0E11]"
                                         }`}
                                     >
                                       {finding.severity}
@@ -5338,8 +5338,8 @@ function AiInsightsContent() {
                                     <Badge
                                       variant="outline"
                                       className={`text-[9px] font-mono uppercase tracking-wider flex items-center gap-1 ${finding.finding_type === "OBSERVED"
-                                          ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                          : "text-sky-300 border-sky-900/60 bg-sky-950/20"
+                                        ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                        : "text-sky-300 border-sky-900/60 bg-sky-950/20"
                                         }`}
                                     >
                                       {finding.finding_type === "OBSERVED" ? (
@@ -5476,8 +5476,8 @@ function AiInsightsContent() {
                               key={filter}
                               onClick={() => setProvenanceFilter(filter)}
                               className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${provenanceFilter === filter
-                                  ? "bg-zinc-100 text-zinc-950 font-semibold"
-                                  : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
+                                ? "bg-zinc-100 text-zinc-950 font-semibold"
+                                : "bg-[#141418] text-zinc-400 border border-[#26262C] hover:text-zinc-100"
                                 }`}
                             >
                               {filter}
@@ -5497,16 +5497,16 @@ function AiInsightsContent() {
                                 <Badge
                                   variant="outline"
                                   className={`text-[9px] font-semibold ${chunk.source === "PR_DIFF"
-                                      ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                      : chunk.source === "GRAPH"
-                                        ? "text-sky-300 border-sky-900/60 bg-sky-950/20"
-                                        : chunk.source === "TEST"
-                                          ? "text-amber-300 border-amber-900/60 bg-amber-950/20"
-                                          : chunk.source === "HISTORY"
-                                            ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                            : chunk.source === "SYNC_STATE"
-                                              ? "text-cyan-400 border-cyan-900/60 bg-cyan-950/20"
-                                              : "text-zinc-300 border-[#26262C] bg-[#141418]"
+                                    ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                    : chunk.source === "GRAPH"
+                                      ? "text-sky-300 border-sky-900/60 bg-sky-950/20"
+                                      : chunk.source === "TEST"
+                                        ? "text-amber-300 border-amber-900/60 bg-amber-950/20"
+                                        : chunk.source === "HISTORY"
+                                          ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                          : chunk.source === "SYNC_STATE"
+                                            ? "text-cyan-400 border-cyan-900/60 bg-cyan-950/20"
+                                            : "text-zinc-300 border-[#26262C] bg-[#141418]"
                                     }`}
                                 >
                                   {chunk.source || "VECTOR"}
@@ -5790,8 +5790,8 @@ function AiInsightsContent() {
                       key={conf}
                       onClick={() => setDependencyFilterConfidence(conf)}
                       className={`px-2.5 py-1 rounded text-[10px] font-mono transition-colors ${dependencyFilterConfidence === conf
-                          ? "bg-zinc-100 text-zinc-950 font-semibold"
-                          : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
+                        ? "bg-zinc-100 text-zinc-950 font-semibold"
+                        : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
                         }`}
                     >
                       {conf}
@@ -5838,10 +5838,10 @@ function AiInsightsContent() {
                             <Badge
                               variant="outline"
                               className={`text-[10px] font-mono ${dep.confidence === "HIGH"
-                                  ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                  : dep.confidence === "MEDIUM"
-                                    ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
-                                    : "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                : dep.confidence === "MEDIUM"
+                                  ? "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                  : "text-amber-400 border-amber-900/60 bg-amber-950/20"
                                 }`}
                             >
                               Confidence: {dep.confidence}
@@ -5942,8 +5942,8 @@ function AiInsightsContent() {
                   key={st}
                   onClick={() => setActionStatusFilter(st)}
                   className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${actionStatusFilter === st
-                      ? "bg-zinc-100 text-zinc-950 font-semibold"
-                      : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
+                    ? "bg-zinc-100 text-zinc-950 font-semibold"
+                    : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
                     }`}
                 >
                   {st}
@@ -5958,8 +5958,8 @@ function AiInsightsContent() {
                   key={tp}
                   onClick={() => setActionTypeFilter(tp)}
                   className={`px-2.5 py-1 rounded text-[11px] font-mono font-medium transition-colors ${actionTypeFilter === tp
-                      ? "bg-zinc-100 text-zinc-950 font-semibold"
-                      : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
+                    ? "bg-zinc-100 text-zinc-950 font-semibold"
+                    : "bg-[#141418] text-zinc-400 hover:text-zinc-100 border border-[#26262C]"
                     }`}
                 >
                   {tp === "ALL" ? "ALL TYPES" : tp.replace("FIX_", "")}
@@ -5980,10 +5980,10 @@ function AiInsightsContent() {
           {remediationFeedback && (
             <div
               className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${remediationFeedback.type === "success"
-                  ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
-                  : remediationFeedback.type === "error"
-                    ? "bg-rose-950/20 border-rose-900/60 text-rose-200"
-                    : "bg-amber-950/20 border-amber-900/60 text-amber-200"
+                ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
+                : remediationFeedback.type === "error"
+                  ? "bg-rose-950/20 border-rose-900/60 text-rose-200"
+                  : "bg-amber-950/20 border-amber-900/60 text-amber-200"
                 }`}
             >
               <div className="flex items-center gap-2">
@@ -6028,8 +6028,8 @@ function AiInsightsContent() {
                           key={action.action_id}
                           onClick={() => setSelectedActionId(action.action_id)}
                           className={`p-4 rounded-lg border transition-colors cursor-pointer space-y-2.5 ${isSelected
-                              ? "border-zinc-400 bg-[#141418]"
-                              : "border-[#1C1C21] bg-[#0E0E11] hover:bg-[#141418]/60 hover:border-[#26262C]"
+                            ? "border-zinc-400 bg-[#141418]"
+                            : "border-[#1C1C21] bg-[#0E0E11] hover:bg-[#141418]/60 hover:border-[#26262C]"
                             }`}
                         >
                           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -6038,14 +6038,14 @@ function AiInsightsContent() {
                               <Badge
                                 variant="outline"
                                 className={`text-[10px] font-mono font-semibold ${action.action_type === "FIX_SECURITY"
-                                    ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
-                                    : action.action_type === "FIX_RELIABILITY"
-                                      ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
-                                      : action.action_type === "ADD_TEST" || action.action_type === "RUN_TEST"
+                                  ? "bg-rose-950/30 text-rose-300 border-rose-900/60"
+                                  : action.action_type === "FIX_RELIABILITY"
+                                    ? "bg-amber-950/30 text-amber-300 border-amber-900/60"
+                                    : action.action_type === "ADD_TEST" || action.action_type === "RUN_TEST"
+                                      ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                      : action.action_type === "UPDATE_API_CONTRACT"
                                         ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                        : action.action_type === "UPDATE_API_CONTRACT"
-                                          ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                          : "bg-[#141418] text-zinc-300 border-[#26262C]"
+                                        : "bg-[#141418] text-zinc-300 border-[#26262C]"
                                   }`}
                               >
                                 {action.action_type}
@@ -6055,12 +6055,12 @@ function AiInsightsContent() {
                               <Badge
                                 variant="outline"
                                 className={`text-[9px] font-mono ${action.severity === "CRITICAL"
-                                    ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                                    : action.severity === "HIGH"
-                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                      : action.severity === "MEDIUM"
-                                        ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
-                                        : "text-sky-400 border-sky-900/60 bg-sky-950/20"
+                                  ? "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                  : action.severity === "HIGH"
+                                    ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                    : action.severity === "MEDIUM"
+                                      ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
+                                      : "text-sky-400 border-sky-900/60 bg-sky-950/20"
                                   }`}
                               >
                                 {action.severity}
@@ -6071,12 +6071,12 @@ function AiInsightsContent() {
                             <Badge
                               variant="outline"
                               className={`text-[10px] font-mono font-semibold ${action.status === "APPROVED"
-                                  ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
-                                  : action.status === "PROPOSED"
-                                    ? "bg-amber-950/25 text-amber-300 border-amber-900/60"
-                                    : action.status === "APPLIED"
-                                      ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
-                                      : "bg-rose-950/30 text-rose-300 border-rose-900/60"
+                                ? "bg-emerald-950/30 text-emerald-300 border-emerald-900/60"
+                                : action.status === "PROPOSED"
+                                  ? "bg-amber-950/25 text-amber-300 border-amber-900/60"
+                                  : action.status === "APPLIED"
+                                    ? "bg-sky-950/30 text-sky-300 border-sky-900/60"
+                                    : "bg-rose-950/30 text-rose-300 border-rose-900/60"
                                 }`}
                             >
                               {action.status}
@@ -6171,10 +6171,10 @@ function AiInsightsContent() {
                                 <Badge
                                   variant="outline"
                                   className={`text-[10px] font-mono ${currentAction.status === "APPROVED"
-                                      ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                                      : currentAction.status === "PROPOSED"
-                                        ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                                        : "text-rose-400 border-rose-900/60 bg-rose-950/20"
+                                    ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
+                                    : currentAction.status === "PROPOSED"
+                                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                                      : "text-rose-400 border-rose-900/60 bg-rose-950/20"
                                     }`}
                                 >
                                   Status: {currentAction.status}
@@ -6414,8 +6414,8 @@ function AiInsightsContent() {
                             {validationResult && (
                               <div
                                 className={`p-3 rounded-md border text-xs font-mono space-y-1.5 ${validationResult.valid
-                                    ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
-                                    : "bg-rose-950/20 border-rose-900/60 text-rose-200"
+                                  ? "bg-emerald-950/20 border-emerald-900/60 text-emerald-200"
+                                  : "bg-rose-950/20 border-rose-900/60 text-rose-200"
                                   }`}
                               >
                                 <div className="flex items-center justify-between">
@@ -6564,12 +6564,12 @@ function AiInsightsContent() {
                                   <Badge
                                     variant="outline"
                                     className={`text-[9px] font-semibold ${ev.event_type === "APPROVED"
-                                        ? "text-emerald-400 border-emerald-900/60"
-                                        : ev.event_type === "REJECTED"
-                                          ? "text-rose-400 border-rose-900/60"
-                                          : ev.event_type === "VALIDATED"
-                                            ? "text-sky-400 border-sky-900/60"
-                                            : "text-zinc-300 border-[#26262C]"
+                                      ? "text-emerald-400 border-emerald-900/60"
+                                      : ev.event_type === "REJECTED"
+                                        ? "text-rose-400 border-rose-900/60"
+                                        : ev.event_type === "VALIDATED"
+                                          ? "text-sky-400 border-sky-900/60"
+                                          : "text-zinc-300 border-[#26262C]"
                                       }`}
                                   >
                                     {ev.event_type}
@@ -6748,8 +6748,8 @@ function AiInsightsContent() {
                         <Badge
                           variant="outline"
                           className={`text-[10px] font-mono uppercase ${isSystemDesign
-                              ? "border-[#26262C] text-zinc-200 bg-[#141418]"
-                              : "border-sky-900/60 text-sky-300 bg-sky-950/20"
+                            ? "border-[#26262C] text-zinc-200 bg-[#141418]"
+                            : "border-sky-900/60 text-sky-300 bg-sky-950/20"
                             }`}
                         >
                           {doc.doc_type}
@@ -6757,12 +6757,12 @@ function AiInsightsContent() {
                         <Badge
                           variant="outline"
                           className={`text-[10px] font-mono ${isApplied
-                              ? "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
-                              : isApproved
-                                ? "border-sky-900/60 text-sky-300 bg-sky-950/20"
-                                : isStale
-                                  ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                                  : "border-[#26262C] text-zinc-400"
+                            ? "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
+                            : isApproved
+                              ? "border-sky-900/60 text-sky-300 bg-sky-950/20"
+                              : isStale
+                                ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                                : "border-[#26262C] text-zinc-400"
                             }`}
                         >
                           {doc.status}
@@ -7025,10 +7025,10 @@ function AiInsightsContent() {
                             <Badge
                               variant="outline"
                               className={`text-[10px] font-mono font-semibold uppercase ${isCritical
-                                  ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
-                                  : isWarning
-                                    ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                                    : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
+                                ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
+                                : isWarning
+                                  ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                                  : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
                                 }`}
                             >
                               {report.status}
@@ -7229,10 +7229,10 @@ function AiInsightsContent() {
                   <Badge
                     variant="outline"
                     className={`text-[10px] font-mono font-semibold uppercase ${selectedCommitReport.status === "CRITICAL_ALERT"
-                        ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
-                        : selectedCommitReport.status === "WARNING"
-                          ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
-                          : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
+                      ? "border-rose-900/60 text-rose-300 bg-rose-950/20"
+                      : selectedCommitReport.status === "WARNING"
+                        ? "border-amber-900/60 text-amber-300 bg-amber-950/20"
+                        : "border-emerald-900/60 text-emerald-300 bg-emerald-950/20"
                       }`}
                   >
                     {selectedCommitReport.status}
@@ -7346,10 +7346,10 @@ function AiInsightsContent() {
                   <Badge
                     variant={selectedFindingForModal.severity === "CRITICAL" ? "destructive" : "outline"}
                     className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${selectedFindingForModal.severity === "HIGH"
-                        ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
-                        : selectedFindingForModal.severity === "MEDIUM"
-                          ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
-                          : ""
+                      ? "text-amber-400 border-amber-900/60 bg-amber-950/20"
+                      : selectedFindingForModal.severity === "MEDIUM"
+                        ? "text-amber-300 border-amber-900/60 bg-amber-950/15"
+                        : ""
                       }`}
                   >
                     {selectedFindingForModal.severity}
@@ -7428,8 +7428,8 @@ function AiInsightsContent() {
                       <div
                         key={idx}
                         className={`flex items-start gap-3 py-0.5 px-1 rounded ${cl.isTarget
-                            ? "bg-rose-950/30 text-rose-200 border-l-2 border-rose-500 font-semibold"
-                            : "text-zinc-400"
+                          ? "bg-rose-950/30 text-rose-200 border-l-2 border-rose-500 font-semibold"
+                          : "text-zinc-400"
                           }`}
                       >
                         <span className="w-8 text-right text-zinc-600 font-mono tabular-nums select-none shrink-0">{cl.num}</span>
@@ -8039,10 +8039,10 @@ function AiInsightsContent() {
           <div
             key={toast.id}
             className={`pointer-events-auto p-3.5 rounded-lg border shadow-2xl bg-[#0E0E11] flex items-start gap-2.5 animate-in slide-in-from-bottom-3 duration-200 ${toast.type === "success"
-                ? "border-emerald-900/70 text-emerald-300"
-                : toast.type === "error"
-                  ? "border-rose-900/70 text-rose-300"
-                  : "border-[#26262C] text-zinc-200"
+              ? "border-emerald-900/70 text-emerald-300"
+              : toast.type === "error"
+                ? "border-rose-900/70 text-rose-300"
+                : "border-[#26262C] text-zinc-200"
               }`}
           >
             <div className="shrink-0 mt-0.5">

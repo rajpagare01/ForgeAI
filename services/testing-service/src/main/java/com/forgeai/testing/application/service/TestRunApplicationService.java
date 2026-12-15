@@ -212,7 +212,8 @@ public class TestRunApplicationService {
                 .distinct()
                 .toList();
         if (!tcIds.isEmpty()) {
-            java.util.Map<UUID, TestCase> tcById = testCaseRepository.findAllByIdInAndWorkspaceId(tcIds, effectiveWsId).stream()
+            java.util.Map<UUID, TestCase> tcById = testCaseRepository.findAllByIdInAndWorkspaceId(tcIds, effectiveWsId)
+                    .stream()
                     .collect(java.util.stream.Collectors.toMap(TestCase::getId, tc -> tc, (a, b) -> a));
             for (TestResult r : results) {
                 if (r.getTestCaseId() != null) {

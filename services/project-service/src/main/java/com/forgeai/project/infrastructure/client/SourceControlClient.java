@@ -23,13 +23,18 @@ import java.util.UUID;
 /**
  * SourceControlClient — resilient HTTP client for Source Control Service.
  * <p>
- * Resilience: synchronous with a 5-second per-request timeout, plus an in-process
- * {@link SimpleCircuitBreaker} that fast-fails after 3 consecutive failures and probes
- * after 30 seconds. This prevents cascading failures when source-control-service is
+ * Resilience: synchronous with a 5-second per-request timeout, plus an
+ * in-process
+ * {@link SimpleCircuitBreaker} that fast-fails after 3 consecutive failures and
+ * probes
+ * after 30 seconds. This prevents cascading failures when
+ * source-control-service is
  * unavailable without introducing uncontrolled retry storms.
  * <p>
- * When the circuit is OPEN, all methods return empty collections / Optional.empty().
- * Callers should treat this as "downstream UNAVAILABLE" and set evidenceStatus accordingly.
+ * When the circuit is OPEN, all methods return empty collections /
+ * Optional.empty().
+ * Callers should treat this as "downstream UNAVAILABLE" and set evidenceStatus
+ * accordingly.
  */
 @Slf4j
 @Component
@@ -39,8 +44,8 @@ public class SourceControlClient {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     // 3 consecutive failures → open; re-probe after 30 seconds
-    private final SimpleCircuitBreaker circuitBreaker =
-            new SimpleCircuitBreaker("source-control-service", 3, Duration.ofSeconds(30));
+    private final SimpleCircuitBreaker circuitBreaker = new SimpleCircuitBreaker("source-control-service", 3,
+            Duration.ofSeconds(30));
 
     @Value("${forgeai.security.internal-secret:}")
     private String internalSecret = "";
@@ -73,14 +78,16 @@ public class SourceControlClient {
             circuitBreaker.setListeners(
                     metrics::recordCircuitBreakerOpen,
                     metrics::recordCircuitBreakerFastFail,
-                    state -> metrics.updateCircuitBreakerState("source-control-service", state == SimpleCircuitBreaker.State.OPEN ? 2 : state == SimpleCircuitBreaker.State.HALF_OPEN ? 1 : 0)
-            );
+                    state -> metrics.updateCircuitBreakerState("source-control-service",
+                            state == SimpleCircuitBreaker.State.OPEN ? 2
+                                    : state == SimpleCircuitBreaker.State.HALF_OPEN ? 1 : 0));
         }
     }
 
     /**
      * Returns true when the downstream circuit is open (unavailable).
-     * Traceability callers use this to distinguish "genuinely no data" from "unavailable downstream".
+     * Traceability callers use this to distinguish "genuinely no data" from
+     * "unavailable downstream".
      */
     public boolean isUnavailable() {
         return circuitBreaker.isOpen();
@@ -102,7 +109,8 @@ public class SourceControlClient {
             HttpRequest request = buildRequest(path, workspaceId, organizationId);
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                return objectMapper.readValue(response.body(), new TypeReference<List<RemoteRepositoryDto>>() {});
+                return objectMapper.readValue(response.body(), new TypeReference<List<RemoteRepositoryDto>>() {
+                });
             }
             if (response.statusCode() == 404) {
                 return Collections.emptyList();
@@ -168,7 +176,8 @@ public class SourceControlClient {
             HttpRequest request = buildRequest(path.toString(), workspaceId, organizationId);
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                return objectMapper.readValue(response.body(), new TypeReference<List<RemotePullRequestDto>>() {});
+                return objectMapper.readValue(response.body(), new TypeReference<List<RemotePullRequestDto>>() {
+                });
             }
             if (response.statusCode() == 404) {
                 return Collections.emptyList();
@@ -197,7 +206,8 @@ public class SourceControlClient {
             HttpRequest request = buildRequest(path, workspaceId, organizationId);
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                return objectMapper.readValue(response.body(), new TypeReference<List<RemoteCommitDto>>() {});
+                return objectMapper.readValue(response.body(), new TypeReference<List<RemoteCommitDto>>() {
+                });
             }
             if (response.statusCode() == 404) {
                 return Collections.emptyList();
