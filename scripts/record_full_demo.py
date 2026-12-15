@@ -1865,56 +1865,80 @@ def run_chapter_09(browser: Any, audio_dur: float, state: Dict[str, Any], ls_dum
 
 def run_chapter_10(browser: Any, audio_dur: float, state: Dict[str, Any], ls_dump: str) -> Tuple[Path, str]:
     ch = CHAPTERS[9]
-    ctx, page = make_chapter_context(browser, RAW_VIDEO_DIR / ch.slug, ls_dump)
-    t0 = time.monotonic()
     orders_id = state.get("orders_repo_id", "")
-    url = f"{FRONTEND_URL}/ai-insights" + (f"?repoId={orders_id}" if orders_id else "")
-    # Wait for PR analysis & actions to hydrate before switching tabs
-    page.goto(url, wait_until="domcontentloaded")
-    page.wait_for_selector('button:has-text("Controlled Remediation")', timeout=25000)
+    # Strip cached last-analysis keys before load so PR #42 settles first and
+    # restoreSavedAnalysis() populates Controlled Remediation (4 actions) cleanly.
     try:
-        page.wait_for_selector('text=Merge Readiness', timeout=20000)
+        ls_obj = json.loads(ls_dump) if ls_dump else {}
+        ls_obj = {k: v for k, v in ls_obj.items() if not k.startswith("forgeai_last_analysis_")}
+        if state.get("acme_org_id"):
+            ls_obj["forgeai_workspace_id"] = state["acme_org_id"]
+            ls_obj["forgeai_org_id"] = state["acme_org_id"]
+            ls_obj["forgeai_workspace_type"] = "ORGANIZATION"
+        if orders_id:
+            ls_obj["forgeai_selected_repo_id"] = orders_id
+        ls_clean = json.dumps(ls_obj)
     except Exception:
-        pass
-    time.sleep(1.0)
+        ls_clean = ls_dump
+    ctx, page = make_chapter_context(browser, RAW_VIDEO_DIR / ch.slug, ls_clean)
+    t0 = time.monotonic()
+    url = f"{FRONTEND_URL}/ai-insights" + (f"?repoId={orders_id}" if orders_id else "")
+    page.goto(url, wait_until="domcontentloaded")
+    page.wait_for_selector('button:has-text("Controlled Remediation")', timeout=30000)
+    if not _wait_selector_snapped(page, 'button:has-text("Acme Engineering")', timeout_sec=20.0):
+        # Fallback if TenantProvider defaulted to Personal Workspace during cold load
+        if safe_click(page, 'button:has-text("Personal Workspace")', timeout=6000):
+            safe_click(page, 'text=Acme Engineering', timeout=8000)
+            time.sleep(1.0)
+            page.goto(url, wait_until="domcontentloaded")
+    _wait_selector_snapped(page, 'button:has-text("Controlled Remediation"):has-text("4")', timeout_sec=25.0)
+    time.sleep(0.8)
     pace_wait(t0, audio_dur * 0.10)
 
-    # Tab 5: Controlled Remediation
+    # Tab 5: Controlled Remediation — select reliability action with valid PROPOSED patch
     safe_click(page, 'button:has-text("Controlled Remediation")')
-    try:
-        page.wait_for_selector('button:has-text("Approve Action"), text=Remediate', timeout=15000)
-    except Exception:
-        pass
+    _wait_selector_snapped(page, 'h4:has-text("Empty Catch Block")', timeout_sec=15.0)
+    safe_click(page, 'h4:has-text("Empty Catch Block")', timeout=10000)
+    _wait_selector_snapped(page, 'button:has-text("Validate In-Memory")', timeout_sec=15.0)
+    time.sleep(0.6)
     pace_wait(t0, audio_dur * 0.25)
     safe_click(page, 'button:has-text("Validate In-Memory")', timeout=20000)
+    _wait_selector_snapped(page, 'text=Syntax Valid', timeout_sec=10.0)
+    time.sleep(1.0)
     pace_wait(t0, audio_dur * 0.38)
     safe_click(page, 'button:has-text("Approve Action")', timeout=20000)
+    time.sleep(1.5)
     pace_wait(t0, audio_dur * 0.50)
 
     # Tab 6: System Design & Auto-Docs (Mermaid)
     safe_click(page, 'button:has-text("System Design & Auto-Docs")')
-    pace_wait(t0, audio_dur * 0.60)
-    # Prefer previewing SYSTEM_DESIGN card if multiple exist
+    _wait_selector_snapped(page, 'button:has-text("Preview")', timeout_sec=20.0)
+    pace_wait(t0, audio_dur * 0.58)
     preview_btns = page.locator('button:has-text("Preview")')
     cnt = preview_btns.count()
     if cnt > 0:
-        # Click the last card or first SYSTEM_DESIGN card
-        target_idx = cnt - 1
+        target_idx = 0
         for i in range(cnt):
-            card_txt = preview_btns.nth(i).locator("..").locator("..").inner_text()
+            card_txt = preview_btns.nth(i).locator("..").locator("..").locator("..").inner_text()
             if "SYSTEM_DESIGN" in card_txt:
                 target_idx = i
                 break
         preview_btns.nth(target_idx).click()
+        _wait_selector_snapped(page, 'svg[id^="mermaid"], svg', timeout_sec=12.0)
         try:
-            page.wait_for_selector("svg", timeout=6000)
+            m_svg = page.locator('svg[id^="mermaid"]').first
+            if m_svg.is_visible():
+                m_svg.scroll_into_view_if_needed()
         except Exception:
             pass
+        time.sleep(1.2)
         pace_wait(t0, audio_dur * 0.78)
         safe_click(page, 'button:has-text("Close")', timeout=5000)
+        time.sleep(0.5)
 
     # Tab 7: Commit Push Guard
     safe_click(page, 'button:has-text("Commit Push Guard")')
+    _wait_selector_snapped(page, 'text=Commit Security & Alert Ledger', timeout_sec=12.0)
     pace_wait(t0, audio_dur * 0.90)
     smooth_scroll(page, 220, 6)
 
@@ -1927,12 +1951,15 @@ def run_chapter_11(browser: Any, audio_dur: float, state: Dict[str, Any], ls_dum
     t0 = time.monotonic()
     page.goto(f"{FRONTEND_URL}/test-runs", wait_until="domcontentloaded")
     page.wait_for_selector('button:has-text("Upload JUnit XML")', timeout=45000)
-    time.sleep(1.5)
+    _wait_selector_snapped(page, 'button:has-text("Acme Engineering")', timeout_sec=20.0)
+    _wait_selector_snapped(page, 'tbody tr', timeout_sec=20.0)
+    time.sleep(0.8)
     pace_wait(t0, audio_dur * 0.12)
 
     # Upload JUnit XML with a realistic failing checkout timeout assertion
     safe_click(page, 'button:has-text("Upload JUnit XML")')
     try:
+        page.wait_for_selector(f'select[aria-label="Target Repository"] option[value="{state["orders_repo_id"]}"]', state="attached", timeout=10000)
         page.locator('select[aria-label="Target Repository"]').first.select_option(value=state["orders_repo_id"])
     except Exception:
         pass
@@ -1950,41 +1977,59 @@ def run_chapter_11(browser: Any, audio_dur: float, state: Dict[str, Any], ls_dum
     )
     safe_fill(page, 'textarea[placeholder*="xml version"]', junit_xml)
     safe_click(page, 'button:has-text("Ingest & Record Run")')
-    try:
-        page.wait_for_selector('tr:has-text("FAILED")', timeout=25000)
-    except Exception:
-        pass
+    _wait_selector_snapped(page, 'tbody tr:has-text("FAILED")', timeout_sec=45.0)
     pace_wait(t0, audio_dur * 0.34)
 
     # Click FAILED row in Recent Verification Runs & click Diagnose
-    if safe_click(page, 'tr:has-text("FAILED")', timeout=15000):
+    if safe_click(page, 'tbody tr:has-text("FAILED")', timeout=15000):
+        _wait_selector_snapped(page, 'button:has-text("Diagnose")', timeout_sec=15.0)
         pace_wait(t0, audio_dur * 0.42)
         safe_click(page, 'button:has-text("Diagnose")', timeout=10000)
-        _wait_selector_snapped(page, 'text=Root Cause', timeout_sec=25.0)
+        _wait_selector_snapped(page, 'text=Root Cause', timeout_sec=35.0)
         pace_wait(t0, max(time.monotonic() - t0 + 2.5, audio_dur * 0.56))
-        safe_click(page, 'button:has-text("Close")', timeout=5000)
+        # Close diagnosis modal and parent run-inspector modal cleanly before Test Studio
+        for _ in range(3):
+            if not page.locator('button:has-text("Diagnose")').is_visible() and not page.locator('text=Root Cause').is_visible():
+                break
+            close_btns = page.locator('button:has-text("Close")')
+            if close_btns.count() > 0:
+                close_btns.last.click()
+                time.sleep(0.4)
 
-    # Open Test Studio briefly
-    if safe_click(page, 'button:has-text("Test Studio")', timeout=6000):
+    # Open Test Studio on orders-api / BillingHttpClient.java
+    if safe_click(page, 'button:has-text("Test Studio")', timeout=10000):
         try:
+            page.wait_for_selector(f'select[aria-label="Repository"] option[value="{state["orders_repo_id"]}"]', state="attached", timeout=10000)
+            page.locator('select[aria-label="Repository"]').first.select_option(value=state["orders_repo_id"])
             page.locator('select[aria-label="Test Framework"]').first.select_option("JUNIT5")
         except Exception:
             pass
+        safe_fill(page, 'input[placeholder*="AuthenticationService"]', "src/main/java/com/acme/orders/client/BillingHttpClient.java")
         safe_fill(page, 'input[placeholder*="Boundary checks"]', "Validate Redis token bucket limits and HTTP timeout guards")
-        safe_click(page, 'button:has-text("Generate Test Suite")', timeout=6000)
-        _wait_selector_snapped(page, 'pre', timeout_sec=25.0)
+        safe_click(page, 'button:has-text("Generate Test Suite")', timeout=8000)
+        _wait_selector_snapped(page, 'pre', timeout_sec=40.0)
+        try:
+            pre_loc = page.locator("pre").first
+            if pre_loc.is_visible():
+                pre_loc.scroll_into_view_if_needed()
+        except Exception:
+            pass
         pace_wait(t0, max(time.monotonic() - t0 + 2.5, audio_dur * 0.72))
         safe_click(page, 'button:has-text("Close")', timeout=5000)
 
     # Conclude on Operations & Outbox + Platform Internals SRE Mode + Safe Replay
     page.goto(f"{FRONTEND_URL}/operations", wait_until="domcontentloaded")
-    page.wait_for_selector('button:has-text("Platform Internals")', timeout=45000)
-    time.sleep(1.5)
+    _wait_selector_snapped(page, 'button:has-text("Platform Internals")', timeout_sec=45.0)
+    # Wait for telemetry & audit events to finish fetching before capturing SRE view
+    _wait_selector_snapped(page, 'text=active apps', timeout_sec=15.0)
+    time.sleep(3.5)
     pace_wait(t0, audio_dur * 0.80)
     safe_click(page, 'button:has-text("Platform Internals")', timeout=8000)
+    _wait_selector_snapped(page, 'button:has-text("Safe Replay")', timeout_sec=20.0)
     smooth_scroll(page, 420, 8)
     pace_wait(t0, audio_dur * 0.88)
-    safe_click(page, 'button:has-text("Safe Replay")', timeout=8000)
+    safe_click(page, 'button:has-text("Safe Replay")', timeout=10000)
+    time.sleep(1.2)
     pace_wait(t0, audio_dur * 0.96)
 
     return finish_chapter_recording(ctx, page, ch, audio_dur, t0)
@@ -2071,6 +2116,7 @@ def stitch_and_verify(chapter_mp4s: List[Tuple[ChapterSpec, Path]]) -> None:
 
     concat_list.write_text("\n".join(lines) + "\n", encoding="utf-8")
     final_mp4 = OUTPUT_DIR / "forgeai_full_demo_1080p.mp4"
+    tmp_mp4 = WORK_DIR / "forgeai_full_demo_1080p.tmp.mp4"
     chapters_txt = OUTPUT_DIR / "chapters.txt"
     chapters_txt.write_text("\n".join(chap_lines) + "\n", encoding="utf-8")
 
@@ -2081,7 +2127,7 @@ def stitch_and_verify(chapter_mp4s: List[Tuple[ChapterSpec, Path]]) -> None:
             "-i", str(concat_list),
             "-c", "copy",
             "-movflags", "+faststart",
-            str(final_mp4),
+            str(tmp_mp4),
         ],
         cwd=str(ROOT_DIR),
         check=True,
@@ -2089,6 +2135,14 @@ def stitch_and_verify(chapter_mp4s: List[Tuple[ChapterSpec, Path]]) -> None:
         stderr=subprocess.PIPE,
         text=True,
     )
+    for attempt in range(3):
+        try:
+            os.replace(tmp_mp4, final_mp4)
+            break
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(2.0)
 
     probe_out = subprocess.check_output(
         [
@@ -2127,6 +2181,7 @@ def main() -> int:
     parser.add_argument("--headed", action="store_true", help="Launch visible browser window")
     parser.add_argument("--smoke", action="store_true", help="Fast E2E UI verification pass across all 11 chapters without long pacing or FFmpeg mux")
     parser.add_argument("--resume-from", type=int, default=1, help="Resume recording from chapter index (1-11) using saved checkpoint state")
+    parser.add_argument("--reuse-muxed", action="store_true", help="Reuse already-muxed chapter MP4s before --resume-from when present")
     args = parser.parse_args()
 
     check_command_exists("ffmpeg")
@@ -2167,6 +2222,29 @@ def main() -> int:
         ckpt = json.loads(ckpt_file.read_text(encoding="utf-8"))
         state = ckpt["state"]
         ls_dump = ckpt["ls_dump"]
+        alex_email = state.get("alex_email")
+        if alex_email:
+            code, login_res = http_json(
+                "POST",
+                f"{GATEWAY_URL}/api/v1/auth/login",
+                body={"identifier": alex_email, "password": DEMO_PASSWORD},
+            )
+            if code == 200 and login_res.get("accessToken"):
+                state["access_token"] = login_res["accessToken"]
+                ls_obj = json.loads(ls_dump)
+                ls_obj["forgeai_access_token"] = login_res["accessToken"]
+                if login_res.get("refreshToken"):
+                    ls_obj["forgeai_refresh_token"] = login_res["refreshToken"]
+                ls_dump = json.dumps(ls_obj)
+                hdrs = {"Authorization": f"Bearer {state['access_token']}"}
+                if state.get("acme_org_id"):
+                    hdrs["X-Organization-Id"] = state["acme_org_id"]
+                    hdrs["X-Workspace-Id"] = state["acme_org_id"]
+                _warm_gateway_cache(f"{GATEWAY_URL}/api/v1/workspaces", hdrs)
+                _warm_gateway_cache(f"{GATEWAY_URL}/api/v1/organizations", hdrs)
+                _warm_gateway_cache(f"{GATEWAY_URL}/api/v1/projects", hdrs)
+                _warm_gateway_cache(f"{GATEWAY_URL}/api/v1/repositories", hdrs)
+                print(f"[RESUME] Refreshed JWT and warmed gateway cache for {alex_email}.")
         print(f"[RESUME] Loaded checkpoint through chapter {resume_from - 1} (run_tag={state.get('run_tag')}).")
 
     recorded: List[Tuple[ChapterSpec, Path, float]] = []
@@ -2238,6 +2316,11 @@ def main() -> int:
         print("\n[MUX] Encoding 11 chapter MP4s with synced audio & overlays...")
         chapter_mp4s: List[Tuple[ChapterSpec, Path]] = []
         for ch_spec, webm_path, a_dur in recorded:
+            existing_mp4 = CHAPTER_VIDEO_DIR / f"{ch_spec.slug}.mp4"
+            if args.reuse_muxed and ch_spec.index < resume_from and existing_mp4.exists() and existing_mp4.stat().st_size > 10000:
+                chapter_mp4s.append((ch_spec, existing_mp4))
+                print(f"  Reused CH {ch_spec.index:02d} -> {existing_mp4.name} ({ffprobe_duration(existing_mp4):.2f}s)")
+                continue
             a_mp3 = durations[ch_spec.index][0]
             mp4 = mux_chapter_mp4(ch_spec, webm_path, a_mp3, a_dur, bold_font, reg_font)
             chapter_mp4s.append((ch_spec, mp4))
