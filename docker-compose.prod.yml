@@ -157,6 +157,9 @@ services:
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
+      FORGEAI_ATTACHMENTS_DIR: /app/data/attachments
+    volumes:
+      - project_attachments_data:/app/data/attachments
     depends_on:
       postgres:
         condition: service_healthy
@@ -426,3 +429,5 @@ volumes:
     name: forgeai_redis_data
   rabbitmq_data:
     name: forgeai_rabbitmq_data
+  project_attachments_data:
+    name: forgeai_project_attachments_data

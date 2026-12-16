@@ -3,15 +3,18 @@ package com.forgeai.project.infrastructure.messaging;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.forgeai.project.application.service.ProjectEventStreamService;
 import com.forgeai.project.domain.event.BranchCreatedEvent;
 import com.forgeai.project.domain.event.CommitCreatedEvent;
 import com.forgeai.project.domain.event.PullRequestOpenedEvent;
 import com.forgeai.project.domain.event.UserCreatedEvent;
 import com.forgeai.project.domain.event.UserUpdatedEvent;
+import com.forgeai.project.presentation.dto.ProjectBoardEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -26,11 +29,23 @@ public class RabbitMqEventConsumer {
     private final SourceControlEventConsumer sourceControlEventConsumer;
     private final ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private ProjectEventStreamService projectEventStreamService;
+
     public RabbitMqEventConsumer(
             IdentityEventConsumer identityEventConsumer,
             SourceControlEventConsumer sourceControlEventConsumer) {
+        this(identityEventConsumer, sourceControlEventConsumer, null);
+    }
+
+    @Autowired
+    public RabbitMqEventConsumer(
+            IdentityEventConsumer identityEventConsumer,
+            SourceControlEventConsumer sourceControlEventConsumer,
+            ProjectEventStreamService projectEventStreamService) {
         this.identityEventConsumer = identityEventConsumer;
         this.sourceControlEventConsumer = sourceControlEventConsumer;
+        this.projectEventStreamService = projectEventStreamService;
         this.objectMapper = new ObjectMapper()
                 .findAndRegisterModules()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -96,6 +111,20 @@ public class RabbitMqEventConsumer {
             throw new RuntimeException("Failed to process source-control event", e);
         } finally {
             MDC.remove("traceId");
+        }
+    }
+
+    @RabbitListener(queues = "#{projectBoardReplicaQueue.name}")
+    public void onProjectBoardFanoutEvent(Message message) {
+        if (projectEventStreamService == null) {
+            return;
+        }
+        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+        try {
+            ProjectBoardEvent event = objectMapper.readValue(body, ProjectBoardEvent.class);
+            projectEventStreamService.dispatchLocal(event);
+        } catch (Exception e) {
+            log.warn("[RabbitMQ Fanout] Failed to process project board SSE event: {}", e.getMessage());
         }
     }
 }

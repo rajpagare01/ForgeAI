@@ -24,7 +24,29 @@ services:
       - redis_data:/data
     restart: unless-stopped
 
+  project-service:
+    build:
+      context: .
+      dockerfile: services/project-service/Dockerfile
+    container_name: forgeai-project
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/forgeai_project
+      SPRING_DATASOURCE_USERNAME: forgeai
+      SPRING_DATASOURCE_PASSWORD: password
+      SERVER_PORT: 8085
+      FORGEAI_ATTACHMENTS_DIR: /app/data/attachments
+      FORGEAI_RABBITMQ_ENABLED: "false"
+      ENFORCE_INTERNAL_MARKER: "false"
+    volumes:
+      - project_attachments_data:/app/data/attachments
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
+  project_attachments_data:
 

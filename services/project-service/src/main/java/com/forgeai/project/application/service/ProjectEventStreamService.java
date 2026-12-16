@@ -2,6 +2,8 @@ package com.forgeai.project.application.service;
 
 import com.forgeai.project.presentation.dto.ProjectBoardEvent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,6 +26,21 @@ public class ProjectEventStreamService {
 
     private final ConcurrentHashMap<UUID, CopyOnWriteArrayList<SseEmitter>> subscribersByProject =
             new ConcurrentHashMap<>();
+
+    private final ProjectBoardEventPublisher fanoutPublisher;
+    private final boolean rabbitMqEnabled;
+
+    public ProjectEventStreamService() {
+        this(null, false);
+    }
+
+    @Autowired
+    public ProjectEventStreamService(
+            @Autowired(required = false) ProjectBoardEventPublisher fanoutPublisher,
+            @Value("${forgeai.rabbitmq.enabled:true}") boolean rabbitMqEnabled) {
+        this.fanoutPublisher = fanoutPublisher;
+        this.rabbitMqEnabled = rabbitMqEnabled;
+    }
 
     public SseEmitter subscribe(UUID projectId) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
@@ -62,12 +79,25 @@ public class ProjectEventStreamService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    dispatch(event);
+                    dispatchAfterCommit(event);
                 }
             });
         } else {
-            dispatch(event);
+            dispatchAfterCommit(event);
         }
+    }
+
+    private void dispatchAfterCommit(ProjectBoardEvent event) {
+        if (rabbitMqEnabled && fanoutPublisher != null) {
+            try {
+                fanoutPublisher.publishFanout(event);
+                return;
+            } catch (Exception ex) {
+                log.warn("Failed to publish board event to RabbitMQ fanout exchange, falling back to local dispatch: {}",
+                        ex.getMessage());
+            }
+        }
+        dispatchLocal(event);
     }
 
     @Scheduled(fixedDelay = 25000)
@@ -92,7 +122,10 @@ public class ProjectEventStreamService {
         return list == null ? 0 : list.size();
     }
 
-    private void dispatch(ProjectBoardEvent event) {
+    public void dispatchLocal(ProjectBoardEvent event) {
+        if (event == null || event.projectId() == null) {
+            return;
+        }
         CopyOnWriteArrayList<SseEmitter> list = subscribersByProject.get(event.projectId());
         if (list == null || list.isEmpty()) {
             return;

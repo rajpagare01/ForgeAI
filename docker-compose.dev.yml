@@ -159,7 +159,10 @@ services:
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
       FORGEAI_RABBITMQ_ENABLED: "true"
+      FORGEAI_ATTACHMENTS_DIR: /app/data/attachments
       JAVA_TOOL_OPTIONS: "-Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -Djava.security.egd=file:/dev/./urandom -Djava.net.preferIPv4Stack=true"
+    volumes:
+      - project_attachments_data:/app/data/attachments
     depends_on:
       postgres:
         condition: service_healthy
@@ -414,6 +417,7 @@ volumes:
   pg_data_dev:
   redis_data_dev:
   rabbitmq_data_dev:
+  project_attachments_data:
 
 networks:
   forgeai-network:

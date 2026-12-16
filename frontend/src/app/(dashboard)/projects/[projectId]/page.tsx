@@ -484,56 +484,95 @@ function ProjectDetailContent() {
     if (!rawProjectId || isTenantLoading) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const streamPath = `/api/v1/projects/${rawProjectId}/events/stream`;
 
-    const connectSse = async () => {
-      try {
-        const res = await fetch(`${apiClient.getBaseUrl()}${streamPath}`, {
-          method: "GET",
-          headers: apiClient.getStreamHeaders(streamPath),
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) return;
-        setLiveConnected(true);
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (!controller.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() || "";
-          for (const frame of frames) {
-            const dataLine = frame
-              .split("\n")
-              .find((line) => line.startsWith("data:"));
-            if (!dataLine) continue;
-            try {
-              const evt = JSON.parse(dataLine.slice(5).trim()) as ProjectBoardEvent;
-              if (evt.eventType && evt.eventType !== "CONNECTED" && evt.eventType !== "HEARTBEAT") {
-                if (refreshTimer) clearTimeout(refreshTimer);
-                refreshTimer = setTimeout(() => {
-                  void loadProjectTasks(rawProjectId);
-                  void loadExpansionMetadata(rawProjectId);
-                }, 300);
+    const waitForReconnect = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (controller.signal.aborted) {
+          resolve();
+          return;
+        }
+        const onAbort = () => {
+          if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+          }
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+      });
+
+    const connectLoop = async () => {
+      let backoffMs = 1000;
+      while (!controller.signal.aborted) {
+        try {
+          const res = await fetch(`${apiClient.getBaseUrl()}${streamPath}`, {
+            method: "GET",
+            headers: apiClient.getStreamHeaders(streamPath),
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            setLiveConnected(false);
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+              return;
+            }
+          } else if (res.body) {
+            setLiveConnected(true);
+            backoffMs = 1000;
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (!controller.signal.aborted) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const frames = buffer.split(/\r?\n\r?\n/);
+              buffer = frames.pop() || "";
+              for (const frame of frames) {
+                const dataLine = frame
+                  .split(/\r?\n/)
+                  .find((line) => line.startsWith("data:"));
+                if (!dataLine) continue;
+                try {
+                  const evt = JSON.parse(dataLine.slice(5).trim()) as ProjectBoardEvent;
+                  if (evt.eventType && evt.eventType !== "CONNECTED" && evt.eventType !== "HEARTBEAT") {
+                    if (refreshTimer) clearTimeout(refreshTimer);
+                    refreshTimer = setTimeout(() => {
+                      void loadProjectTasks(rawProjectId);
+                      void loadExpansionMetadata(rawProjectId);
+                    }, 300);
+                  }
+                } catch {
+                  // ignore heartbeat / partial JSON
+                }
               }
-            } catch {
-              // ignore heartbeat / partial JSON
             }
           }
+        } catch {
+          // aborted or transient disconnect
+        } finally {
+          setLiveConnected(false);
         }
-      } catch {
-        // aborted or disconnected
-      } finally {
-        setLiveConnected(false);
+
+        if (controller.signal.aborted) break;
+        const delay = backoffMs;
+        backoffMs = Math.min(30000, backoffMs * 2);
+        await waitForReconnect(delay);
       }
     };
 
-    void connectSse();
+    void connectLoop();
     return () => {
       controller.abort();
       if (refreshTimer) clearTimeout(refreshTimer);
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [rawProjectId, activeWorkspace?.id, isTenantLoading, loadProjectTasks, loadExpansionMetadata]);
 

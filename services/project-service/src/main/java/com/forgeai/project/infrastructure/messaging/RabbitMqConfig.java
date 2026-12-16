@@ -1,8 +1,10 @@
 package com.forgeai.project.infrastructure.messaging;
 
+import org.springframework.amqp.core.AnonymousQueue;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.ExchangeBuilder;
+import org.springframework.amqp.core.FanoutExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
@@ -20,6 +22,7 @@ public class RabbitMqConfig {
 
     public static final String PROJECT_IDENTITY_QUEUE = "forgeai.project.identity.queue";
     public static final String PROJECT_SOURCECONTROL_QUEUE = "forgeai.project.sourcecontrol.queue";
+    public static final String PROJECT_BOARD_FANOUT_EXCHANGE = "forgeai.project.board.events.fanout";
 
     @Bean
     public TopicExchange forgeAiEventsExchange() {
@@ -65,6 +68,23 @@ public class RabbitMqConfig {
     @Bean
     public Binding bindProjectSourceControlQueue(Queue projectSourceControlQueue, TopicExchange forgeAiEventsExchange) {
         return BindingBuilder.bind(projectSourceControlQueue).to(forgeAiEventsExchange).with("forgeai.sourcecontrol.#");
+    }
+
+    @Bean
+    public FanoutExchange projectBoardEventsFanoutExchange() {
+        return ExchangeBuilder.fanoutExchange(PROJECT_BOARD_FANOUT_EXCHANGE).durable(true).build();
+    }
+
+    @Bean
+    public Queue projectBoardReplicaQueue() {
+        return new AnonymousQueue();
+    }
+
+    @Bean
+    public Binding bindProjectBoardReplicaQueue(
+            Queue projectBoardReplicaQueue,
+            FanoutExchange projectBoardEventsFanoutExchange) {
+        return BindingBuilder.bind(projectBoardReplicaQueue).to(projectBoardEventsFanoutExchange);
     }
 }
 

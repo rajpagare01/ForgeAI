@@ -198,4 +198,7 @@ test("Phase 5 modular components exist under components/projects/ with SSE and C
   assert.match(boardPage, /SprintManagerPanel/);
   assert.match(boardPage, /ProjectFiltersBar/);
   assert.match(boardPage, /events\/stream/);
+  assert.match(boardPage, /split\(\/\\r\?\\n\\r\?\\n\/\)/);
+  assert.match(boardPage, /401.*403.*404/);
+  assert.match(boardPage, /Math\.min\(30000,\s*backoffMs \* 2\)/);
 });

@@ -84,7 +84,7 @@ services:
 
 forgeai:
   attachments:
-    storage-dir: ${FORGEAI_ATTACHMENTS_DIR:${java.io.tmpdir}/forgeai-attachments}
+    storage-dir: ${FORGEAI_ATTACHMENTS_DIR:/app/data/attachments}
   rabbitmq:
     enabled: ${FORGEAI_RABBITMQ_ENABLED:true}
     exchange: forgeai.events.exchange

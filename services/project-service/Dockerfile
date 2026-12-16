@@ -35,7 +35,9 @@ WORKDIR /app
 # Install curl for health probes and create unprivileged non-root user
 RUN apk add --no-cache curl tzdata && \
     addgroup -g 1000 -S forgeai && \
-    adduser -u 1000 -S forgeai -G forgeai
+    adduser -u 1000 -S forgeai -G forgeai && \
+    mkdir -p /app/data/attachments && \
+    chown -R forgeai:forgeai /app/data
 
 # Copy layers in order of change frequency
 COPY --from=extractor --chown=forgeai:forgeai /extracted/dependencies/ ./
