@@ -113,6 +113,18 @@ export interface Team {
 
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "IN_REVIEW" | "DONE" | "BLOCKED";
 export type TaskPriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type TaskType = "EPIC" | "STORY" | "TASK" | "BUG" | "CHORE";
+export type SprintStatus = "PLANNED" | "ACTIVE" | "COMPLETED";
+export type MilestoneStatus = "OPEN" | "COMPLETED";
+export type DependencyType = "BLOCKS" | "BLOCKED_BY" | "RELATES_TO" | "DUPLICATES";
+
+export interface ProjectLabel {
+  id: string;
+  projectId: string;
+  name: string;
+  color: string;
+  createdAt?: string;
+}
 
 export interface Requirement {
   id: string;
@@ -122,8 +134,11 @@ export interface Requirement {
   title: string;
   description: string;
   category: "SECURITY" | "FUNCTIONAL" | "PERFORMANCE" | "COMPLIANCE";
-  status: "DRAFT" | "ACTIVE" | "VERIFIED";
+  status: "DRAFT" | "ACTIVE" | "COMPLETED" | "DEPRECATED" | "VERIFIED";
+  version?: number;
+  archivedAt?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Task {
@@ -132,16 +147,30 @@ export interface Task {
   taskKey: string; // e.g. TASK-201
   requirementId?: string | null;
   requirementKey?: string;
+  sprintId?: string | null;
+  milestoneId?: string | null;
+  parentTaskId?: string | null;
+  subtaskTotal?: number;
+  subtaskDone?: number;
   title: string;
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
+  taskType?: TaskType;
+  startDate?: string | null;
+  dueDate?: string | null;
+  storyPoints?: number | null;
+  estimatedHours?: number | null;
+  loggedHours?: number | null;
+  boardRank?: string;
+  labels?: ProjectLabel[];
   assigneeId?: string | null;
   assigneeName?: string;
   assigneeRole?: string;
   assigneeAvatar?: string;
   branchName?: string;
   linkedPrNumber?: number;
+  wipWarning?: string | null;
   version?: number;
   createdAt?: string;
   updatedAt: string;
@@ -155,12 +184,191 @@ export interface Project {
   key: string;
   name: string;
   description: string;
+  status?: "ACTIVE" | "ARCHIVED" | "COMPLETED" | string;
   repositoryName?: string | null;
   repositoryUrl?: string | null;
   requirementCount: number;
   taskCount: number;
   healthScore?: number | null;
+  archivedAt?: string | null;
   updatedAt: string;
+}
+
+export interface Sprint {
+  id: string;
+  projectId: string;
+  organizationId?: string | null;
+  name: string;
+  goal?: string | null;
+  status: SprintStatus;
+  startDate?: string | null;
+  endDate?: string | null;
+  completedAt?: string | null;
+  totalTasks?: number;
+  doneTasks?: number;
+  totalStoryPoints?: number;
+  completedStoryPoints?: number;
+  rolledOverCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Milestone {
+  id: string;
+  projectId: string;
+  organizationId?: string | null;
+  title: string;
+  description?: string | null;
+  targetDate?: string | null;
+  status: MilestoneStatus;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TaskDependency {
+  id: string;
+  projectId: string;
+  sourceTaskId: string;
+  sourceTaskKey?: string | null;
+  sourceTaskTitle?: string | null;
+  sourceTaskStatus?: TaskStatus | null;
+  targetTaskId: string;
+  targetTaskKey?: string | null;
+  targetTaskTitle?: string | null;
+  targetTaskStatus?: TaskStatus | null;
+  dependencyType: DependencyType;
+  createdBy?: string | null;
+  createdAt?: string;
+}
+
+export interface TaskComment {
+  id: string;
+  taskId: string;
+  projectId: string;
+  authorId: string;
+  authorName?: string | null;
+  body: string;
+  mentions: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskWatcher {
+  taskId: string;
+  userId: string;
+  displayName?: string | null;
+  createdAt: string;
+}
+
+export interface TaskActivityLog {
+  id: string;
+  taskId: string;
+  projectId: string;
+  actorId: string;
+  actorName?: string | null;
+  action: string;
+  fieldName?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
+  createdAt: string;
+}
+
+export interface TaskAttachment {
+  id: string;
+  taskId: string;
+  projectId: string;
+  uploadedBy: string;
+  uploaderName?: string | null;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface WorkflowColumn {
+  id: string;
+  projectId: string;
+  statusKey: TaskStatus;
+  displayName: string;
+  position: number;
+  wipLimit?: number | null;
+  isTerminal: boolean;
+  currentCount: number;
+  wipExceeded: boolean;
+  updatedAt?: string;
+}
+
+export interface ProjectAnalytics {
+  projectId: string;
+  totalTasks: number;
+  completedTasks: number;
+  overdueCount: number;
+  averageCycleTimeHours?: number | null;
+  averageLeadTimeHours?: number | null;
+  activeSprintId?: string | null;
+  activeSprintName?: string | null;
+  velocitySeries: Array<{
+    sprintId: string;
+    sprintName: string;
+    status: string;
+    committedPoints: number;
+    completedPoints: number;
+    committedTasks: number;
+    completedTasks: number;
+  }>;
+  burndownSeries: Array<{
+    date: string;
+    idealRemainingPoints: number;
+    actualRemainingPoints: number;
+  }>;
+  workloadByAssignee: Array<{
+    assigneeId?: string | null;
+    assigneeName: string;
+    totalTasks: number;
+    todoTasks: number;
+    inProgressTasks: number;
+    doneTasks: number;
+    totalStoryPoints: number;
+  }>;
+  generatedAt: string;
+}
+
+export interface TaskSearchParams {
+  q?: string;
+  status?: TaskStatus | "";
+  priority?: TaskPriority | "";
+  taskType?: TaskType | "";
+  assigneeId?: string;
+  labelId?: string;
+  sprintId?: string;
+  backlogOnly?: boolean;
+  milestoneId?: string;
+  parentTaskId?: string;
+  overdue?: boolean;
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
+  page?: number;
+  size?: number;
+}
+
+export interface TaskPageResult {
+  items: Task[];
+  totalCount: number;
+  page: number;
+  size: number;
+  totalPages: number;
+}
+
+export interface ProjectBoardEvent {
+  eventType: string;
+  projectId: string;
+  entityId?: string | null;
+  taskKey?: string | null;
+  status?: string | null;
+  actorId?: string | null;
+  payload?: Record<string, unknown>;
+  timestamp?: string;
 }
 
 export interface AssignableMember {

@@ -3,18 +3,47 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Task, TaskStatus, TaskPriority, Project, Team } from "@/types";
+import {
+  Milestone,
+  Project,
+  ProjectAnalytics,
+  ProjectBoardEvent,
+  ProjectLabel,
+  Requirement,
+  Sprint,
+  Task,
+  TaskPriority,
+  TaskSearchParams,
+  TaskStatus,
+  Team,
+  WorkflowColumn,
+} from "@/types";
+import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
 import { workspaceCache } from "@/lib/workspace-cache";
 import { MemberPicker } from "@/components/projects/MemberPicker";
+import { ProjectFiltersBar } from "@/components/projects/ProjectFiltersBar";
+import { SprintManagerPanel } from "@/components/projects/SprintManagerPanel";
+import { TaskDetailDrawer } from "@/components/projects/TaskDetailDrawer";
+import { WorkflowColumnsModal } from "@/components/projects/WorkflowColumnsModal";
+import {
+  ProjectEditModal,
+  RequirementEditModal,
+  type EditableRequirement,
+} from "@/components/projects/EntityEditModals";
 import {
   type AssignableMembersLoadState,
   type BoardSectionLoadState,
+  applyTaskPatchOptimistic,
+  buildReorderPayload,
+  buildTaskSearchQuery,
+  computeSprintRolloverState,
   createInitialMembersState,
   createInitialSectionState,
   executeWorkspaceScopedMembersLoad,
   executeWorkspaceScopedSectionLoad,
+  filterAndSortBoardTasks,
   filterProjectRequirements,
   resolveBoardRequirementSelectionAfterRefresh,
   resolveTaskAssigneeLabel,
@@ -23,6 +52,7 @@ import { generateClientIdempotencyKey } from "@/lib/sprint-planner-helpers";
 import {
   FolderGit2,
   Layers,
+  Pencil,
   Plus,
   GitPullRequest,
   CheckCircle2,
@@ -61,6 +91,7 @@ function ProjectDetailContent() {
   const params = useParams();
   const router = useRouter();
   const rawProjectId = params?.projectId as string | undefined;
+  const { user } = useAuth();
   const { activeWorkspace, currentOrg, isPersonalWorkspace, isLoading: isTenantLoading } = useTenant();
 
   const [project, setProject] = useState<Project | null>(null);
@@ -72,6 +103,22 @@ function ProjectDetailContent() {
     createInitialSectionState<any>(activeWorkspace?.id ?? null, rawProjectId ?? null)
   );
   const [repositories, setRepositories] = useState<any[]>([]);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [labels, setLabels] = useState<ProjectLabel[]>([]);
+  const [workflowColumns, setWorkflowColumns] = useState<WorkflowColumn[]>([]);
+  const [analytics, setAnalytics] = useState<ProjectAnalytics | null>(null);
+  const [boardScope, setBoardScope] = useState<string>("ALL");
+  const [filters, setFilters] = useState<TaskSearchParams>({});
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [drawerTask, setDrawerTask] = useState<Task | null>(null);
+  const [editingRequirement, setEditingRequirement] = useState<EditableRequirement | null>(null);
+  const [showEditProjectModal, setShowEditProjectModal] = useState(false);
+  const [showWorkflowModal, setShowWorkflowModal] = useState(false);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
@@ -244,17 +291,32 @@ function ProjectDetailContent() {
             id: t.id,
             projectId: t.projectId || projectIdToLoad,
             requirementId: t.requirementId,
+            sprintId: t.sprintId ?? null,
+            milestoneId: t.milestoneId ?? null,
+            parentTaskId: t.parentTaskId ?? null,
+            subtaskTotal: t.subtaskTotal ?? 0,
+            subtaskDone: t.subtaskDone ?? 0,
             taskKey: t.taskKey,
             requirementKey: t.requirementKey,
             title: t.title,
             description: t.description || "",
             status: t.status || "TODO",
             priority: t.priority || "MEDIUM",
+            taskType: t.taskType || "TASK",
+            startDate: t.startDate ?? null,
+            dueDate: t.dueDate ?? null,
+            storyPoints: t.storyPoints ?? null,
+            estimatedHours: t.estimatedHours ?? null,
+            loggedHours: t.loggedHours ?? 0,
+            boardRank: t.boardRank || "m",
+            labels: Array.isArray(t.labels) ? t.labels : [],
             assigneeId: t.assigneeId ?? null,
             assigneeName: resolveTaskAssigneeLabel(t),
             branchName: t.branchName,
             linkedPrNumber: t.linkedPrNumber,
+            wipWarning: t.wipWarning ?? null,
             version: t.version,
+            createdAt: t.createdAt,
             updatedAt: t.updatedAt || t.createdAt || "",
           })),
         onErrorFormat: (err) => formatUserError(err, "Could not load project tasks."),
@@ -395,9 +457,85 @@ function ProjectDetailContent() {
     }
   }, [rawProjectId, activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, loadProjectTasks, loadProjectRequirements, loadAssignableMembers]);
 
+  const loadExpansionMetadata = useCallback(async (projectIdToLoad: string) => {
+    const [spRes, msRes, lblRes, wfRes, anRes] = await Promise.allSettled([
+      apiClient.listSprints<Sprint[]>(projectIdToLoad),
+      apiClient.listMilestones<Milestone[]>(projectIdToLoad),
+      apiClient.listProjectLabels<ProjectLabel[]>(projectIdToLoad),
+      apiClient.getProjectWorkflow<WorkflowColumn[]>(projectIdToLoad),
+      apiClient.getProjectAnalytics<ProjectAnalytics>(projectIdToLoad),
+    ]);
+    if (activeProjectIdRef.current !== projectIdToLoad) return;
+    if (spRes.status === "fulfilled" && Array.isArray(spRes.value)) setSprints(spRes.value);
+    if (msRes.status === "fulfilled" && Array.isArray(msRes.value)) setMilestones(msRes.value);
+    if (lblRes.status === "fulfilled" && Array.isArray(lblRes.value)) setLabels(lblRes.value);
+    if (wfRes.status === "fulfilled" && Array.isArray(wfRes.value)) setWorkflowColumns(wfRes.value);
+    if (anRes.status === "fulfilled" && anRes.value) setAnalytics(anRes.value);
+  }, []);
+
   useEffect(() => {
     fetchProjectData();
-  }, [fetchProjectData]);
+    if (rawProjectId && !isTenantLoading) {
+      void loadExpansionMetadata(rawProjectId);
+    }
+  }, [fetchProjectData, rawProjectId, isTenantLoading, loadExpansionMetadata]);
+
+  useEffect(() => {
+    if (!rawProjectId || isTenantLoading) return;
+    const controller = new AbortController();
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const streamPath = `/api/v1/projects/${rawProjectId}/events/stream`;
+
+    const connectSse = async () => {
+      try {
+        const res = await fetch(`${apiClient.getBaseUrl()}${streamPath}`, {
+          method: "GET",
+          headers: apiClient.getStreamHeaders(streamPath),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) return;
+        setLiveConnected(true);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            const dataLine = frame
+              .split("\n")
+              .find((line) => line.startsWith("data:"));
+            if (!dataLine) continue;
+            try {
+              const evt = JSON.parse(dataLine.slice(5).trim()) as ProjectBoardEvent;
+              if (evt.eventType && evt.eventType !== "CONNECTED" && evt.eventType !== "HEARTBEAT") {
+                if (refreshTimer) clearTimeout(refreshTimer);
+                refreshTimer = setTimeout(() => {
+                  void loadProjectTasks(rawProjectId);
+                  void loadExpansionMetadata(rawProjectId);
+                }, 300);
+              }
+            } catch {
+              // ignore heartbeat / partial JSON
+            }
+          }
+        }
+      } catch {
+        // aborted or disconnected
+      } finally {
+        setLiveConnected(false);
+      }
+    };
+
+    void connectSse();
+    return () => {
+      controller.abort();
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [rawProjectId, activeWorkspace?.id, isTenantLoading, loadProjectTasks, loadExpansionMetadata]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -647,7 +785,13 @@ function ProjectDetailContent() {
     );
 
     try {
-      await apiClient.patch(`/api/v1/tasks/${taskId}/status`, { status: newStatus });
+      const updated = await apiClient.patch<Task>(`/api/v1/tasks/${taskId}/status`, { status: newStatus });
+      if (updated?.wipWarning) {
+        showNotification(`⚠ ${updated.wipWarning}`);
+      }
+      if (updated?.id) {
+        setTasks((prev) => applyTaskPatchOptimistic(prev, taskId, updated));
+      }
     } catch (err: any) {
       console.error("Failed to update task status on backend:", err);
       setError(formatUserError(err, "Failed to update task status."));
@@ -655,6 +799,110 @@ function ProjectDetailContent() {
       fetchProjectData();
     }
   };
+
+  const handleCardDropOnColumn = async (targetStatus: TaskStatus, insertIndex: number) => {
+    if (!draggingTaskId || !rawProjectId) return;
+    const movedId = draggingTaskId;
+    setDraggingTaskId(null);
+
+    const destColumnTasks = filteredBoardTasks.filter((t) => t.status === targetStatus);
+    const payload = buildReorderPayload(destColumnTasks, movedId, targetStatus, insertIndex);
+    setTasks((prev) => applyTaskPatchOptimistic(prev, movedId, { status: targetStatus }));
+
+    try {
+      const updated = await apiClient.reorderTask<Task>(movedId, payload);
+      setTasks((prev) => applyTaskPatchOptimistic(prev, movedId, updated));
+      if (updated?.wipWarning) {
+        showNotification(`⚠ ${updated.wipWarning}`);
+      }
+      void loadExpansionMetadata(rawProjectId);
+    } catch (err: any) {
+      setError(formatUserError(err, "Failed to reorder card."));
+      void loadProjectTasks(rawProjectId);
+    }
+  };
+
+  const handleBulkUpdate = async (payload: {
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    assigneeId?: string | null;
+    clearAssignee?: boolean;
+    sprintId?: string | null;
+    clearSprint?: boolean;
+  }) => {
+    if (!rawProjectId || selectedTaskIds.length === 0) return;
+    setIsBulkUpdating(true);
+    try {
+      await apiClient.bulkUpdateTasks<Task[]>(rawProjectId, {
+        taskIds: selectedTaskIds,
+        ...payload,
+      });
+      setSelectedTaskIds([]);
+      await loadProjectTasks(rawProjectId);
+      await loadExpansionMetadata(rawProjectId);
+      showNotification(`✓ Updated ${selectedTaskIds.length} items`);
+    } catch (err: unknown) {
+      setError(formatUserError(err, "Bulk update failed."));
+    } finally {
+      setIsBulkUpdating(false);
+    }
+  };
+
+  const handleExportTasks = async (format: "csv" | "json") => {
+    if (!rawProjectId) return;
+    setIsExporting(true);
+    try {
+      const scopedParams: TaskSearchParams = {
+        ...filters,
+        ...(boardScope === "BACKLOG" ? { backlogOnly: true } : boardScope !== "ALL" ? { sprintId: boardScope } : {}),
+      };
+      const blob = await apiClient.exportProjectTasks(
+        rawProjectId,
+        format,
+        buildTaskSearchQuery(scopedParams)
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project?.key || "project"}-tasks.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      setError(formatUserError(err, "Failed to export project tasks."));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const effectiveSearchParams: TaskSearchParams = {
+    ...filters,
+    ...(boardScope === "BACKLOG" ? { backlogOnly: true } : boardScope !== "ALL" ? { sprintId: boardScope } : {}),
+  };
+  const filteredBoardTasks = filterAndSortBoardTasks(tasks, effectiveSearchParams);
+
+  const visibleColumns = React.useMemo(() => {
+    const colMap = new Map(workflowColumns.map((c) => [c.statusKey, c]));
+    const base = COLUMNS.map((c) => {
+      const custom = colMap.get(c.id);
+      return {
+        ...c,
+        label: custom?.displayName || c.label,
+        wipLimit: custom?.wipLimit ?? null,
+      };
+    });
+    const hasBlocked = filteredBoardTasks.some((t) => t.status === "BLOCKED") || colMap.get("BLOCKED")?.wipLimit != null;
+    if (hasBlocked) {
+      const blk = colMap.get("BLOCKED");
+      base.splice(3, 0, {
+        id: "BLOCKED" as TaskStatus,
+        label: blk?.displayName || "Blocked",
+        dotColor: "bg-rose-400",
+        borderColor: "border-rose-500/25",
+        wipLimit: blk?.wipLimit ?? null,
+      });
+    }
+    return base;
+  }, [workflowColumns, filteredBoardTasks]);
 
   if (isLoading) {
     return (
@@ -754,9 +1002,28 @@ function ProjectDetailContent() {
               <span className="text-zinc-500 italic text-xs">No repository linked</span>
             )}
           </div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-            {project?.name || "Project Details"}
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
+              {project?.name || "Project Details"}
+            </h1>
+            {canUserCreateTasks && project && (
+              <button
+                type="button"
+                onClick={() => setShowEditProjectModal(true)}
+                className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                title="Edit or archive project"
+                aria-label="Edit project settings"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {liveConnected && (
+              <Badge variant="success" className="text-[10px]">
+                <Radio className="mr-1 h-2.5 w-2.5 animate-pulse" />
+                LIVE
+              </Badge>
+            )}
+          </div>
           <p className="text-xs text-zinc-400 max-w-2xl">
             {project?.description || "Sprint task execution board linked deterministically to engineering requirements."}
           </p>
@@ -830,6 +1097,60 @@ function ProjectDetailContent() {
         </div>
       )}
 
+      {rawProjectId && (
+        <div className="space-y-3">
+          <SprintManagerPanel
+            sprints={sprints}
+            milestones={milestones}
+            analytics={analytics}
+            activeScope={boardScope}
+            canManage={canUserCreateTasks}
+            onSelectScope={setBoardScope}
+            onCreateSprint={async (data) => {
+              const created = await apiClient.createSprint<Sprint>(rawProjectId, data);
+              setSprints((prev) => [created, ...prev]);
+              showNotification(`✓ Created sprint ${created.name}`);
+            }}
+            onStartSprint={async (sprintId) => {
+              const started = await apiClient.startSprint<Sprint>(sprintId);
+              setSprints((prev) => prev.map((s) => (s.id === sprintId ? started : s)));
+              showNotification(`✓ Started sprint ${started.name}`);
+            }}
+            onCompleteSprint={async (sprintId, nextSprintId) => {
+              const completed = await apiClient.completeSprint<Sprint>(sprintId, nextSprintId);
+              setSprints((prev) => prev.map((s) => (s.id === sprintId ? completed : s)));
+              const rolled = computeSprintRolloverState(tasks, sprintId, nextSprintId);
+              setTasks(rolled.updatedTasks);
+              void loadExpansionMetadata(rawProjectId);
+              showNotification(
+                `✓ Completed sprint (${completed.rolledOverCount ?? rolled.rolledOverCount} unfinished rolled over)`
+              );
+            }}
+            onCreateMilestone={async (data) => {
+              const created = await apiClient.createMilestone<Milestone>(rawProjectId, data);
+              setMilestones((prev) => [...prev, created]);
+              showNotification(`✓ Created milestone ${created.title}`);
+            }}
+          />
+
+          <ProjectFiltersBar
+            filters={filters}
+            labels={labels}
+            members={membersState.members}
+            sprints={sprints}
+            selectedCount={selectedTaskIds.length}
+            isExporting={isExporting}
+            isBulkUpdating={isBulkUpdating}
+            onFiltersChange={setFilters}
+            onResetFilters={() => setFilters({})}
+            onBulkUpdate={handleBulkUpdate}
+            onClearSelection={() => setSelectedTaskIds([])}
+            onExport={handleExportTasks}
+            onOpenWorkflowSettings={() => setShowWorkflowModal(true)}
+          />
+        </div>
+      )}
+
       {/* Discoverable Project-Scoped Requirements List/Drawer (keeps Kanban columns task-only) */}
       {showRequirementsPanel && (
         <div className="rounded-lg border border-[#26262C] bg-[#0E0E11] p-4 space-y-3">
@@ -900,11 +1221,24 @@ function ProjectDetailContent() {
                       <p className="text-[11px] text-zinc-400 line-clamp-1">{req.description}</p>
                     )}
                   </div>
-                  <span className="shrink-0 text-[10px] font-mono text-zinc-400 border border-[#26262C] rounded px-1.5 py-0.5 bg-[#0E0E11]">
-                    {req.linkedTaskCount === 0
-                      ? "0 tasks"
-                      : `${req.linkedTaskCount} task${req.linkedTaskCount === 1 ? "" : "s"}`}
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[10px] font-mono text-zinc-400 border border-[#26262C] rounded px-1.5 py-0.5 bg-[#0E0E11]">
+                      {req.linkedTaskCount === 0
+                        ? "0 tasks"
+                        : `${req.linkedTaskCount} task${req.linkedTaskCount === 1 ? "" : "s"}`}
+                    </span>
+                    {canUserCreateTasks && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingRequirement(req)}
+                        className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                        title="Edit or archive specification"
+                        aria-label={`Edit ${req.identifier}`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -934,14 +1268,22 @@ function ProjectDetailContent() {
           <span>Loading board tasks...</span>
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        {COLUMNS.map((col) => {
-          const colTasks = tasks.filter((t) => t.status === col.id);
+      <div className={`grid grid-cols-1 md:grid-cols-2 ${visibleColumns.length > 4 ? "xl:grid-cols-5" : "xl:grid-cols-4"} gap-3.5`}>
+        {visibleColumns.map((col) => {
+          const colTasks = filteredBoardTasks.filter((t) => t.status === col.id);
+          const wipExceeded = col.wipLimit != null && colTasks.length > col.wipLimit;
 
           return (
             <div
               key={col.id}
-              className={`flex flex-col rounded-lg border ${col.borderColor} bg-[#0E0E11] p-3 min-h-[480px]`}
+              onDragOver={(e) => {
+                if (draggingTaskId) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleCardDropOnColumn(col.id, colTasks.length);
+              }}
+              className={`flex flex-col rounded-lg border ${wipExceeded ? "border-amber-500/50" : col.borderColor} bg-[#0E0E11] p-3 min-h-[480px]`}
             >
               {/* Column Header */}
               <div className="flex items-center justify-between pb-2.5 border-b border-[#1C1C21] mb-3">
@@ -951,41 +1293,126 @@ function ProjectDetailContent() {
                     {col.label}
                   </h3>
                 </div>
-                <span className="flex h-5 min-w-[20px] items-center justify-center rounded bg-[#141418] border border-[#26262C] px-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
-                  {colTasks.length}
+                <span
+                  className={`flex h-5 min-w-[20px] items-center justify-center rounded border px-1.5 text-[11px] font-mono tabular-nums ${
+                    wipExceeded
+                      ? "border-amber-500/40 bg-amber-950/30 text-amber-300"
+                      : "border-[#26262C] bg-[#141418] text-zinc-400"
+                  }`}
+                >
+                  {col.wipLimit != null ? `${colTasks.length}/${col.wipLimit}` : colTasks.length}
                 </span>
               </div>
 
               {/* Task Cards */}
               <div className="flex-1 space-y-2.5">
-                {colTasks.map((task) => (
+                {colTasks.map((task, idx) => (
                   <div
                     key={task.id}
+                    draggable={canUserCreateTasks}
+                    onDragStart={() => setDraggingTaskId(task.id)}
+                    onDragEnd={() => setDraggingTaskId(null)}
+                    onDragOver={(e) => {
+                      if (draggingTaskId) e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleCardDropOnColumn(col.id, idx);
+                    }}
                     className="rounded-md border border-[#1C1C21] bg-[#141418] p-3 hover:border-[#32323A] hover:bg-[#17171C] transition-colors space-y-2"
                   >
                     {/* Header: Key & Priority */}
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-[11px] font-medium text-zinc-400 tabular-nums">
-                        {task.taskKey}
-                      </span>
-                      <Badge
-                        variant={
-                          task.priority === "CRITICAL"
-                            ? "destructive"
-                            : task.priority === "HIGH"
-                            ? "warning"
-                            : "secondary"
-                        }
-                        className="text-[10px] font-mono px-1.5 py-0"
-                      >
-                        {task.priority}
-                      </Badge>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedTaskIds.includes(task.id)}
+                          onChange={(e) =>
+                            setSelectedTaskIds((prev) =>
+                              e.target.checked
+                                ? [...prev, task.id]
+                                : prev.filter((id) => id !== task.id)
+                            )
+                          }
+                          aria-label={`Select ${task.taskKey}`}
+                          className="h-3 w-3 rounded border-[#26262C] bg-[#09090B]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setDrawerTask(task)}
+                          className="font-mono text-[11px] font-medium text-zinc-300 hover:text-white hover:underline tabular-nums cursor-pointer"
+                        >
+                          {task.taskKey}
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {task.taskType && task.taskType !== "TASK" && (
+                          <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
+                            {task.taskType}
+                          </Badge>
+                        )}
+                        <Badge
+                          variant={
+                            task.priority === "CRITICAL"
+                              ? "destructive"
+                              : task.priority === "HIGH"
+                              ? "warning"
+                              : "secondary"
+                          }
+                          className="text-[10px] font-mono px-1.5 py-0"
+                        >
+                          {task.priority}
+                        </Badge>
+                      </div>
                     </div>
 
                     {/* Title */}
-                    <p className="text-xs font-medium text-zinc-100 leading-snug">
+                    <button
+                      type="button"
+                      onClick={() => setDrawerTask(task)}
+                      className="block w-full text-left text-xs font-medium text-zinc-100 leading-snug hover:text-white cursor-pointer"
+                    >
                       {task.title}
-                    </p>
+                    </button>
+
+                    {(task.labels && task.labels.length > 0) || task.storyPoints != null || (task.subtaskTotal ?? 0) > 0 || task.dueDate ? (
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                        {(task.labels || []).map((lbl) => (
+                          <span
+                            key={lbl.id}
+                            className="inline-flex items-center gap-1 rounded border border-[#26262C] bg-[#0E0E11] px-1.5 py-0 text-zinc-300"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: lbl.color || "#64748b" }}
+                            />
+                            {lbl.name}
+                          </span>
+                        ))}
+                        {task.storyPoints != null && (
+                          <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
+                            {task.storyPoints}pt
+                          </span>
+                        )}
+                        {(task.subtaskTotal ?? 0) > 0 && (
+                          <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
+                            {task.subtaskDone ?? 0}/{task.subtaskTotal} sub
+                          </span>
+                        )}
+                        {task.dueDate && (
+                          <span
+                            className={`rounded border px-1 ${
+                              task.status !== "DONE" && Date.parse(task.dueDate) < Date.now()
+                                ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
+                                : "border-[#26262C] bg-[#0E0E11] text-zinc-400"
+                            }`}
+                          >
+                            {task.dueDate.slice(0, 10)}
+                          </span>
+                        )}
+                      </div>
+                    ) : null}
 
                     {/* Requirement Pill */}
                     {task.requirementKey && (
@@ -1383,6 +1810,96 @@ function ProjectDetailContent() {
           </DialogFooter>
         </form>
       </Dialog>
+
+      {rawProjectId && (
+        <TaskDetailDrawer
+          open={Boolean(drawerTask)}
+          task={drawerTask}
+          projectId={rawProjectId}
+          allTasks={tasks}
+          sprints={sprints}
+          milestones={milestones}
+          labels={labels}
+          membersState={membersState}
+          currentUserId={user?.id ?? null}
+          onClose={() => setDrawerTask(null)}
+          onTaskSaved={(updated) => {
+            setTasks((prev) => applyTaskPatchOptimistic(prev, updated.id, updated));
+            setDrawerTask(updated);
+            if (updated.wipWarning) showNotification(`⚠ ${updated.wipWarning}`);
+            else showNotification(`✓ Saved ${updated.taskKey}`);
+          }}
+          onTaskDeleted={(deletedId) => {
+            setTasks((prev) => prev.filter((t) => t.id !== deletedId));
+            setDrawerTask(null);
+            showNotification("✓ Archived work item");
+          }}
+          onSubtaskCreated={(created) => {
+            setTasks((prev) => [...prev, created]);
+            showNotification(`✓ Created sub-item ${created.taskKey}`);
+          }}
+          onLabelCreated={(created) => setLabels((prev) => [...prev, created])}
+          onRetryMembers={() => void loadAssignableMembers(rawProjectId)}
+        />
+      )}
+
+      <WorkflowColumnsModal
+        open={showWorkflowModal}
+        columns={
+          workflowColumns.length > 0
+            ? workflowColumns
+            : COLUMNS.map((c, idx) => ({
+                id: c.id,
+                projectId: rawProjectId || "",
+                statusKey: c.id,
+                displayName: c.label,
+                position: idx,
+                wipLimit: null,
+                isTerminal: c.id === "DONE",
+                currentCount: 0,
+                wipExceeded: false,
+              }))
+        }
+        onOpenChange={setShowWorkflowModal}
+        onSave={async (cols) => {
+          if (!rawProjectId) return;
+          const saved = await apiClient.updateProjectWorkflow<WorkflowColumn[]>(rawProjectId, cols);
+          setWorkflowColumns(saved);
+          showNotification("✓ Updated workflow columns");
+        }}
+      />
+
+      <ProjectEditModal
+        open={showEditProjectModal}
+        project={project}
+        onOpenChange={setShowEditProjectModal}
+        onSave={async (id, data) => {
+          const updated = await apiClient.updateProject<Project>(id, data);
+          setProject(updated);
+          showNotification(`✓ Updated project ${updated.name}`);
+        }}
+        onArchive={async (id) => {
+          await apiClient.deleteProject(id);
+          workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id });
+          router.push("/projects");
+        }}
+      />
+
+      <RequirementEditModal
+        open={Boolean(editingRequirement)}
+        requirement={editingRequirement}
+        onOpenChange={(o) => !o && setEditingRequirement(null)}
+        onSave={async (reqId, data) => {
+          const updated = await apiClient.updateRequirement<Requirement>(reqId, data);
+          setRequirements((prev) => prev.map((r) => (r.id === reqId ? updated : r)));
+          showNotification("✓ Updated specification");
+        }}
+        onDelete={async (reqId) => {
+          await apiClient.deleteRequirement(reqId);
+          setRequirements((prev) => prev.filter((r) => r.id !== reqId));
+          showNotification("✓ Archived specification");
+        }}
+      />
     </div>
   );
 }

@@ -1,11 +1,15 @@
 package com.forgeai.project.application.service;
 
+import com.forgeai.project.application.command.BulkUpdateTasksCommand;
 import com.forgeai.project.application.command.CreateTaskCommand;
 import com.forgeai.project.application.command.LinkCodeArtifactCommand;
 import com.forgeai.project.application.command.AssignTaskCommand;
+import com.forgeai.project.application.command.ReorderTaskCommand;
+import com.forgeai.project.application.command.UpdateTaskCommand;
 import com.forgeai.project.application.command.UpdateTaskStatusCommand;
 import com.forgeai.project.domain.event.CodeLinkedEvent;
 import com.forgeai.project.domain.event.TaskCreatedEvent;
+import com.forgeai.project.domain.event.TaskLifecycleEvent;
 import com.forgeai.project.domain.event.TaskStatusChangedEvent;
 import com.forgeai.project.domain.exception.*;
 import com.forgeai.project.domain.model.*;
@@ -19,6 +23,7 @@ import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataWorkspaceRepository;
 import com.forgeai.project.presentation.dto.AssignableMemberDto;
 import com.forgeai.project.presentation.dto.AssignableMembersResponse;
+import com.forgeai.project.presentation.dto.ProjectBoardEvent;
 import com.forgeai.project.presentation.dto.TaskResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,13 +32,19 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -59,6 +70,27 @@ public class TaskApplicationService {
 
     @Autowired(required = false)
     private com.forgeai.project.infrastructure.client.SourceControlClient sourceControlClient;
+
+    @Autowired(required = false)
+    private ProjectLabelRepository projectLabelRepository;
+
+    @Autowired(required = false)
+    private SprintRepository sprintRepository;
+
+    @Autowired(required = false)
+    private MilestoneRepository milestoneRepository;
+
+    @Autowired(required = false)
+    private AuditService auditService;
+
+    @Autowired(required = false)
+    private TaskActivityService taskActivityService;
+
+    @Autowired(required = false)
+    private ProjectWorkflowApplicationService workflowApplicationService;
+
+    @Autowired(required = false)
+    private ProjectEventStreamService eventStreamService;
 
     public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
         this.identityServiceClient = identityServiceClient;
@@ -110,20 +142,42 @@ public class TaskApplicationService {
         // persisted project scope
         enforceTaskOperationPolicy(project, reporterId, command.assigneeId(), command.assigneeId() != null);
 
+        validateScheduleDates(command.startDate(), command.dueDate());
+        validateSprintForProject(project, command.sprintId());
+        validateMilestoneForProject(project, command.milestoneId());
+        validateParentTaskForProject(project, null, command.parentTaskId());
+        List<ProjectLabel> resolvedLabels = resolveLabels(project.getId(), command.labelIds());
+
         Instant now = Instant.now();
         TaskPriority priority = command.priority() != null ? command.priority() : TaskPriority.MEDIUM;
+        TaskType taskType = command.taskType() != null ? command.taskType() : TaskType.TASK;
+        String boardRank = (command.boardRank() != null && !command.boardRank().isBlank())
+                ? command.boardRank().trim()
+                : LexoRankUtil.DEFAULT_RANK;
+
         Task task = Task.builder()
                 .projectId(project.getId())
                 .workspaceId(project.getWorkspaceId())
                 .organizationId(effectiveOrgId)
                 .requirementId(command.requirementId())
+                .sprintId(command.sprintId())
+                .milestoneId(command.milestoneId())
+                .parentTaskId(command.parentTaskId())
                 .taskKey(command.taskKey().toUpperCase())
                 .title(command.title())
                 .description(command.description())
                 .status(TaskStatus.TODO)
                 .priority(priority)
+                .taskType(taskType)
+                .startDate(command.startDate())
+                .dueDate(command.dueDate())
+                .storyPoints(command.storyPoints())
+                .estimatedHours(command.estimatedHours())
+                .loggedHours(BigDecimal.ZERO)
+                .boardRank(boardRank)
                 .assigneeId(command.assigneeId())
                 .reporterId(reporterId)
+                .labels(resolvedLabels)
                 .version(1)
                 .createdAt(now)
                 .updatedAt(now)
@@ -147,6 +201,12 @@ public class TaskApplicationService {
                 .timestamp(now)
                 .build();
         outboxService.publish(event, "trace-task-" + saved.getId());
+        if (taskActivityService != null) {
+            taskActivityService.recordEntry(saved, reporterId, "TASK_CREATED", null, null, saved.getTaskKey());
+        }
+        publishBoardEvent("TASK_CREATED", saved, reporterId, Map.of("title", saved.getTitle()));
+        recordAudit(effectiveOrgId, saved.getWorkspaceId(), reporterId, "TASK_CREATED", "TASK",
+                saved.getId().toString(), "CREATE", Map.of("taskKey", saved.getTaskKey(), "projectId", projectId.toString()));
 
         log.info("Created task: id={}, key={}, projectId={}", saved.getId(), saved.getTaskKey(), projectId);
         return saved;
@@ -154,11 +214,21 @@ public class TaskApplicationService {
 
     @Transactional
     public Task updateTaskStatus(UUID organizationId, UUID taskId, UpdateTaskStatusCommand command) {
-        return updateTaskStatus(organizationId, taskId, null, command);
+        return updateTaskStatus(organizationId, taskId, null, command, false);
     }
 
     @Transactional
     public Task updateTaskStatus(UUID organizationId, UUID taskId, UUID userId, UpdateTaskStatusCommand command) {
+        return updateTaskStatus(organizationId, taskId, userId, command, false);
+    }
+
+    @Transactional
+    public Task updateTaskStatus(
+            UUID organizationId,
+            UUID taskId,
+            UUID userId,
+            UpdateTaskStatusCommand command,
+            boolean strictWip) {
         if (userId == null) {
             throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update task status");
         }
@@ -180,10 +250,19 @@ public class TaskApplicationService {
                     "Invalid state transition from " + currentStatus + " to " + targetStatus);
         }
 
+        String wipWarning = workflowApplicationService != null
+                ? workflowApplicationService.checkWipLimitOnTransition(project.getId(), currentStatus, targetStatus, strictWip)
+                : null;
+
+        Task beforeSnapshot = taskActivityService != null ? TaskActivityService.snapshot(task) : null;
         task.setStatus(targetStatus);
         task.setUpdatedAt(Instant.now());
 
         Task updated = taskRepository.save(task);
+        updated.setWipWarning(wipWarning);
+        if (taskActivityService != null) {
+            taskActivityService.recordTaskDiffs(beforeSnapshot, updated, userId, "STATUS_CHANGED");
+        }
 
         // Outbox event
         TaskStatusChangedEvent event = TaskStatusChangedEvent.builder()
@@ -198,6 +277,7 @@ public class TaskApplicationService {
                 .timestamp(Instant.now())
                 .build();
         outboxService.publish(event, "trace-task-status-" + updated.getId());
+        publishBoardEvent("TASK_UPDATED", updated, userId, Map.of("oldStatus", currentStatus.name()));
 
         log.info("Updated task status: id={}, from={}, to={}", taskId, currentStatus, targetStatus);
         return updated;
@@ -315,6 +395,604 @@ public class TaskApplicationService {
     }
 
     @Transactional(readOnly = true)
+    public TaskPage searchTasks(UUID organizationId, UUID projectId, UUID userId, TaskSearchCriteria rawCriteria) {
+        Project project = resolveProject(organizationId, projectId, userId);
+        TaskSearchCriteria scoped = TaskSearchCriteria.builder()
+                .projectId(project.getId())
+                .organizationId(project.getOrganizationId())
+                .workspaceId(project.getWorkspaceId())
+                .query(rawCriteria != null ? rawCriteria.query() : null)
+                .status(rawCriteria != null ? rawCriteria.status() : null)
+                .priority(rawCriteria != null ? rawCriteria.priority() : null)
+                .taskType(rawCriteria != null ? rawCriteria.taskType() : null)
+                .assigneeId(rawCriteria != null ? rawCriteria.assigneeId() : null)
+                .labelId(rawCriteria != null ? rawCriteria.labelId() : null)
+                .sprintId(rawCriteria != null ? rawCriteria.sprintId() : null)
+                .backlogOnly(rawCriteria != null ? rawCriteria.backlogOnly() : null)
+                .milestoneId(rawCriteria != null ? rawCriteria.milestoneId() : null)
+                .parentTaskId(rawCriteria != null ? rawCriteria.parentTaskId() : null)
+                .overdue(rawCriteria != null ? rawCriteria.overdue() : null)
+                .sortBy(rawCriteria != null ? rawCriteria.sortBy() : null)
+                .sortDir(rawCriteria != null ? rawCriteria.sortDir() : null)
+                .page(rawCriteria != null ? rawCriteria.page() : null)
+                .size(rawCriteria != null ? rawCriteria.size() : null)
+                .build();
+        return taskRepository.searchTasks(scoped);
+    }
+
+    @Transactional
+    public Task updateTask(UUID organizationId, UUID taskId, UUID userId, UpdateTaskCommand command) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update tasks");
+        }
+        if (command == null) {
+            throw new IllegalArgumentException("UpdateTaskCommand cannot be null");
+        }
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found: id=" + taskId));
+        Project project = resolveProject(organizationId, task.getProjectId(), userId);
+        verifyProjectWriteAccess(project, userId);
+
+        if (command.version() != null && task.getVersion() != null && !command.version().equals(task.getVersion())) {
+            throw new jakarta.persistence.OptimisticLockException(
+                    "Task " + taskId + " has version " + task.getVersion() + ", but command had " + command.version());
+        }
+
+        Task beforeSnapshot = taskActivityService != null ? TaskActivityService.snapshot(task) : null;
+
+        if (command.title() != null) {
+            if (command.title().isBlank()) {
+                throw new IllegalArgumentException("Task title cannot be blank");
+            }
+            task.setTitle(command.title().trim());
+        }
+        if (command.description() != null) {
+            task.setDescription(command.description());
+        }
+        if (command.priority() != null) {
+            task.setPriority(command.priority());
+        }
+        if (command.taskType() != null) {
+            task.setTaskType(command.taskType());
+        }
+
+        TaskStatus previousStatus = task.getStatus();
+        if (command.status() != null && command.status() != previousStatus) {
+            if (!previousStatus.canTransitionTo(command.status())) {
+                throw new InvalidTaskStatusTransitionException(
+                        "Invalid state transition from " + previousStatus + " to " + command.status());
+            }
+            task.setStatus(command.status());
+        }
+
+        if (Boolean.TRUE.equals(command.clearStartDate())) {
+            task.setStartDate(null);
+        } else if (command.startDate() != null) {
+            task.setStartDate(command.startDate());
+        }
+        if (Boolean.TRUE.equals(command.clearDueDate())) {
+            task.setDueDate(null);
+        } else if (command.dueDate() != null) {
+            task.setDueDate(command.dueDate());
+        }
+        validateScheduleDates(task.getStartDate(), task.getDueDate());
+
+        if (Boolean.TRUE.equals(command.clearStoryPoints())) {
+            task.setStoryPoints(null);
+        } else if (command.storyPoints() != null) {
+            task.setStoryPoints(command.storyPoints());
+        }
+        if (Boolean.TRUE.equals(command.clearEstimatedHours())) {
+            task.setEstimatedHours(null);
+        } else if (command.estimatedHours() != null) {
+            task.setEstimatedHours(command.estimatedHours());
+        }
+        if (command.loggedHours() != null) {
+            task.setLoggedHours(command.loggedHours());
+        }
+
+        if (Boolean.TRUE.equals(command.clearRequirement())) {
+            task.setRequirementId(null);
+        } else if (command.requirementId() != null) {
+            validateRequirementForProject(project, command.requirementId());
+            task.setRequirementId(command.requirementId());
+        }
+
+        if (Boolean.TRUE.equals(command.clearSprint())) {
+            task.setSprintId(null);
+        } else if (command.sprintId() != null) {
+            validateSprintForProject(project, command.sprintId());
+            task.setSprintId(command.sprintId());
+        }
+
+        if (Boolean.TRUE.equals(command.clearMilestone())) {
+            task.setMilestoneId(null);
+        } else if (command.milestoneId() != null) {
+            validateMilestoneForProject(project, command.milestoneId());
+            task.setMilestoneId(command.milestoneId());
+        }
+
+        if (Boolean.TRUE.equals(command.clearParentTask())) {
+            task.setParentTaskId(null);
+        } else if (command.parentTaskId() != null) {
+            validateParentTaskForProject(project, task.getId(), command.parentTaskId());
+            task.setParentTaskId(command.parentTaskId());
+        }
+
+        if (Boolean.TRUE.equals(command.clearAssignee())) {
+            if (task.getAssigneeId() != null) {
+                enforceTaskOperationPolicy(project, userId, null, true);
+                task.setAssigneeId(null);
+            }
+        } else if (command.assigneeId() != null && !Objects.equals(command.assigneeId(), task.getAssigneeId())) {
+            enforceTaskOperationPolicy(project, userId, command.assigneeId(), true);
+            task.setAssigneeId(command.assigneeId());
+        }
+
+        if (command.boardRank() != null && !command.boardRank().isBlank()) {
+            task.setBoardRank(command.boardRank().trim());
+        }
+
+        if (command.labelIds() != null) {
+            task.setLabels(resolveLabels(project.getId(), command.labelIds()));
+        }
+
+        Instant now = Instant.now();
+        String wipWarning = (command.status() != null && command.status() != previousStatus && workflowApplicationService != null)
+                ? workflowApplicationService.checkWipLimitOnTransition(project.getId(), previousStatus, command.status(), false)
+                : null;
+        task.setUpdatedAt(now);
+        Task updated = taskRepository.save(task);
+        updated.setWipWarning(wipWarning);
+        if (taskActivityService != null) {
+            taskActivityService.recordTaskDiffs(beforeSnapshot, updated, userId, "FIELD_UPDATED");
+        }
+
+        UUID effectiveOrgId = updated.getOrganizationId() != null
+                ? updated.getOrganizationId()
+                : UUID.fromString("00000000-0000-0000-0000-000000000000");
+
+        if (updated.getStatus() != previousStatus) {
+            outboxService.publish(TaskStatusChangedEvent.builder()
+                    .taskId(updated.getId())
+                    .projectId(updated.getProjectId())
+                    .workspaceId(updated.getWorkspaceId())
+                    .organizationId(effectiveOrgId)
+                    .taskKey(updated.getTaskKey())
+                    .oldStatus(previousStatus)
+                    .newStatus(updated.getStatus())
+                    .timestamp(now)
+                    .build(), "trace-task-status-" + updated.getId());
+        }
+
+        outboxService.publish(TaskLifecycleEvent.builder()
+                .eventType("TASK_UPDATED")
+                .taskId(updated.getId())
+                .projectId(updated.getProjectId())
+                .workspaceId(updated.getWorkspaceId())
+                .organizationId(effectiveOrgId)
+                .taskKey(updated.getTaskKey())
+                .status(updated.getStatus())
+                .priority(updated.getPriority())
+                .boardRank(updated.getBoardRank())
+                .actorId(userId)
+                .timestamp(now)
+                .build(), "trace-task-upd-" + updated.getId());
+        publishBoardEvent("TASK_UPDATED", updated, userId, Map.of("title", updated.getTitle()));
+
+        recordAudit(updated.getOrganizationId(), updated.getWorkspaceId(), userId, "TASK_UPDATED", "TASK",
+                updated.getId().toString(), "UPDATE", Map.of("taskKey", updated.getTaskKey(), "status", updated.getStatus().name()));
+        return updated;
+    }
+
+    @Transactional
+    public void deleteTask(UUID organizationId, UUID taskId, UUID userId) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to delete tasks");
+        }
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found: id=" + taskId));
+        Project project = resolveProject(organizationId, task.getProjectId(), userId);
+        verifyProjectWriteAccess(project, userId);
+
+        Instant now = Instant.now();
+        task.setDeletedAt(now);
+        task.setArchivedAt(now);
+        task.setUpdatedAt(now);
+        Task saved = taskRepository.save(task);
+
+        UUID effectiveOrgId = saved.getOrganizationId() != null
+                ? saved.getOrganizationId()
+                : UUID.fromString("00000000-0000-0000-0000-000000000000");
+
+        outboxService.publish(TaskLifecycleEvent.builder()
+                .eventType("TASK_DELETED")
+                .taskId(saved.getId())
+                .projectId(saved.getProjectId())
+                .workspaceId(saved.getWorkspaceId())
+                .organizationId(effectiveOrgId)
+                .taskKey(saved.getTaskKey())
+                .status(saved.getStatus())
+                .priority(saved.getPriority())
+                .boardRank(saved.getBoardRank())
+                .actorId(userId)
+                .timestamp(now)
+                .build(), "trace-task-del-" + saved.getId());
+
+        recordAudit(saved.getOrganizationId(), saved.getWorkspaceId(), userId, "TASK_DELETED", "TASK",
+                saved.getId().toString(), "DELETE", Map.of("taskKey", saved.getTaskKey(), "deletedAt", now.toString()));
+        if (taskActivityService != null) {
+            taskActivityService.recordEntry(saved, userId, "TASK_DELETED", "deletedAt", null, now.toString());
+        }
+        publishBoardEvent("TASK_DELETED", saved, userId, Map.of());
+    }
+
+    @Transactional
+    public Task reorderTask(UUID organizationId, UUID taskId, UUID userId, ReorderTaskCommand command) {
+        return reorderTask(organizationId, taskId, userId, command, false);
+    }
+
+    @Transactional
+    public Task reorderTask(
+            UUID organizationId,
+            UUID taskId,
+            UUID userId,
+            ReorderTaskCommand command,
+            boolean strictWip) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to reorder tasks");
+        }
+        if (command == null) {
+            throw new IllegalArgumentException("ReorderTaskCommand cannot be null");
+        }
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task not found: id=" + taskId));
+        Project project = resolveProject(organizationId, task.getProjectId(), userId);
+        verifyProjectWriteAccess(project, userId);
+
+        if (command.version() != null && task.getVersion() != null && !command.version().equals(task.getVersion())) {
+            throw new jakarta.persistence.OptimisticLockException(
+                    "Task " + taskId + " has version " + task.getVersion() + ", but command had " + command.version());
+        }
+
+        TaskStatus oldStatus = task.getStatus();
+        TaskStatus targetStatus = command.status() != null ? command.status() : oldStatus;
+        if (!oldStatus.canTransitionTo(targetStatus)) {
+            throw new InvalidTaskStatusTransitionException(
+                    "Invalid state transition from " + oldStatus + " to " + targetStatus);
+        }
+
+        String wipWarning = workflowApplicationService != null
+                ? workflowApplicationService.checkWipLimitOnTransition(project.getId(), oldStatus, targetStatus, strictWip)
+                : null;
+
+        String nextBoardRank;
+        if (command.boardRank() != null && !command.boardRank().isBlank()) {
+            nextBoardRank = command.boardRank().trim();
+        } else if (command.previousTaskId() != null || command.nextTaskId() != null) {
+            List<Task> columnTasks = new ArrayList<>(
+                    project.getOrganizationId() != null
+                            ? taskRepository.findAllByOrganizationIdAndProjectIdAndStatus(project.getOrganizationId(), project.getId(), targetStatus)
+                            : taskRepository.findAllByProjectIdAndStatus(project.getId(), targetStatus)
+            );
+            columnTasks.removeIf(t -> t.getId().equals(taskId));
+
+            Task prevTask = findNeighborOrThrow(columnTasks, command.previousTaskId(), project.getId(), taskId);
+            Task nextTask = findNeighborOrThrow(columnTasks, command.nextTaskId(), project.getId(), taskId);
+
+            String prevRank = prevTask != null ? prevTask.getBoardRank() : null;
+            String nextRank = nextTask != null ? nextTask.getBoardRank() : null;
+            if (prevRank != null && nextRank != null && prevRank.compareTo(nextRank) >= 0) {
+                rebalanceColumnRanks(columnTasks);
+                prevRank = prevTask.getBoardRank();
+                nextRank = nextTask.getBoardRank();
+            }
+            nextBoardRank = LexoRankUtil.between(prevRank, nextRank);
+        } else {
+            List<Task> columnTasks = project.getOrganizationId() != null
+                    ? taskRepository.findAllByOrganizationIdAndProjectIdAndStatus(project.getOrganizationId(), project.getId(), targetStatus)
+                    : taskRepository.findAllByProjectIdAndStatus(project.getId(), targetStatus);
+            String lastRank = columnTasks.stream()
+                    .filter(t -> !t.getId().equals(taskId))
+                    .map(Task::getBoardRank)
+                    .filter(Objects::nonNull)
+                    .reduce((first, second) -> second)
+                    .orElse(null);
+            nextBoardRank = lastRank != null ? LexoRankUtil.after(lastRank) : LexoRankUtil.DEFAULT_RANK;
+        }
+
+        Instant now = Instant.now();
+        Task beforeSnapshot = taskActivityService != null ? TaskActivityService.snapshot(task) : null;
+        task.setStatus(targetStatus);
+        task.setBoardRank(nextBoardRank);
+        task.setUpdatedAt(now);
+        Task updated = taskRepository.save(task);
+        updated.setWipWarning(wipWarning);
+        if (taskActivityService != null) {
+            taskActivityService.recordTaskDiffs(beforeSnapshot, updated, userId, "REORDERED");
+        }
+
+        UUID effectiveOrgId = updated.getOrganizationId() != null
+                ? updated.getOrganizationId()
+                : UUID.fromString("00000000-0000-0000-0000-000000000000");
+
+        if (oldStatus != targetStatus) {
+            outboxService.publish(TaskStatusChangedEvent.builder()
+                    .taskId(updated.getId())
+                    .projectId(updated.getProjectId())
+                    .workspaceId(updated.getWorkspaceId())
+                    .organizationId(effectiveOrgId)
+                    .taskKey(updated.getTaskKey())
+                    .oldStatus(oldStatus)
+                    .newStatus(targetStatus)
+                    .timestamp(now)
+                    .build(), "trace-task-status-" + updated.getId());
+        }
+        outboxService.publish(TaskLifecycleEvent.builder()
+                .eventType("TASK_MOVED")
+                .taskId(updated.getId())
+                .projectId(updated.getProjectId())
+                .workspaceId(updated.getWorkspaceId())
+                .organizationId(effectiveOrgId)
+                .taskKey(updated.getTaskKey())
+                .status(updated.getStatus())
+                .priority(updated.getPriority())
+                .boardRank(updated.getBoardRank())
+                .actorId(userId)
+                .timestamp(now)
+                .build(), "trace-task-move-" + updated.getId());
+        publishBoardEvent("TASK_MOVED", updated, userId, Map.of("boardRank", nextBoardRank));
+
+        recordAudit(updated.getOrganizationId(), updated.getWorkspaceId(), userId, "TASK_MOVED", "TASK",
+                updated.getId().toString(), "REORDER",
+                Map.of("taskKey", updated.getTaskKey(), "fromStatus", oldStatus.name(), "toStatus", targetStatus.name(), "boardRank", nextBoardRank));
+        return updated;
+    }
+
+    @Transactional
+    public List<Task> bulkUpdateTasks(UUID organizationId, UUID projectId, UUID userId, BulkUpdateTasksCommand command) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required for bulk updates");
+        }
+        if (command == null || command.taskIds() == null || command.taskIds().isEmpty()) {
+            throw new IllegalArgumentException("At least one taskId is required");
+        }
+        Project project = resolveProject(organizationId, projectId, userId);
+
+        boolean modifyingAssignee = command.assigneeId() != null || Boolean.TRUE.equals(command.clearAssignee());
+        UUID targetAssigneeId = Boolean.TRUE.equals(command.clearAssignee()) ? null : command.assigneeId();
+        enforceTaskOperationPolicy(project, userId, targetAssigneeId, modifyingAssignee);
+
+        List<UUID> distinctIds = command.taskIds().stream().filter(Objects::nonNull).distinct().toList();
+        List<Task> foundTasks = taskRepository.findAllByIdInAndProjectId(distinctIds, projectId);
+        if (foundTasks.size() != distinctIds.size()) {
+            throw new ResourceNotFoundException("One or more tasks were not found in project " + projectId);
+        }
+
+        boolean modifyingSprint = command.sprintId() != null || Boolean.TRUE.equals(command.clearSprint());
+        UUID targetSprintId = Boolean.TRUE.equals(command.clearSprint()) ? null : command.sprintId();
+        if (targetSprintId != null) {
+            validateSprintForProject(project, targetSprintId);
+        }
+
+        List<ProjectLabel> resolvedLabels = command.labelIds() != null
+                ? resolveLabels(projectId, command.labelIds())
+                : null;
+
+        Instant now = Instant.now();
+        UUID effectiveOrgId = project.getOrganizationId() != null
+                ? project.getOrganizationId()
+                : UUID.fromString("00000000-0000-0000-0000-000000000000");
+
+        List<Task> updatedTasks = new ArrayList<>(foundTasks.size());
+        for (Task task : foundTasks) {
+            Task beforeSnapshot = taskActivityService != null ? TaskActivityService.snapshot(task) : null;
+            TaskStatus oldStatus = task.getStatus();
+            if (command.status() != null && command.status() != oldStatus) {
+                if (!oldStatus.canTransitionTo(command.status())) {
+                    throw new InvalidTaskStatusTransitionException(
+                            "Invalid state transition from " + oldStatus + " to " + command.status() + " for " + task.getTaskKey());
+                }
+                task.setStatus(command.status());
+            }
+            if (command.priority() != null) {
+                task.setPriority(command.priority());
+            }
+            if (modifyingAssignee) {
+                task.setAssigneeId(targetAssigneeId);
+            }
+            if (modifyingSprint) {
+                task.setSprintId(targetSprintId);
+            }
+            if (resolvedLabels != null) {
+                if (Boolean.TRUE.equals(command.replaceLabels()) || task.getLabels() == null) {
+                    task.setLabels(resolvedLabels);
+                } else {
+                    Map<UUID, ProjectLabel> merged = new LinkedHashMap<>();
+                    for (ProjectLabel existingLabel : task.getLabels()) {
+                        merged.put(existingLabel.getId(), existingLabel);
+                    }
+                    for (ProjectLabel newLabel : resolvedLabels) {
+                        merged.put(newLabel.getId(), newLabel);
+                    }
+                    task.setLabels(new ArrayList<>(merged.values()));
+                }
+            }
+            task.setUpdatedAt(now);
+            Task saved = taskRepository.save(task);
+            updatedTasks.add(saved);
+            if (taskActivityService != null) {
+                taskActivityService.recordTaskDiffs(beforeSnapshot, saved, userId, "FIELD_UPDATED");
+            }
+
+            if (saved.getStatus() != oldStatus) {
+                outboxService.publish(TaskStatusChangedEvent.builder()
+                        .taskId(saved.getId())
+                        .projectId(saved.getProjectId())
+                        .workspaceId(saved.getWorkspaceId())
+                        .organizationId(effectiveOrgId)
+                        .taskKey(saved.getTaskKey())
+                        .oldStatus(oldStatus)
+                        .newStatus(saved.getStatus())
+                        .timestamp(now)
+                        .build(), "trace-task-bulk-status-" + saved.getId());
+            }
+            outboxService.publish(TaskLifecycleEvent.builder()
+                    .eventType("TASK_UPDATED")
+                    .taskId(saved.getId())
+                    .projectId(saved.getProjectId())
+                    .workspaceId(saved.getWorkspaceId())
+                    .organizationId(effectiveOrgId)
+                    .taskKey(saved.getTaskKey())
+                    .status(saved.getStatus())
+                    .priority(saved.getPriority())
+                    .boardRank(saved.getBoardRank())
+                    .actorId(userId)
+                    .timestamp(now)
+                    .build(), "trace-task-bulk-" + saved.getId());
+            publishBoardEvent("TASK_UPDATED", saved, userId, Map.of("bulk", true));
+        }
+
+        recordAudit(project.getOrganizationId(), project.getWorkspaceId(), userId, "TASK_BULK_UPDATED", "PROJECT",
+                projectId.toString(), "BULK_UPDATE", Map.of("updatedCount", updatedTasks.size()));
+        return updatedTasks;
+    }
+
+    private Task findNeighborOrThrow(List<Task> columnTasks, UUID neighborId, UUID projectId, UUID movingTaskId) {
+        if (neighborId == null) {
+            return null;
+        }
+        if (neighborId.equals(movingTaskId)) {
+            throw new IllegalArgumentException("Neighbor task cannot be the task being moved");
+        }
+        return columnTasks.stream()
+                .filter(t -> t.getId().equals(neighborId))
+                .findFirst()
+                .orElseGet(() -> taskRepository.findById(neighborId)
+                        .filter(t -> projectId.equals(t.getProjectId()))
+                        .orElseThrow(() -> new ResourceNotFoundException("Neighbor task not found in project: " + neighborId)));
+    }
+
+    private void rebalanceColumnRanks(List<Task> columnTasks) {
+        if (columnTasks == null || columnTasks.isEmpty()) {
+            return;
+        }
+        String cursor = "4";
+        for (Task colTask : columnTasks) {
+            cursor = LexoRankUtil.after(cursor);
+            colTask.setBoardRank(cursor);
+            taskRepository.save(colTask);
+        }
+    }
+
+    private void validateScheduleDates(Instant startDate, Instant dueDate) {
+        if (startDate != null && dueDate != null && dueDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("Due date cannot be before start date");
+        }
+    }
+
+    private List<ProjectLabel> resolveLabels(UUID projectId, List<UUID> labelIds) {
+        if (labelIds == null) {
+            return null;
+        }
+        List<UUID> distinct = labelIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return List.of();
+        }
+        if (projectLabelRepository == null) {
+            return List.of();
+        }
+        List<ProjectLabel> found = projectLabelRepository.findAllByProjectIdAndIdIn(projectId, distinct);
+        if (found.size() != distinct.size()) {
+            throw new ResourceNotFoundException("One or more labels were not found in project " + projectId);
+        }
+        return found;
+    }
+
+    private void validateRequirementForProject(Project project, UUID requirementId) {
+        Requirement req = project.getOrganizationId() != null
+                ? requirementRepository.findByIdAndOrganizationId(requirementId, project.getOrganizationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + requirementId))
+                : requirementRepository.findById(requirementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + requirementId));
+        if (!req.getProjectId().equals(project.getId())) {
+            throw new IllegalArgumentException("Requirement does not belong to project " + project.getId());
+        }
+    }
+
+    private void validateSprintForProject(Project project, UUID sprintId) {
+        if (sprintId == null || sprintRepository == null) {
+            return;
+        }
+        Sprint sprint = sprintRepository.findById(sprintId)
+                .filter(s -> s.getProjectId().equals(project.getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Sprint not found in project: id=" + sprintId));
+        if (sprint.getStatus() == SprintStatus.COMPLETED) {
+            throw new ResourceConflictException("Cannot assign tasks to an already completed sprint");
+        }
+    }
+
+    private void validateMilestoneForProject(Project project, UUID milestoneId) {
+        if (milestoneId == null || milestoneRepository == null) {
+            return;
+        }
+        milestoneRepository.findById(milestoneId)
+                .filter(m -> m.getProjectId().equals(project.getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Milestone not found in project: id=" + milestoneId));
+    }
+
+    private void validateParentTaskForProject(Project project, UUID currentTaskId, UUID parentTaskId) {
+        if (parentTaskId == null) {
+            return;
+        }
+        if (currentTaskId != null && currentTaskId.equals(parentTaskId)) {
+            throw new IllegalArgumentException("A task cannot be its own parent");
+        }
+        Task parent = taskRepository.findById(parentTaskId)
+                .filter(t -> project.getId().equals(t.getProjectId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Parent task not found in project: id=" + parentTaskId));
+        if (currentTaskId == null) {
+            return;
+        }
+        Set<UUID> visited = new LinkedHashSet<>();
+        visited.add(currentTaskId);
+        UUID cursor = parent.getId();
+        while (cursor != null) {
+            if (!visited.add(cursor)) {
+                throw new ResourceConflictException("Assigning parent task would create a circular subtask hierarchy");
+            }
+            Optional<Task> ancestor = cursor.equals(parent.getId())
+                    ? Optional.of(parent)
+                    : taskRepository.findById(cursor);
+            cursor = ancestor.map(Task::getParentTaskId).orElse(null);
+        }
+    }
+
+    private void recordAudit(
+            UUID organizationId,
+            UUID workspaceId,
+            UUID actorId,
+            String eventType,
+            String entityType,
+            String entityId,
+            String action,
+            Map<String, Object> metadata) {
+        if (auditService != null) {
+            auditService.recordEvent(
+                    organizationId,
+                    workspaceId,
+                    actorId != null ? actorId.toString() : null,
+                    eventType,
+                    entityType,
+                    entityId,
+                    action,
+                    "SUCCESS",
+                    metadata
+            );
+        }
+    }
+
+    @Transactional(readOnly = true)
     public List<CodeLink> getCodeLinksForTask(UUID organizationId, UUID taskId) {
         return getCodeLinksForTask(organizationId, taskId, null);
     }
@@ -383,9 +1061,15 @@ public class TaskApplicationService {
         UUID targetAssigneeId = command != null ? command.assigneeId() : null;
         enforceTaskOperationPolicy(project, actorUserId, targetAssigneeId, true);
 
+        Task beforeSnapshot = taskActivityService != null ? TaskActivityService.snapshot(existing) : null;
         existing.setAssigneeId(targetAssigneeId);
         existing.setUpdatedAt(Instant.now());
-        return taskRepository.save(existing);
+        Task saved = taskRepository.save(existing);
+        if (taskActivityService != null) {
+            taskActivityService.recordTaskDiffs(beforeSnapshot, saved, actorUserId, "ASSIGNED");
+        }
+        publishBoardEvent("TASK_UPDATED", saved, actorUserId, Map.of());
+        return saved;
     }
 
     @Transactional
@@ -463,18 +1147,21 @@ public class TaskApplicationService {
                 members);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public TaskResponse toTaskResponse(Task task) {
         return toTaskResponse(task, null, null, null);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public TaskResponse toTaskResponse(Task task, String requirementKey, Integer linkedPrNumber, String branchName) {
         if (task == null) {
             return null;
         }
         String assigneeName = resolveAssigneeDisplayName(task.getAssigneeId());
-        return TaskResponse.from(task, requirementKey, linkedPrNumber, branchName, assigneeName, null);
+        TaskRepository.SubtaskCount counts = resolveSingleSubtaskCount(task);
+        return TaskResponse.from(
+                task, requirementKey, linkedPrNumber, branchName, assigneeName, null,
+                task.getWipWarning(), counts.total(), counts.done());
     }
 
     public TaskResponse toTaskResponse(
@@ -483,6 +1170,20 @@ public class TaskApplicationService {
             Integer linkedPrNumber,
             String branchName,
             String preResolvedAssigneeName) {
+        TaskRepository.SubtaskCount counts = resolveSingleSubtaskCount(task);
+        return toTaskResponse(
+                task, requirementKey, linkedPrNumber, branchName, preResolvedAssigneeName,
+                counts.total(), counts.done());
+    }
+
+    public TaskResponse toTaskResponse(
+            Task task,
+            String requirementKey,
+            Integer linkedPrNumber,
+            String branchName,
+            String preResolvedAssigneeName,
+            Integer subtaskTotal,
+            Integer subtaskDone) {
         if (task == null) {
             return null;
         }
@@ -490,7 +1191,141 @@ public class TaskApplicationService {
         if (assigneeName == null && task.getAssigneeId() != null) {
             assigneeName = resolveAssigneeDisplayName(task.getAssigneeId());
         }
-        return TaskResponse.from(task, requirementKey, linkedPrNumber, branchName, assigneeName, null);
+        return TaskResponse.from(
+                task, requirementKey, linkedPrNumber, branchName, assigneeName, null,
+                task.getWipWarning(), subtaskTotal, subtaskDone);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TaskResponse> buildTaskResponses(
+            UUID projectId,
+            UUID orgId,
+            List<Task> tasks,
+            boolean fullProjectTaskListLoaded) {
+        Map<UUID, String> reqKeyMap = new HashMap<>();
+        if (requirementRepository != null) {
+            try {
+                List<Requirement> reqs = orgId != null
+                        ? requirementRepository.findAllByOrganizationIdAndProjectId(orgId, projectId)
+                        : requirementRepository.findAllByProjectId(projectId);
+                if (reqs != null) {
+                    for (Requirement r : reqs) {
+                        reqKeyMap.put(r.getId(), r.getIdentifier());
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("Optional lookup skipped: {}", ex.getMessage());
+            }
+        }
+
+        Map<UUID, List<CodeLink>> codeLinksByTaskId = new HashMap<>();
+        if (codeLinkRepository != null && !tasks.isEmpty()) {
+            try {
+                List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
+                List<CodeLink> allLinks = orgId != null
+                        ? codeLinkRepository.findAllByOrganizationIdAndTaskIdIn(orgId, taskIds)
+                        : codeLinkRepository.findAllByTaskIdIn(taskIds);
+                if (allLinks != null) {
+                    for (CodeLink link : allLinks) {
+                        codeLinksByTaskId
+                                .computeIfAbsent(link.getTaskId(), ignored -> new ArrayList<>())
+                                .add(link);
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("Optional batched code link lookup skipped: {}", ex.getMessage());
+            }
+        }
+
+        List<UUID> assigneeIds = tasks.stream()
+                .map(Task::getAssigneeId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, String> assigneeNamesById = resolveAssigneeDisplayNames(assigneeIds);
+
+        Map<UUID, TaskRepository.SubtaskCount> subtaskCounts = new HashMap<>();
+        if (fullProjectTaskListLoaded) {
+            Map<UUID, int[]> acc = new HashMap<>();
+            for (Task t : tasks) {
+                if (t.getParentTaskId() != null) {
+                    int[] pair = acc.computeIfAbsent(t.getParentTaskId(), ignored -> new int[2]);
+                    pair[0]++;
+                    if (t.getStatus() == TaskStatus.DONE) {
+                        pair[1]++;
+                    }
+                }
+            }
+            for (Map.Entry<UUID, int[]> entry : acc.entrySet()) {
+                subtaskCounts.put(entry.getKey(),
+                        new TaskRepository.SubtaskCount(entry.getValue()[0], entry.getValue()[1]));
+            }
+        } else if (!tasks.isEmpty()) {
+            List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
+            subtaskCounts.putAll(getSubtaskCountsForTasks(projectId, taskIds));
+        }
+
+        return tasks.stream()
+                .map(t -> {
+                    String reqKey = t.getRequirementId() != null ? reqKeyMap.get(t.getRequirementId()) : null;
+                    String branchName = null;
+                    Integer linkedPrNumber = null;
+
+                    List<CodeLink> links = codeLinksByTaskId.getOrDefault(t.getId(), List.of());
+                    for (CodeLink link : links) {
+                        if (link.getLinkType() == CodeLinkType.BRANCH && link.getExternalRef() != null) {
+                            branchName = link.getExternalRef();
+                        } else if (link.getLinkType() == CodeLinkType.PULL_REQUEST && link.getExternalRef() != null) {
+                            String ref = link.getExternalRef();
+                            String digits = ref.replaceAll("[^0-9]", "");
+                            if (!digits.isBlank()) {
+                                try {
+                                    linkedPrNumber = Integer.parseInt(digits);
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
+                        }
+                    }
+
+                    String assigneeName = t.getAssigneeId() != null ? assigneeNamesById.get(t.getAssigneeId()) : null;
+                    TaskRepository.SubtaskCount count = subtaskCounts.getOrDefault(
+                            t.getId(), new TaskRepository.SubtaskCount(0, 0));
+                    return toTaskResponse(
+                            t, reqKey, linkedPrNumber, branchName, assigneeName, count.total(), count.done());
+                })
+                .collect(Collectors.toList());
+    }
+
+    private void publishBoardEvent(String eventType, Task task, UUID actorId, Map<String, Object> payload) {
+        if (eventStreamService != null && task != null) {
+            eventStreamService.publish(new ProjectBoardEvent(
+                    eventType,
+                    task.getProjectId(),
+                    task.getId(),
+                    task.getTaskKey(),
+                    task.getStatus() != null ? task.getStatus().name() : null,
+                    actorId,
+                    payload != null ? payload : Map.of(),
+                    Instant.now()
+            ));
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, TaskRepository.SubtaskCount> getSubtaskCountsForTasks(UUID projectId, Collection<UUID> taskIds) {
+        if (projectId == null || taskIds == null || taskIds.isEmpty()) {
+            return Map.of();
+        }
+        return taskRepository.findSubtaskCountsByParentIds(projectId, taskIds);
+    }
+
+    private TaskRepository.SubtaskCount resolveSingleSubtaskCount(Task task) {
+        if (task == null || task.getId() == null || task.getProjectId() == null) {
+            return new TaskRepository.SubtaskCount(0, 0);
+        }
+        Map<UUID, TaskRepository.SubtaskCount> map =
+                taskRepository.findSubtaskCountsByParentIds(task.getProjectId(), List.of(task.getId()));
+        return map.getOrDefault(task.getId(), new TaskRepository.SubtaskCount(0, 0));
     }
 
     @Transactional(readOnly = true)

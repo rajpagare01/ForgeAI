@@ -2,10 +2,14 @@ package com.forgeai.project.infrastructure.persistence.entity;
 
 import com.forgeai.project.domain.model.TaskPriority;
 import com.forgeai.project.domain.model.TaskStatus;
+import com.forgeai.project.domain.model.TaskType;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Entity
@@ -35,6 +39,15 @@ public class TaskJpaEntity {
     @Column(name = "requirement_id")
     private UUID requirementId;
 
+    @Column(name = "sprint_id")
+    private UUID sprintId;
+
+    @Column(name = "milestone_id")
+    private UUID milestoneId;
+
+    @Column(name = "parent_task_id")
+    private UUID parentTaskId;
+
     @Column(name = "task_key", nullable = false, length = 32)
     private String taskKey;
 
@@ -54,6 +67,31 @@ public class TaskJpaEntity {
     @Builder.Default
     private TaskPriority priority = TaskPriority.MEDIUM;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "task_type", nullable = false, length = 24)
+    @Builder.Default
+    private TaskType taskType = TaskType.TASK;
+
+    @Column(name = "start_date")
+    private Instant startDate;
+
+    @Column(name = "due_date")
+    private Instant dueDate;
+
+    @Column(name = "story_points")
+    private Integer storyPoints;
+
+    @Column(name = "estimated_hours", precision = 6, scale = 2)
+    private BigDecimal estimatedHours;
+
+    @Column(name = "logged_hours", nullable = false, precision = 6, scale = 2)
+    @Builder.Default
+    private BigDecimal loggedHours = BigDecimal.ZERO;
+
+    @Column(name = "board_rank", nullable = false, length = 64)
+    @Builder.Default
+    private String boardRank = "m";
+
     @Column(name = "assignee_id")
     private UUID assigneeId;
 
@@ -64,6 +102,21 @@ public class TaskJpaEntity {
     @Column(name = "version", nullable = false)
     @Builder.Default
     private Integer version = 1;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(
+            name = "task_labels",
+            joinColumns = @JoinColumn(name = "task_id"),
+            inverseJoinColumns = @JoinColumn(name = "label_id")
+    )
+    @Builder.Default
+    private Set<ProjectLabelJpaEntity> labels = new LinkedHashSet<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default

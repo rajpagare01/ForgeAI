@@ -28,6 +28,11 @@ spring:
     baseline-on-migrate: false
     validate-on-migrate: true
 
+  servlet:
+    multipart:
+      max-file-size: 12MB
+      max-request-size: 15MB
+
   rabbitmq:
     host: ${SPRING_RABBITMQ_HOST:${RABBITMQ_HOST:localhost}}
     port: ${SPRING_RABBITMQ_PORT:${RABBITMQ_PORT:5672}}
@@ -78,6 +83,8 @@ services:
     url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
 
 forgeai:
+  attachments:
+    storage-dir: ${FORGEAI_ATTACHMENTS_DIR:${java.io.tmpdir}/forgeai-attachments}
   rabbitmq:
     enabled: ${FORGEAI_RABBITMQ_ENABLED:true}
     exchange: forgeai.events.exchange

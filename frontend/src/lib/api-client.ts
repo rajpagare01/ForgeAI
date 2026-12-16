@@ -298,22 +298,71 @@ class ApiClient {
     }
   }
 
-  public async request<T = unknown>(
+  public async requestRaw(
     endpoint: string,
     options: RequestOptions = {}
-  ): Promise<T> {
+  ): Promise<Response> {
     const url = endpoint.startsWith("http")
       ? endpoint
       : `${this.baseUrl}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
 
+    const headers = this.prepareRequestHeaders(endpoint, options);
+
+    let response: Response;
+    try {
+      response = await fetch(url, { ...options, headers });
+    } catch (networkError: any) {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn(`Gateway fetch failed for ${url}:`, networkError);
+      }
+      const netErr: ApiError = new Error(networkError?.message || "Unable to reach the ForgeAI server. Please check your connection and try again.") as ApiError;
+      netErr.status = 0;
+      netErr.isNetworkError = true;
+      throw netErr;
+    }
+
+    if (response.status === 401 && !options.skipAuth && !options._retry) {
+      const newToken = await this.tryRefreshToken();
+      if (newToken) {
+        headers.set("Authorization", `Bearer ${newToken}`);
+        return this.requestRaw(endpoint, { ...options, headers, _retry: true });
+      }
+      throw new Error("Session expired. Please log in again.");
+    }
+
+    if (!response.ok) {
+      let errorData: any = null;
+      try {
+        errorData = await response.json();
+      } catch {
+        // fallback to statusText
+      }
+      if (process.env.NODE_ENV !== "production" && errorData) {
+        console.warn(`[ApiClient] Request to ${endpoint} failed (${response.status}):`, errorData);
+      }
+      const rawErrorMessage =
+        errorData?.detail || errorData?.message || errorData?.error || response.statusText || "";
+      const safeMessage = sanitizeUserFacingError(
+        response.status,
+        typeof rawErrorMessage === "string" ? rawErrorMessage : ""
+      );
+      const apiError: ApiError = new Error(safeMessage) as ApiError;
+      apiError.status = response.status;
+      apiError.statusText = response.statusText;
+      apiError.data = errorData;
+      apiError.details = errorData;
+      throw apiError;
+    }
+
+    return response;
+  }
+
+  private prepareRequestHeaders(endpoint: string, options: RequestOptions = {}): Headers {
     const headers = new Headers(options.headers || {});
 
-    // Default Content-Type if JSON payload
     if (!headers.has("Content-Type") && options.body && typeof options.body === "string") {
       headers.set("Content-Type", "application/json");
     }
-
-    // 1. Correlation & Traceability Headers
     if (!headers.has("X-Correlation-Id")) {
       headers.set("X-Correlation-Id", generateCorrelationId());
     }
@@ -321,8 +370,6 @@ class ApiClient {
       headers.set("traceparent", generateTraceparent());
     }
 
-    // 2. Multi-Tenant Scoping Header
-    // Do not attach X-Org-Id to user-scoped Identity routes (/api/v1/organizations, /api/v1/auth, /api/v1/users, etc.)
     let path = endpoint;
     if (endpoint.startsWith("http")) {
       try {
@@ -364,63 +411,24 @@ class ApiClient {
       }
     }
 
-
-    // 3. JWT Bearer Token Injection
     if (!options.skipAuth) {
       const token = this.getAccessToken();
       if (token && !headers.has("Authorization")) {
         headers.set("Authorization", `Bearer ${token}`);
       }
     }
+    return headers;
+  }
 
-    let response: Response;
-    try {
-      response = await fetch(url, { ...options, headers });
-    } catch (networkError: any) {
-      if (process.env.NODE_ENV !== "production") {
-        console.warn(`Gateway fetch failed for ${url}:`, networkError);
-      }
-      const netErr: ApiError = new Error(networkError?.message || "Unable to reach the ForgeAI server. Please check your connection and try again.") as ApiError;
-      netErr.status = 0;
-      netErr.isNetworkError = true;
-      throw netErr;
-    }
+  public getStreamHeaders(endpoint: string): Headers {
+    return this.prepareRequestHeaders(endpoint, {});
+  }
 
-    // 4. Automatic 401 Interception & Refresh Rotation (One Retry Guaranteed)
-    if (response.status === 401 && !options.skipAuth && !options._retry) {
-      const newToken = await this.tryRefreshToken();
-      if (newToken) {
-        headers.set("Authorization", `Bearer ${newToken}`);
-        return this.request<T>(endpoint, { ...options, headers, _retry: true });
-      } else {
-        const sessionErr = new Error("Session expired. Please log in again.");
-        throw sessionErr;
-      }
-    }
-
-    if (!response.ok) {
-      let errorData: any = null;
-      try {
-        errorData = await response.json();
-      } catch {
-        // fallback to statusText
-      }
-      if (process.env.NODE_ENV !== "production" && errorData) {
-        console.warn(`[ApiClient] Request to ${endpoint} failed (${response.status}):`, errorData);
-      }
-      const rawErrorMessage =
-        errorData?.detail || errorData?.message || errorData?.error || response.statusText || "";
-      const safeMessage = sanitizeUserFacingError(
-        response.status,
-        typeof rawErrorMessage === "string" ? rawErrorMessage : ""
-      );
-      const apiError: ApiError = new Error(safeMessage) as ApiError;
-      apiError.status = response.status;
-      apiError.statusText = response.statusText;
-      apiError.data = errorData;
-      apiError.details = errorData;
-      throw apiError;
-    }
+  public async request<T = unknown>(
+    endpoint: string,
+    options: RequestOptions = {}
+  ): Promise<T> {
+    const response = await this.requestRaw(endpoint, options);
 
     // Check for empty body / 204
     if (response.status === 204) {
@@ -547,6 +555,189 @@ class ApiClient {
 
   public listOrganizationRoles<T = unknown>(organizationId: string): Promise<T> {
     return this.get<T>(`/api/v1/organizations/${organizationId}/roles`);
+  }
+
+  public updateProject<T = unknown>(projectId: string, data: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/projects/${projectId}`, data);
+  }
+
+  public deleteProject<T = unknown>(projectId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/projects/${projectId}`);
+  }
+
+  public updateRequirement<T = unknown>(requirementId: string, data: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/requirements/${requirementId}`, data);
+  }
+
+  public deleteRequirement<T = unknown>(requirementId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/requirements/${requirementId}`);
+  }
+
+  public async searchProjectTasks<T = unknown>(
+    projectId: string,
+    queryString = ""
+  ): Promise<{ items: T[]; totalCount: number; page: number; size: number; totalPages: number }> {
+    const suffix = queryString ? `?${queryString}` : "";
+    const response = await this.requestRaw(`/api/v1/projects/${projectId}/tasks${suffix}`, { method: "GET" });
+    const items = (await response.json()) as T[];
+    return {
+      items: Array.isArray(items) ? items : [],
+      totalCount: Number(response.headers.get("X-Total-Count") || items.length || 0),
+      page: Number(response.headers.get("X-Page") || 0),
+      size: Number(response.headers.get("X-Page-Size") || items.length || 0),
+      totalPages: Number(response.headers.get("X-Total-Pages") || (items.length ? 1 : 0)),
+    };
+  }
+
+  public updateTask<T = unknown>(taskId: string, data: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/tasks/${taskId}`, data);
+  }
+
+  public deleteTask<T = unknown>(taskId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/tasks/${taskId}`);
+  }
+
+  public reorderTask<T = unknown>(taskId: string, data: unknown, strictWip = false): Promise<T> {
+    const suffix = strictWip ? "?strictWip=true" : "";
+    return this.patch<T>(`/api/v1/tasks/${taskId}/reorder${suffix}`, data);
+  }
+
+  public bulkUpdateTasks<T = unknown>(projectId: string, data: unknown): Promise<T> {
+    return this.post<T>(`/api/v1/projects/${projectId}/tasks/bulk`, data);
+  }
+
+  public listProjectLabels<T = unknown>(projectId: string): Promise<T> {
+    return this.get<T>(`/api/v1/projects/${projectId}/labels`);
+  }
+
+  public createProjectLabel<T = unknown>(projectId: string, data: { name: string; color?: string }): Promise<T> {
+    return this.post<T>(`/api/v1/projects/${projectId}/labels`, data);
+  }
+
+  public deleteProjectLabel<T = unknown>(projectId: string, labelId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/projects/${projectId}/labels/${labelId}`);
+  }
+
+  public listSprints<T = unknown>(projectId: string): Promise<T> {
+    return this.get<T>(`/api/v1/projects/${projectId}/sprints`);
+  }
+
+  public createSprint<T = unknown>(projectId: string, data: unknown): Promise<T> {
+    return this.post<T>(`/api/v1/projects/${projectId}/sprints`, data);
+  }
+
+  public startSprint<T = unknown>(sprintId: string): Promise<T> {
+    return this.post<T>(`/api/v1/sprints/${sprintId}/start`, {});
+  }
+
+  public completeSprint<T = unknown>(sprintId: string, nextSprintId?: string | null): Promise<T> {
+    return this.post<T>(`/api/v1/sprints/${sprintId}/complete`, nextSprintId ? { nextSprintId } : {});
+  }
+
+  public listMilestones<T = unknown>(projectId: string): Promise<T> {
+    return this.get<T>(`/api/v1/projects/${projectId}/milestones`);
+  }
+
+  public createMilestone<T = unknown>(projectId: string, data: unknown): Promise<T> {
+    return this.post<T>(`/api/v1/projects/${projectId}/milestones`, data);
+  }
+
+  public updateMilestone<T = unknown>(milestoneId: string, data: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/milestones/${milestoneId}`, data);
+  }
+
+  public listTaskDependencies<T = unknown>(taskId: string): Promise<T> {
+    return this.get<T>(`/api/v1/tasks/${taskId}/dependencies`);
+  }
+
+  public addTaskDependency<T = unknown>(taskId: string, targetTaskId: string, dependencyType: string): Promise<T> {
+    return this.post<T>(`/api/v1/tasks/${taskId}/dependencies`, { targetTaskId, dependencyType });
+  }
+
+  public deleteTaskDependency<T = unknown>(taskId: string, dependencyId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/tasks/${taskId}/dependencies/${dependencyId}`);
+  }
+
+  public listTaskComments<T = unknown>(taskId: string): Promise<T> {
+    return this.get<T>(`/api/v1/tasks/${taskId}/comments`);
+  }
+
+  public addTaskComment<T = unknown>(taskId: string, body: string): Promise<T> {
+    return this.post<T>(`/api/v1/tasks/${taskId}/comments`, { body });
+  }
+
+  public updateTaskComment<T = unknown>(taskId: string, commentId: string, body: string): Promise<T> {
+    return this.patch<T>(`/api/v1/tasks/${taskId}/comments/${commentId}`, { body });
+  }
+
+  public deleteTaskComment<T = unknown>(taskId: string, commentId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/tasks/${taskId}/comments/${commentId}`);
+  }
+
+  public listTaskWatchers<T = unknown>(taskId: string): Promise<T> {
+    return this.get<T>(`/api/v1/tasks/${taskId}/watchers`);
+  }
+
+  public addTaskWatcher<T = unknown>(taskId: string, userId?: string): Promise<T> {
+    return this.post<T>(`/api/v1/tasks/${taskId}/watchers`, userId ? { userId } : {});
+  }
+
+  public removeSelfTaskWatcher<T = unknown>(taskId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/tasks/${taskId}/watchers/me`);
+  }
+
+  public listTaskActivity<T = unknown>(taskId: string): Promise<T> {
+    return this.get<T>(`/api/v1/tasks/${taskId}/activity`);
+  }
+
+  public listTaskAttachments<T = unknown>(taskId: string): Promise<T> {
+    return this.get<T>(`/api/v1/tasks/${taskId}/attachments`);
+  }
+
+  public async uploadTaskAttachment<T = unknown>(taskId: string, file: File): Promise<T> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await this.requestRaw(`/api/v1/tasks/${taskId}/attachments`, {
+      method: "POST",
+      body: formData,
+    });
+    return (await res.json()) as T;
+  }
+
+  public async downloadTaskAttachment(taskId: string, attachmentId: string): Promise<Blob> {
+    const res = await this.requestRaw(`/api/v1/tasks/${taskId}/attachments/${attachmentId}/download`, {
+      method: "GET",
+    });
+    return res.blob();
+  }
+
+  public deleteTaskAttachment<T = unknown>(taskId: string, attachmentId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/tasks/${taskId}/attachments/${attachmentId}`);
+  }
+
+  public getProjectWorkflow<T = unknown>(projectId: string): Promise<T> {
+    return this.get<T>(`/api/v1/projects/${projectId}/workflow`);
+  }
+
+  public updateProjectWorkflow<T = unknown>(projectId: string, columns: unknown[]): Promise<T> {
+    return this.put<T>(`/api/v1/projects/${projectId}/workflow`, { columns });
+  }
+
+  public getProjectAnalytics<T = unknown>(projectId: string): Promise<T> {
+    return this.get<T>(`/api/v1/projects/${projectId}/analytics`);
+  }
+
+  public async exportProjectTasks(
+    projectId: string,
+    format: "csv" | "json",
+    queryString = ""
+  ): Promise<Blob> {
+    const params = new URLSearchParams(queryString);
+    params.set("format", format);
+    const res = await this.requestRaw(`/api/v1/projects/${projectId}/tasks/export?${params.toString()}`, {
+      method: "GET",
+    });
+    return res.blob();
   }
 
   public getBaseUrl(): string {

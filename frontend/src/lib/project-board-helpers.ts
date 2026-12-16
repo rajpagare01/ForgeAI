@@ -3,6 +3,8 @@ import type {
   AssignableMembersResponse,
   Project,
   Task,
+  TaskSearchParams,
+  TaskStatus,
 } from "@/types";
 
 import { generateClientIdempotencyKey } from "@/lib/sprint-planner-helpers";
@@ -439,4 +441,121 @@ export function resolveBoardRequirementSelectionAfterRefresh(
     return String(reqs[0].id);
   }
   return "";
+}
+
+export function buildTaskSearchQuery(params: TaskSearchParams = {}): string {
+  const qs = new URLSearchParams();
+  if (params.q && params.q.trim()) qs.set("q", params.q.trim());
+  if (params.status) qs.set("status", params.status);
+  if (params.priority) qs.set("priority", params.priority);
+  if (params.taskType) qs.set("taskType", params.taskType);
+  if (params.assigneeId) qs.set("assigneeId", params.assigneeId);
+  if (params.labelId) qs.set("labelId", params.labelId);
+  if (params.backlogOnly) {
+    qs.set("backlogOnly", "true");
+  } else if (params.sprintId) {
+    qs.set("sprintId", params.sprintId);
+  }
+  if (params.milestoneId) qs.set("milestoneId", params.milestoneId);
+  if (params.parentTaskId) qs.set("parentTaskId", params.parentTaskId);
+  if (params.overdue) qs.set("overdue", "true");
+  if (params.sortBy) qs.set("sortBy", params.sortBy);
+  if (params.sortDir) qs.set("sortDir", params.sortDir);
+  if (typeof params.page === "number") qs.set("page", String(params.page));
+  if (typeof params.size === "number") qs.set("size", String(params.size));
+  return qs.toString();
+}
+
+export function filterAndSortBoardTasks(
+  tasks: Task[],
+  filters: TaskSearchParams = {},
+  nowMs: number = Date.now()
+): Task[] {
+  const q = filters.q?.trim().toLowerCase() || "";
+  const filtered = (Array.isArray(tasks) ? tasks : []).filter((task) => {
+    if (q) {
+      const hay = `${task.taskKey || ""} ${task.title || ""} ${task.description || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (filters.status && task.status !== filters.status) return false;
+    if (filters.priority && task.priority !== filters.priority) return false;
+    if (filters.taskType && (task.taskType || "TASK") !== filters.taskType) return false;
+    if (filters.assigneeId && task.assigneeId !== filters.assigneeId) return false;
+    if (filters.labelId && !(task.labels || []).some((l) => l.id === filters.labelId)) return false;
+    if (filters.backlogOnly) {
+      if (task.sprintId) return false;
+    } else if (filters.sprintId && task.sprintId !== filters.sprintId) {
+      return false;
+    }
+    if (filters.milestoneId && task.milestoneId !== filters.milestoneId) return false;
+    if (filters.parentTaskId && task.parentTaskId !== filters.parentTaskId) return false;
+    if (filters.overdue) {
+      if (!task.dueDate || task.status === "DONE") return false;
+      if (Date.parse(task.dueDate) >= nowMs) return false;
+    }
+    return true;
+  });
+
+  const dir = filters.sortDir === "desc" ? -1 : 1;
+  const sortBy = filters.sortBy || "boardRank";
+  return [...filtered].sort((a, b) => {
+    if (sortBy === "dueDate") {
+      const da = a.dueDate ? Date.parse(a.dueDate) : Number.MAX_SAFE_INTEGER;
+      const db = b.dueDate ? Date.parse(b.dueDate) : Number.MAX_SAFE_INTEGER;
+      return (da - db) * dir;
+    }
+    if (sortBy === "storyPoints") {
+      return ((a.storyPoints ?? 0) - (b.storyPoints ?? 0)) * dir;
+    }
+    if (sortBy === "priority") {
+      const rank: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+      return ((rank[a.priority] || 0) - (rank[b.priority] || 0)) * dir;
+    }
+    if (sortBy === "taskKey") {
+      return (a.taskKey || "").localeCompare(b.taskKey || "") * dir;
+    }
+    const rankCmp = (a.boardRank || "m").localeCompare(b.boardRank || "m") * dir;
+    if (rankCmp !== 0) return rankCmp;
+    return (a.createdAt || "").localeCompare(b.createdAt || "");
+  });
+}
+
+export function computeSprintRolloverState(
+  tasks: Task[],
+  completingSprintId: string,
+  nextSprintId?: string | null
+): { updatedTasks: Task[]; rolledOverCount: number } {
+  let rolledOverCount = 0;
+  const targetSprint = nextSprintId || null;
+  const updatedTasks = (Array.isArray(tasks) ? tasks : []).map((t) => {
+    if (t.sprintId === completingSprintId && t.status !== "DONE") {
+      rolledOverCount++;
+      return { ...t, sprintId: targetSprint };
+    }
+    return t;
+  });
+  return { updatedTasks, rolledOverCount };
+}
+
+export function applyTaskPatchOptimistic(
+  tasks: Task[],
+  taskId: string,
+  patch: Partial<Task>
+): Task[] {
+  return (Array.isArray(tasks) ? tasks : []).map((t) =>
+    t.id === taskId ? { ...t, ...patch } : t
+  );
+}
+
+export function buildReorderPayload(
+  columnTasks: Task[],
+  movedTaskId: string,
+  targetStatus: TaskStatus,
+  insertIndex: number
+): { status: TaskStatus; previousTaskId?: string; nextTaskId?: string } {
+  const siblings = columnTasks.filter((t) => t.id !== movedTaskId);
+  const clamped = Math.max(0, Math.min(insertIndex, siblings.length));
+  const previousTaskId = clamped > 0 ? siblings[clamped - 1]?.id : undefined;
+  const nextTaskId = clamped < siblings.length ? siblings[clamped]?.id : undefined;
+  return { status: targetStatus, previousTaskId, nextTaskId };
 }

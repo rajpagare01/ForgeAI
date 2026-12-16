@@ -22,6 +22,8 @@ public class Requirement {
     private String description;
     private RequirementStatus status;
     private Integer version;
+    private Instant deletedAt;
+    private Instant archivedAt;
     private Instant createdAt;
     private Instant updatedAt;
 }

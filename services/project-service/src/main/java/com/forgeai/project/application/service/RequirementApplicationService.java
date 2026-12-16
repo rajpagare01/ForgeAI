@@ -1,6 +1,8 @@
 package com.forgeai.project.application.service;
 
 import com.forgeai.project.application.command.CreateRequirementCommand;
+import com.forgeai.project.application.command.UpdateRequirementCommand;
+import com.forgeai.project.domain.event.ProjectLifecycleEvent;
 import com.forgeai.project.domain.exception.AccessDeniedException;
 import com.forgeai.project.domain.exception.DuplicateResourceException;
 import com.forgeai.project.domain.exception.ResourceNotFoundException;
@@ -10,8 +12,10 @@ import com.forgeai.project.domain.model.RequirementStatus;
 import com.forgeai.project.domain.repository.ProjectRepository;
 import com.forgeai.project.domain.repository.RequirementRepository;
 import com.forgeai.project.infrastructure.client.IdentityServiceClient;
+import com.forgeai.project.infrastructure.outbox.OutboxService;
 import com.forgeai.project.infrastructure.persistence.entity.WorkspaceJpaEntity;
 import com.forgeai.project.infrastructure.persistence.repository.SpringDataWorkspaceRepository;
+import jakarta.persistence.OptimisticLockException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +37,12 @@ public class RequirementApplicationService {
 
     @Autowired(required = false)
     private IdentityServiceClient identityServiceClient;
+
+    @Autowired(required = false)
+    private OutboxService outboxService;
+
+    @Autowired(required = false)
+    private AuditService auditService;
 
     public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
         this.identityServiceClient = identityServiceClient;
@@ -96,8 +106,128 @@ public class RequirementApplicationService {
                 .build();
 
         Requirement saved = requirementRepository.save(requirement);
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    project.getWorkspaceId(),
+                    userId.toString(),
+                    "REQUIREMENT_CREATED",
+                    "REQUIREMENT",
+                    saved.getId().toString(),
+                    "CREATE",
+                    "SUCCESS",
+                    java.util.Map.of("identifier", saved.getIdentifier(), "projectId", projectId.toString())
+            );
+        }
         log.info("Created requirement: id={}, identifier={}, projectId={}", saved.getId(), saved.getIdentifier(), projectId);
         return saved;
+    }
+
+    @Transactional
+    public Requirement updateRequirement(UUID organizationId, UUID requirementId, UUID userId, UpdateRequirementCommand command) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update requirements");
+        }
+        if (command == null) {
+            throw new IllegalArgumentException("UpdateRequirementCommand cannot be null");
+        }
+        Requirement req = requirementRepository.findById(requirementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + requirementId));
+        Project project = resolveProject(organizationId, req.getProjectId(), userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
+
+        if (command.version() != null && req.getVersion() != null && !command.version().equals(req.getVersion())) {
+            throw new OptimisticLockException("Requirement " + requirementId + " has version " + req.getVersion());
+        }
+        if (command.title() != null) {
+            if (command.title().isBlank()) {
+                throw new IllegalArgumentException("Requirement title cannot be blank");
+            }
+            req.setTitle(command.title().trim());
+        }
+        if (command.description() != null) {
+            req.setDescription(command.description());
+        }
+        if (command.status() != null) {
+            req.setStatus(command.status());
+        }
+        Instant now = Instant.now();
+        req.setUpdatedAt(now);
+        Requirement saved = requirementRepository.save(req);
+
+        UUID effectiveOrgId = project.getOrganizationId();
+        if (outboxService != null) {
+            outboxService.publish(ProjectLifecycleEvent.builder()
+                    .eventType("REQUIREMENT_UPDATED")
+                    .aggregateType("REQUIREMENT")
+                    .aggregateUuid(saved.getId())
+                    .projectId(saved.getProjectId())
+                    .workspaceId(saved.getWorkspaceId())
+                    .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                    .actorId(userId)
+                    .summary("Updated requirement " + saved.getIdentifier())
+                    .timestamp(now)
+                    .build(), "trace-req-upd-" + saved.getId());
+        }
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    saved.getWorkspaceId(),
+                    userId.toString(),
+                    "REQUIREMENT_UPDATED",
+                    "REQUIREMENT",
+                    saved.getId().toString(),
+                    "UPDATE",
+                    "SUCCESS",
+                    java.util.Map.of("identifier", saved.getIdentifier(), "status", saved.getStatus().name())
+            );
+        }
+        return saved;
+    }
+
+    @Transactional
+    public void deleteRequirement(UUID organizationId, UUID requirementId, UUID userId) {
+        if (userId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to delete requirements");
+        }
+        Requirement req = requirementRepository.findById(requirementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Requirement not found: id=" + requirementId));
+        Project project = resolveProject(organizationId, req.getProjectId(), userId);
+        TaskApplicationService.verifyProjectWriteAccess(project, userId, workspaceRepository, identityServiceClient);
+
+        Instant now = Instant.now();
+        req.setDeletedAt(now);
+        req.setArchivedAt(now);
+        req.setUpdatedAt(now);
+        Requirement saved = requirementRepository.save(req);
+
+        UUID effectiveOrgId = project.getOrganizationId();
+        if (outboxService != null) {
+            outboxService.publish(ProjectLifecycleEvent.builder()
+                    .eventType("REQUIREMENT_DELETED")
+                    .aggregateType("REQUIREMENT")
+                    .aggregateUuid(saved.getId())
+                    .projectId(saved.getProjectId())
+                    .workspaceId(saved.getWorkspaceId())
+                    .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                    .actorId(userId)
+                    .summary("Soft-deleted requirement " + saved.getIdentifier())
+                    .timestamp(now)
+                    .build(), "trace-req-del-" + saved.getId());
+        }
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    saved.getWorkspaceId(),
+                    userId.toString(),
+                    "REQUIREMENT_DELETED",
+                    "REQUIREMENT",
+                    saved.getId().toString(),
+                    "DELETE",
+                    "SUCCESS",
+                    java.util.Map.of("identifier", saved.getIdentifier(), "deletedAt", now.toString())
+            );
+        }
     }
 
     @Transactional(readOnly = true)

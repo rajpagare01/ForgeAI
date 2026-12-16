@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Project, Task, TaskStatus, TaskPriority, Team } from "@/types";
+import { Project, Requirement, Task, TaskStatus, TaskPriority, Team } from "@/types";
 import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
@@ -11,6 +11,12 @@ import { workspaceCache } from "@/lib/workspace-cache";
 import { buildTenantScope } from "@/lib/workspace-data-loaders";
 import { resolveProjectRepositoryTarget } from "@/lib/project-repo-resolution";
 import { MemberPicker } from "@/components/projects/MemberPicker";
+import {
+  ProjectEditModal,
+  RequirementEditModal,
+  type EditableRequirement,
+} from "@/components/projects/EntityEditModals";
+import { Pencil } from "lucide-react";
 import {
   type AssignableMembersLoadState,
   type BoardSectionLoadState,
@@ -186,6 +192,8 @@ function ProjectsPageContent() {
 
   // Create Project Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [editingRequirement, setEditingRequirement] = useState<EditableRequirement | null>(null);
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [description, setDescription] = useState("");
@@ -1472,6 +1480,15 @@ function ProjectsPageContent() {
                   <h1 className="text-base font-semibold tracking-tight text-zinc-100">
                     {selectedProject.name}
                   </h1>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProject(selectedProject)}
+                    className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                    title="Edit or archive project"
+                    aria-label="Edit selected project"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                 </div>
                 <p className="text-xs text-zinc-400 mt-1 pl-1">
                   {selectedProject.description || "Project engineering backlog and interactive delivery board."}
@@ -1777,11 +1794,22 @@ function ProjectsPageContent() {
                             <p className="text-[11px] text-zinc-400 line-clamp-1">{req.description}</p>
                           )}
                         </div>
-                        <span className="shrink-0 text-[10px] font-mono text-zinc-400 border border-[#26262C] rounded px-1.5 py-0.5 bg-[#0E0E11]">
-                          {req.linkedTaskCount === 0
-                            ? "0 tasks"
-                            : `${req.linkedTaskCount} task${req.linkedTaskCount === 1 ? "" : "s"}`}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] font-mono text-zinc-400 border border-[#26262C] rounded px-1.5 py-0.5 bg-[#0E0E11]">
+                            {req.linkedTaskCount === 0
+                              ? "0 tasks"
+                              : `${req.linkedTaskCount} task${req.linkedTaskCount === 1 ? "" : "s"}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRequirement(req)}
+                            className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                            title="Edit or archive specification"
+                            aria-label={`Edit ${req.identifier}`}
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -2225,6 +2253,18 @@ function ProjectsPageContent() {
                           Trace Spine
                         </Button>
                       </Link>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingProject(project);
+                        }}
+                        className="h-8 rounded border border-[#26262C] bg-[#141418] px-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                        title="Edit or archive project"
+                        aria-label={`Edit ${project.name}`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </CardContent>
                 </Card>
@@ -3242,6 +3282,55 @@ function ProjectsPageContent() {
           </DialogFooter>
         </Dialog>
       )}
+
+      <ProjectEditModal
+        open={Boolean(editingProject)}
+        project={editingProject}
+        onOpenChange={(o) => !o && setEditingProject(null)}
+        onSave={async (id, data) => {
+          const updated = await apiClient.updateProject<Project>(id, data);
+          setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, ...updated } : p)));
+          if (selectedProject?.id === id) {
+            setSelectedProject((prev) => (prev ? { ...prev, ...updated } : prev));
+          }
+          setSuccessToast(`✓ Updated project ${updated.name}`);
+          setTimeout(() => setSuccessToast(null), 4000);
+        }}
+        onArchive={async (id) => {
+          await apiClient.deleteProject(id);
+          setProjects((prev) => prev.filter((p) => p.id !== id));
+          if (selectedProject?.id === id) {
+            closeProjectWorkspace();
+          }
+          workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id });
+          setSuccessToast("✓ Archived project");
+          setTimeout(() => setSuccessToast(null), 4000);
+        }}
+      />
+
+      <RequirementEditModal
+        open={Boolean(editingRequirement)}
+        requirement={editingRequirement}
+        onOpenChange={(o) => !o && setEditingRequirement(null)}
+        onSave={async (reqId, data) => {
+          const updated = await apiClient.updateRequirement<Requirement>(reqId, data);
+          setRequirementsState((prev) => ({
+            ...prev,
+            items: prev.items.map((r: any) => (r.id === reqId ? { ...r, ...updated } : r)),
+          }));
+          setSuccessToast("✓ Updated specification");
+          setTimeout(() => setSuccessToast(null), 4000);
+        }}
+        onDelete={async (reqId) => {
+          await apiClient.deleteRequirement(reqId);
+          setRequirementsState((prev) => ({
+            ...prev,
+            items: prev.items.filter((r: any) => r.id !== reqId),
+          }));
+          setSuccessToast("✓ Archived specification");
+          setTimeout(() => setSuccessToast(null), 4000);
+        }}
+      />
     </div>
   );
 }

@@ -1,7 +1,9 @@
 package com.forgeai.project.application.service;
 
 import com.forgeai.project.application.command.CreateProjectCommand;
+import com.forgeai.project.application.command.UpdateProjectCommand;
 import com.forgeai.project.domain.event.ProjectCreatedEvent;
+import com.forgeai.project.domain.event.ProjectLifecycleEvent;
 import com.forgeai.project.domain.exception.AccessDeniedException;
 import com.forgeai.project.domain.exception.DuplicateResourceException;
 import com.forgeai.project.domain.exception.ResourceNotFoundException;
@@ -37,6 +39,12 @@ public class ProjectApplicationService {
 
     @Autowired(required = false)
     private IdentityServiceClient identityServiceClient;
+
+    @Autowired(required = false)
+    private AuditService auditService;
+
+    @Autowired(required = false)
+    private ProjectWorkflowApplicationService workflowApplicationService;
 
     public void setIdentityServiceClient(IdentityServiceClient identityServiceClient) {
         this.identityServiceClient = identityServiceClient;
@@ -139,10 +147,148 @@ public class ProjectApplicationService {
                 .timestamp(now)
                 .build();
         outboxService.publish(event, "trace-proj-" + saved.getId());
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    workspace.getId(),
+                    callerUserId != null ? callerUserId.toString() : null,
+                    "PROJECT_CREATED",
+                    "PROJECT",
+                    saved.getId().toString(),
+                    "CREATE",
+                    "SUCCESS",
+                    java.util.Map.of("key", saved.getKey(), "name", saved.getName())
+            );
+        }
+
+        if (workflowApplicationService != null) {
+            workflowApplicationService.ensureDefaultWorkflowSeeded(saved);
+        }
 
         log.info("Created project: id={}, key={}, workspaceId={}, orgId={}",
                 saved.getId(), saved.getKey(), workspace.getId(), effectiveOrgId);
         return saved;
+    }
+
+    @Transactional
+    public Project updateProject(UUID projectId, UUID callerOrgId, UUID callerUserId, UpdateProjectCommand command) {
+        if (callerUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to update projects");
+        }
+        if (command == null) {
+            throw new IllegalArgumentException("UpdateProjectCommand cannot be null");
+        }
+        Project project = getProject(projectId, callerOrgId, callerUserId);
+        TaskApplicationService.verifyProjectWriteAccess(project, callerUserId, workspaceRepository, identityServiceClient);
+
+        if (command.name() != null) {
+            if (command.name().isBlank()) {
+                throw new IllegalArgumentException("Project name cannot be blank");
+            }
+            project.setName(command.name().trim());
+        }
+        if (command.description() != null) {
+            project.setDescription(command.description());
+        }
+        if (command.status() != null) {
+            project.setStatus(command.status());
+            if (command.status() == ProjectStatus.ARCHIVED && project.getArchivedAt() == null) {
+                project.setArchivedAt(Instant.now());
+            } else if (command.status() == ProjectStatus.ACTIVE) {
+                project.setArchivedAt(null);
+            }
+        }
+        if (Boolean.TRUE.equals(command.clearTeam())) {
+            project.setTeamId(null);
+        } else if (command.teamId() != null) {
+            if (project.getOrganizationId() == null) {
+                throw new IllegalArgumentException("Personal workspace project cannot belong to an organization team");
+            }
+            if (identityServiceClient != null) {
+                RemoteOrganizationAssignmentContextDto teamCtx = identityServiceClient.getOrganizationAssignmentContext(
+                        project.getOrganizationId(), callerUserId, null, command.teamId());
+                if (teamCtx == null || !teamCtx.teamScopeValid()) {
+                    throw new IllegalArgumentException("Project team does not belong to this organization");
+                }
+            }
+            project.setTeamId(command.teamId());
+        }
+
+        Instant now = Instant.now();
+        project.setUpdatedAt(now);
+        Project saved = projectRepository.save(project);
+
+        UUID effectiveOrgId = saved.getOrganizationId();
+        outboxService.publish(ProjectLifecycleEvent.builder()
+                .eventType("PROJECT_UPDATED")
+                .aggregateType("PROJECT")
+                .aggregateUuid(saved.getId())
+                .projectId(saved.getId())
+                .workspaceId(saved.getWorkspaceId())
+                .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .actorId(callerUserId)
+                .summary("Updated project " + saved.getKey())
+                .timestamp(now)
+                .build(), "trace-proj-upd-" + saved.getId());
+
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    saved.getWorkspaceId(),
+                    callerUserId.toString(),
+                    "PROJECT_UPDATED",
+                    "PROJECT",
+                    saved.getId().toString(),
+                    "UPDATE",
+                    "SUCCESS",
+                    java.util.Map.of("key", saved.getKey(), "status", saved.getStatus().name())
+            );
+        }
+        return saved;
+    }
+
+    @Transactional
+    public void deleteProject(UUID projectId, UUID callerOrgId, UUID callerUserId) {
+        if (callerUserId == null) {
+            throw new AccessDeniedException("Authenticated user context (X-User-Id) is required to delete projects");
+        }
+        Project project = getProject(projectId, callerOrgId, callerUserId);
+        TaskApplicationService.verifyProjectWriteAccess(project, callerUserId, workspaceRepository, identityServiceClient);
+
+        Instant now = Instant.now();
+        project.setDeletedAt(now);
+        project.setArchivedAt(now);
+        project.setStatus(ProjectStatus.ARCHIVED);
+        project.setUpdatedAt(now);
+        Project saved = projectRepository.save(project);
+
+        UUID effectiveOrgId = saved.getOrganizationId();
+        outboxService.publish(ProjectLifecycleEvent.builder()
+                .eventType("PROJECT_DELETED")
+                .aggregateType("PROJECT")
+                .aggregateUuid(saved.getId())
+                .projectId(saved.getId())
+                .workspaceId(saved.getWorkspaceId())
+                .organizationId(effectiveOrgId != null ? effectiveOrgId : UUID.fromString("00000000-0000-0000-0000-000000000000"))
+                .actorId(callerUserId)
+                .summary("Archived/deleted project " + saved.getKey())
+                .timestamp(now)
+                .build(), "trace-proj-del-" + saved.getId());
+
+        if (auditService != null) {
+            auditService.recordEvent(
+                    effectiveOrgId,
+                    saved.getWorkspaceId(),
+                    callerUserId.toString(),
+                    "PROJECT_DELETED",
+                    "PROJECT",
+                    saved.getId().toString(),
+                    "DELETE",
+                    "SUCCESS",
+                    java.util.Map.of("key", saved.getKey(), "archivedAt", now.toString())
+            );
+        }
+        log.info("Soft-deleted project: id={}, key={}", saved.getId(), saved.getKey());
     }
 
     /**

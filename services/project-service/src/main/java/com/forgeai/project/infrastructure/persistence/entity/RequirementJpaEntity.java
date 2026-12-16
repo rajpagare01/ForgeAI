@@ -50,6 +50,12 @@ public class RequirementJpaEntity {
     @Builder.Default
     private Integer version = 1;
 
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();

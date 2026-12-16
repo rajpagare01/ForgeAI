@@ -64,7 +64,12 @@ public class SecurityConfig {
                 "X-Org-Id",
                 "X-User-Id",
                 "X-Correlation-Id",
-                "traceparent"
+                "traceparent",
+                "X-Total-Count",
+                "X-Page",
+                "X-Page-Size",
+                "X-Total-Pages",
+                "Content-Disposition"
         ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);

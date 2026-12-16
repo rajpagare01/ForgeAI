@@ -21,6 +21,8 @@ public class Project {
     private String key;
     private String description;
     private ProjectStatus status;
+    private Instant deletedAt;
+    private Instant archivedAt;
     private Instant createdAt;
     private Instant updatedAt;
 }

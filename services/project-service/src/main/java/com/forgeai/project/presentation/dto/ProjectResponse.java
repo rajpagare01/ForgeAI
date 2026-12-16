@@ -19,6 +19,7 @@ public record ProjectResponse(
         Integer requirementCount,
         Integer taskCount,
         Double healthScore,
+        Instant archivedAt,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -46,6 +47,7 @@ public record ProjectResponse(
                 requirementCount,
                 taskCount,
                 healthScore,
+                project.getArchivedAt(),
                 project.getCreatedAt(),
                 project.getUpdatedAt()
         );

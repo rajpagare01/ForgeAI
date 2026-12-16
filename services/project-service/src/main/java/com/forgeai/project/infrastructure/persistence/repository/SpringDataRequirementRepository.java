@@ -9,11 +9,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface SpringDataRequirementRepository extends JpaRepository<RequirementJpaEntity, UUID> {
-    Optional<RequirementJpaEntity> findByIdAndOrganizationId(UUID id, UUID organizationId);
-    Optional<RequirementJpaEntity> findByProjectIdAndIdentifier(UUID projectId, String identifier);
-    List<RequirementJpaEntity> findAllByProjectId(UUID projectId);
-    List<RequirementJpaEntity> findAllByOrganizationIdAndProjectId(UUID organizationId, UUID projectId);
-    List<RequirementJpaEntity> findAllByProjectIdIn(Collection<UUID> projectIds);
-    List<RequirementJpaEntity> findAllByOrganizationIdAndProjectIdIn(UUID organizationId, Collection<UUID> projectIds);
+    Optional<RequirementJpaEntity> findByIdAndDeletedAtIsNull(UUID id);
+    Optional<RequirementJpaEntity> findByIdAndOrganizationIdAndDeletedAtIsNull(UUID id, UUID organizationId);
+    Optional<RequirementJpaEntity> findByProjectIdAndIdentifierAndDeletedAtIsNull(UUID projectId, String identifier);
+    List<RequirementJpaEntity> findAllByProjectIdAndDeletedAtIsNull(UUID projectId);
+    List<RequirementJpaEntity> findAllByOrganizationIdAndProjectIdAndDeletedAtIsNull(UUID organizationId, UUID projectId);
+    List<RequirementJpaEntity> findAllByProjectIdInAndDeletedAtIsNull(Collection<UUID> projectIds);
+    List<RequirementJpaEntity> findAllByOrganizationIdAndProjectIdInAndDeletedAtIsNull(UUID organizationId, Collection<UUID> projectIds);
     boolean existsByProjectIdAndIdentifier(UUID projectId, String identifier);
 }

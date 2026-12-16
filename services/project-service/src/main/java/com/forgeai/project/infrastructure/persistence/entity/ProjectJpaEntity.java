@@ -45,6 +45,12 @@ public class ProjectJpaEntity {
     @Builder.Default
     private ProjectStatus status = ProjectStatus.ACTIVE;
 
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();

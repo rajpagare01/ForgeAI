@@ -14,6 +14,10 @@ import org.springframework.web.cors.reactive.CorsConfigurationSource;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.lang.reflect.Method;
+import java.util.Properties;
+
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.core.io.ClassPathResource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -69,5 +73,41 @@ class GatewaySecurityConfigurationTest {
 
         assertThatThrownBy(() -> validate.invoke(filter))
                 .hasCauseInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("CORS exposes pagination & export headers and Gateway routes /api/v1/sprints/** and /api/v1/milestones/** to project-service")
+    void exposesPaginationHeadersAndRoutesSprintsAndMilestones() {
+        SecurityConfig config = new SecurityConfig("https://app.forgeai.dev");
+        CorsConfigurationSource source = config.corsConfigurationSource();
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/v1/projects").build());
+        CorsConfiguration cors = source.getCorsConfiguration(exchange);
+
+        assertThat(cors).isNotNull();
+        assertThat(cors.getExposedHeaders()).contains(
+                "X-Total-Count", "X-Page", "X-Page-Size", "X-Total-Pages", "Content-Disposition"
+        );
+
+        YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application.yml"));
+        Properties props = yaml.getObject();
+        assertThat(props).isNotNull();
+
+        String projectServicePredicates = "";
+        for (int i = 0; i < 20; i++) {
+            String id = props.getProperty("spring.cloud.gateway.routes[" + i + "].id");
+            if ("project-service".equals(id)) {
+                projectServicePredicates = props.getProperty(
+                        "spring.cloud.gateway.routes[" + i + "].predicates[0]", "");
+                break;
+            }
+        }
+        assertThat(projectServicePredicates)
+                .contains("/api/v1/projects/**")
+                .contains("/api/v1/requirements/**")
+                .contains("/api/v1/tasks/**")
+                .contains("/api/v1/sprints/**")
+                .contains("/api/v1/milestones/**");
     }
 }

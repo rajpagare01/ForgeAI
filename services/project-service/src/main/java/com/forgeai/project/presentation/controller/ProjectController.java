@@ -1,9 +1,11 @@
 package com.forgeai.project.presentation.controller;
 
+import com.forgeai.project.application.command.BulkUpdateTasksCommand;
 import com.forgeai.project.application.command.CreateProjectCommand;
 import com.forgeai.project.application.command.CreateRequirementCommand;
 import com.forgeai.project.application.command.CreateTaskCommand;
 import com.forgeai.project.application.command.LinkCodeArtifactCommand;
+import com.forgeai.project.application.command.UpdateProjectCommand;
 import com.forgeai.project.application.command.UpdateTaskStatusCommand;
 import com.forgeai.project.application.service.GitTaskReferenceMatcher;
 import com.forgeai.project.application.service.IdempotencyService;
@@ -17,10 +19,14 @@ import com.forgeai.project.domain.model.Project;
 import com.forgeai.project.domain.model.ProjectRepositoryLink;
 import com.forgeai.project.domain.model.Requirement;
 import com.forgeai.project.domain.model.Task;
+import com.forgeai.project.domain.model.TaskPriority;
 import com.forgeai.project.domain.model.TaskStatus;
+import com.forgeai.project.domain.model.TaskType;
 import com.forgeai.project.domain.repository.ProjectRepositoryLinkRepository;
 import com.forgeai.project.domain.repository.RequirementRepository;
+import com.forgeai.project.domain.repository.TaskPage;
 import com.forgeai.project.domain.repository.TaskRepository;
+import com.forgeai.project.domain.repository.TaskSearchCriteria;
 import com.forgeai.project.infrastructure.security.TenantContext;
 import com.forgeai.project.presentation.dto.ProjectResponse;
 import com.forgeai.project.presentation.dto.RequirementResponse;
@@ -121,6 +127,32 @@ public class ProjectController {
         return ResponseEntity.ok(enrichProjectResponse(project, orgId));
     }
 
+    @PatchMapping("/{projectId}")
+    public ResponseEntity<ProjectResponse> updateProject(
+            @PathVariable UUID projectId,
+            @Valid @RequestBody UpdateProjectCommand command) {
+        UUID orgId = TenantContext.getOrganizationId();
+        UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException(
+                    "Authenticated user context (X-User-Id) is required to update projects");
+        }
+        Project updated = projectApplicationService.updateProject(projectId, orgId, userId, command);
+        return ResponseEntity.ok(enrichProjectResponse(updated, updated.getOrganizationId()));
+    }
+
+    @DeleteMapping("/{projectId}")
+    public ResponseEntity<Void> deleteProject(@PathVariable UUID projectId) {
+        UUID orgId = TenantContext.getOrganizationId();
+        UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException(
+                    "Authenticated user context (X-User-Id) is required to delete projects");
+        }
+        projectApplicationService.deleteProject(projectId, orgId, userId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping
     public ResponseEntity<List<ProjectResponse>> listProjects(@RequestParam(required = false) UUID workspaceId) {
         UUID orgId = TenantContext.getOrganizationId();
@@ -216,80 +248,95 @@ public class ProjectController {
     @GetMapping("/{projectId}/tasks")
     public ResponseEntity<List<TaskResponse>> listTasks(
             @PathVariable UUID projectId,
-            @RequestParam(required = false) TaskStatus status) {
+            @RequestParam(required = false) TaskStatus status,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) TaskPriority priority,
+            @RequestParam(required = false) TaskType taskType,
+            @RequestParam(required = false) UUID assigneeId,
+            @RequestParam(required = false) UUID labelId,
+            @RequestParam(required = false) UUID sprintId,
+            @RequestParam(required = false) Boolean backlogOnly,
+            @RequestParam(required = false) UUID milestoneId,
+            @RequestParam(required = false) UUID parentTaskId,
+            @RequestParam(required = false) Boolean overdue,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) String sortDir,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
         UUID orgId = TenantContext.getOrganizationId();
         UUID userId = TenantContext.getUserId();
-        List<Task> tasks = taskApplicationService.listTasks(orgId, projectId, userId, status);
+        TaskSearchCriteria criteria = TaskSearchCriteria.builder()
+                .query(q)
+                .status(status)
+                .priority(priority)
+                .taskType(taskType)
+                .assigneeId(assigneeId)
+                .labelId(labelId)
+                .sprintId(sprintId)
+                .backlogOnly(backlogOnly)
+                .milestoneId(milestoneId)
+                .parentTaskId(parentTaskId)
+                .overdue(overdue)
+                .sortBy(sortBy)
+                .sortDir(sortDir)
+                .page(page)
+                .size(size)
+                .build();
 
-        Map<UUID, String> reqKeyMap = new HashMap<>();
-        if (requirementRepository != null) {
-            try {
-                List<Requirement> reqs = orgId != null
-                        ? requirementRepository.findAllByOrganizationIdAndProjectId(orgId, projectId)
-                        : requirementRepository.findAllByProjectId(projectId);
-                if (reqs != null) {
-                    for (Requirement r : reqs) {
-                        reqKeyMap.put(r.getId(), r.getIdentifier());
-                    }
-                }
-            } catch (Exception ex) {
-                log.debug("Optional lookup skipped: {}", ex.getMessage());
-            }
+        List<Task> tasks;
+        long totalCount;
+        int currentPage;
+        int pageSize;
+        int totalPages;
+
+        if (!criteria.hasFilters()) {
+            tasks = taskApplicationService.listTasks(orgId, projectId, userId, status);
+            totalCount = tasks.size();
+            currentPage = 0;
+            pageSize = tasks.size();
+            totalPages = tasks.isEmpty() ? 0 : 1;
+        } else {
+            TaskPage taskPage = taskApplicationService.searchTasks(orgId, projectId, userId, criteria);
+            tasks = taskPage.items();
+            totalCount = taskPage.totalCount();
+            currentPage = taskPage.page();
+            pageSize = taskPage.size();
+            totalPages = taskPage.totalPages();
         }
 
-        Map<UUID, List<CodeLink>> codeLinksByTaskId = new HashMap<>();
-        if (codeLinkRepository != null && !tasks.isEmpty()) {
-            try {
-                List<UUID> taskIds = tasks.stream().map(Task::getId).toList();
-                List<CodeLink> allLinks = orgId != null
-                        ? codeLinkRepository.findAllByOrganizationIdAndTaskIdIn(orgId, taskIds)
-                        : codeLinkRepository.findAllByTaskIdIn(taskIds);
-                if (allLinks != null) {
-                    for (CodeLink link : allLinks) {
-                        codeLinksByTaskId
-                                .computeIfAbsent(link.getTaskId(), ignored -> new java.util.ArrayList<>())
-                                .add(link);
-                    }
-                }
-            } catch (Exception ex) {
-                log.debug("Optional batched code link lookup skipped: {}", ex.getMessage());
-            }
+        List<TaskResponse> list = toTaskResponses(projectId, orgId, tasks, !criteria.hasFilters() && status == null);
+        return ResponseEntity.ok()
+                .header("X-Total-Count", String.valueOf(totalCount))
+                .header("X-Page", String.valueOf(currentPage))
+                .header("X-Page-Size", String.valueOf(pageSize))
+                .header("X-Total-Pages", String.valueOf(totalPages))
+                .body(list);
+    }
+
+    @PostMapping("/{projectId}/tasks/bulk")
+    public ResponseEntity<List<TaskResponse>> bulkUpdateTasks(
+            @PathVariable UUID projectId,
+            @Valid @RequestBody BulkUpdateTasksCommand command) {
+        UUID orgId = TenantContext.getOrganizationId();
+        UUID userId = TenantContext.getUserId();
+        if (userId == null) {
+            throw new AccessDeniedException(
+                    "Authenticated user context (X-User-Id) is required to bulk-update tasks");
         }
+        List<Task> updated = taskApplicationService.bulkUpdateTasks(orgId, projectId, userId, command);
+        return ResponseEntity.ok(toTaskResponses(projectId, orgId, updated, false));
+    }
 
-        List<UUID> assigneeIds = tasks.stream()
-                .map(Task::getAssigneeId)
-                .filter(java.util.Objects::nonNull)
-                .distinct()
-                .toList();
-        Map<UUID, String> assigneeNamesById = taskApplicationService.resolveAssigneeDisplayNames(assigneeIds);
+    protected List<TaskResponse> toTaskResponses(UUID projectId, UUID orgId, List<Task> tasks) {
+        return toTaskResponses(projectId, orgId, tasks, false);
+    }
 
-        List<TaskResponse> list = tasks.stream()
-                .map(t -> {
-                    String reqKey = t.getRequirementId() != null ? reqKeyMap.get(t.getRequirementId()) : null;
-                    String branchName = null;
-                    Integer linkedPrNumber = null;
-
-                    List<CodeLink> links = codeLinksByTaskId.getOrDefault(t.getId(), List.of());
-                    for (CodeLink link : links) {
-                        if (link.getLinkType() == CodeLinkType.BRANCH && link.getExternalRef() != null) {
-                            branchName = link.getExternalRef();
-                        } else if (link.getLinkType() == CodeLinkType.PULL_REQUEST && link.getExternalRef() != null) {
-                            String ref = link.getExternalRef();
-                            String digits = ref.replaceAll("[^0-9]", "");
-                            if (!digits.isBlank()) {
-                                try {
-                                    linkedPrNumber = Integer.parseInt(digits);
-                                } catch (NumberFormatException ignored) {
-                                }
-                            }
-                        }
-                    }
-
-                    String assigneeName = t.getAssigneeId() != null ? assigneeNamesById.get(t.getAssigneeId()) : null;
-                    return taskApplicationService.toTaskResponse(t, reqKey, linkedPrNumber, branchName, assigneeName);
-                })
-                .collect(Collectors.toList());
-        return ResponseEntity.ok(list);
+    protected List<TaskResponse> toTaskResponses(
+            UUID projectId,
+            UUID orgId,
+            List<Task> tasks,
+            boolean fullProjectTaskListLoaded) {
+        return taskApplicationService.buildTaskResponses(projectId, orgId, tasks, fullProjectTaskListLoaded);
     }
 
     public record GitActivityItem(

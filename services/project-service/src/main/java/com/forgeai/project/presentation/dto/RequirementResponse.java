@@ -17,6 +17,7 @@ public record RequirementResponse(
         String description,
         RequirementStatus status,
         Integer version,
+        Instant archivedAt,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -33,6 +34,7 @@ public record RequirementResponse(
                 requirement.getDescription(),
                 requirement.getStatus(),
                 requirement.getVersion(),
+                requirement.getArchivedAt(),
                 requirement.getCreatedAt(),
                 requirement.getUpdatedAt()
         );

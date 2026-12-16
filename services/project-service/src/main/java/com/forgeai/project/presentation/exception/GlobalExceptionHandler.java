@@ -5,6 +5,7 @@ import com.forgeai.project.domain.exception.DuplicateResourceException;
 import com.forgeai.project.domain.exception.InvalidTaskAssignmentException;
 import com.forgeai.project.domain.exception.MembershipVerificationException;
 import com.forgeai.project.domain.exception.InvalidTaskStatusTransitionException;
+import com.forgeai.project.domain.exception.ResourceConflictException;
 import com.forgeai.project.domain.exception.ResourceNotFoundException;
 import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleDuplicate(DuplicateResourceException ex) {
         log.warn("Duplicate resource: {}", ex.getMessage());
         return buildErrorResponse(HttpStatus.CONFLICT, sanitizeClientMessage(ex.getMessage(), "An item with this identifier already exists in this project."));
+    }
+
+    @ExceptionHandler(ResourceConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleResourceConflict(ResourceConflictException ex) {
+        log.warn("Resource conflict: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.CONFLICT, sanitizeClientMessage(ex.getMessage(), "The operation conflicts with current project state."));
     }
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
