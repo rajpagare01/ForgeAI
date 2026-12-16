@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -21,6 +22,14 @@ public class TestCase {
     private String name;
     private String classname;
     private String requirementKey;
+    private String description;
+    private List<String> tags;
+    private String priority;
+    private String executionType;
+    private List<TestStep> steps;
+    private String expectedResult;
+    private Integer version;
     private Instant createdAt;
     private Instant updatedAt;
+    private Instant deletedAt;
 }

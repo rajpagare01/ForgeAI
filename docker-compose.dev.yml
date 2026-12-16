@@ -154,6 +154,7 @@ services:
       AI_SERVICE_URL: http://ai-service:8084
       IDENTITY_SERVICE_URL: http://identity-service:8081
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
@@ -206,6 +207,7 @@ services:
       GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-/app/secrets/github-app-private-key.pem}
       IDENTITY_SERVICE_URL: http://identity-service:8081
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
@@ -252,14 +254,25 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-password}
       SERVER_PORT: 8083
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
       FORGEAI_RABBITMQ_ENABLED: "true"
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      FORGEAI_TEST_ARTIFACTS_DIR: /app/data/test-artifacts
+      FORGEAI_TESTING_RETENTION_ENABLED: ${FORGEAI_TESTING_RETENTION_ENABLED:-true}
+      FORGEAI_TEST_RUNNER_URL: ${FORGEAI_TEST_RUNNER_URL:-}
+      FORGEAI_TEST_RUNNER_SECRET: ${FORGEAI_TEST_RUNNER_SECRET:-forgeai-runner-secret}
       JAVA_TOOL_OPTIONS: "-Xmx256m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -Djava.security.egd=file:/dev/./urandom -Djava.net.preferIPv4Stack=true"
+    volumes:
+      - testing_artifacts_data:/app/data/test-artifacts
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -277,7 +290,7 @@ services:
       - forgeai-network
 
   # ----------------------------------------------------------------------------
-  # Intelligence: AI Service (Python 3.11 / FastAPI / pgvector)
+  # Intelligence: AI Service (Python 3.12 / FastAPI / pgvector)
   # ----------------------------------------------------------------------------
   ai-service:
     build:
@@ -385,6 +398,8 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-http://localhost:8080}
     container_name: forgeai-frontend-dev
     ports:
       - "3000:3000"
@@ -418,6 +433,7 @@ volumes:
   redis_data_dev:
   rabbitmq_data_dev:
   project_attachments_data:
+  testing_artifacts_data:
 
 networks:
   forgeai-network:

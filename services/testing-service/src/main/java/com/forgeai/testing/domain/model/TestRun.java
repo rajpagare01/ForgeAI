@@ -41,6 +41,8 @@ public class TestRun {
     private String headBranch;
     private String triggerEvent;
     private String htmlUrl;
+    private UUID testPlanId;
+    private String executionMode;
     private Instant updatedAt;
 
     public void finalizeRun(int passed, int failed, int skipped, long duration) {
@@ -51,5 +53,15 @@ public class TestRun {
         this.durationMs = duration;
         this.completedAt = Instant.now();
         this.status = failed > 0 ? TestRunStatus.FAILED : TestRunStatus.PASSED;
+    }
+
+    public void finalizeRun(int passed, int failed, int skipped, int blocked, long duration) {
+        this.passedTests = passed;
+        this.failedTests = failed;
+        this.skippedTests = skipped + blocked;
+        this.totalTests = passed + failed + skipped + blocked;
+        this.durationMs = duration;
+        this.completedAt = Instant.now();
+        this.status = (failed > 0 || blocked > 0) ? TestRunStatus.FAILED : TestRunStatus.PASSED;
     }
 }

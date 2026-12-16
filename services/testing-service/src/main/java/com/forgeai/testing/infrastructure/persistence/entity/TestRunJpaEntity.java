@@ -110,6 +110,13 @@ public class TestRunJpaEntity {
     @Column(name = "html_url", columnDefinition = "TEXT")
     private String htmlUrl;
 
+    @Column(name = "test_plan_id")
+    private UUID testPlanId;
+
+    @Column(name = "execution_mode", nullable = false, length = 24)
+    @Builder.Default
+    private String executionMode = "AUTOMATED";
+
     @Column(name = "updated_at")
     private Instant updatedAt;
 
@@ -117,5 +124,6 @@ public class TestRunJpaEntity {
     public void prePersist() {
         if (createdAt == null) createdAt = Instant.now();
         if (startedAt == null) startedAt = Instant.now();
+        if (executionMode == null) executionMode = "AUTOMATED";
     }
 }

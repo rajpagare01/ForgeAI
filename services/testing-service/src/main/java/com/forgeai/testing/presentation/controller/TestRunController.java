@@ -49,11 +49,35 @@ public class TestRunController {
     }
 
     @GetMapping("/{runId}/results")
-    public ResponseEntity<java.util.List<com.forgeai.testing.domain.model.TestResult>> getTestResults(@PathVariable UUID runId) {
+    public ResponseEntity<java.util.List<com.forgeai.testing.domain.model.TestResult>> getTestResults(
+            @PathVariable UUID runId,
+            @RequestParam(required = false) com.forgeai.testing.domain.model.TestResultStatus status,
+            @RequestParam(required = false) UUID suiteId,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Boolean flakyOnly,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) String sortDir) {
         UUID organizationId = TenantContext.getOrganizationId();
         UUID workspaceId = TenantContext.getWorkspaceId();
-        java.util.List<com.forgeai.testing.domain.model.TestResult> results = testRunApplicationService.getTestResults(workspaceId, organizationId, runId);
-        return ResponseEntity.ok(results);
+        var criteria = com.forgeai.testing.application.dto.TestResultSearchCriteria.builder()
+                .status(status)
+                .suiteId(suiteId)
+                .query(q)
+                .flakyOnly(flakyOnly)
+                .page(page)
+                .size(size)
+                .sortBy(sortBy)
+                .sortDir(sortDir)
+                .build();
+        var resultPage = testRunApplicationService.searchTestResults(workspaceId, organizationId, runId, criteria);
+        return ResponseEntity.ok()
+                .header("X-Total-Count", String.valueOf(resultPage.totalCount()))
+                .header("X-Page", String.valueOf(resultPage.page()))
+                .header("X-Page-Size", String.valueOf(resultPage.size()))
+                .header("X-Total-Pages", String.valueOf(resultPage.totalPages()))
+                .body(resultPage.items());
     }
 
     @PostMapping("/{runId}/complete")

@@ -261,8 +261,19 @@ services:
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in production}
       FORGEAI_RABBITMQ_ENABLED: "true"
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
+      FORGEAI_TEST_ARTIFACTS_DIR: /app/data/test-artifacts
+      FORGEAI_TESTING_RETENTION_ENABLED: ${FORGEAI_TESTING_RETENTION_ENABLED:-true}
+      FORGEAI_TEST_RUNNER_URL: ${FORGEAI_TEST_RUNNER_URL:-}
+      FORGEAI_TEST_RUNNER_SECRET: ${FORGEAI_TEST_RUNNER_SECRET:-}
+    volumes:
+      - testing_artifacts_data:/app/data/test-artifacts
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -431,3 +442,5 @@ volumes:
     name: forgeai_rabbitmq_data
   project_attachments_data:
     name: forgeai_project_attachments_data
+  testing_artifacts_data:
+    name: forgeai_testing_artifacts_data

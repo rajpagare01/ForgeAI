@@ -740,6 +740,286 @@ class ApiClient {
     return res.blob();
   }
 
+  // Enterprise Testing & QA Management
+  public listTestSuites<T = unknown>(params?: {
+    repositoryId?: string;
+    executionType?: string;
+    q?: string;
+  }): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.repositoryId) qs.set("repositoryId", params.repositoryId);
+    if (params?.executionType) qs.set("executionType", params.executionType);
+    if (params?.q) qs.set("q", params.q);
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/test-suites${query ? `?${query}` : ""}`);
+  }
+
+  public createTestSuite<T = unknown>(payload: unknown): Promise<T> {
+    return this.post<T>("/api/v1/test-suites", payload);
+  }
+
+  public updateTestSuite<T = unknown>(suiteId: string, payload: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/test-suites/${suiteId}`, payload);
+  }
+
+  public deleteTestSuite<T = unknown>(suiteId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/test-suites/${suiteId}`);
+  }
+
+  public listTestCases<T = unknown>(params?: {
+    suiteId?: string;
+    requirementKey?: string;
+    priority?: string;
+    executionType?: string;
+    q?: string;
+  }): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.suiteId) qs.set("suiteId", params.suiteId);
+    if (params?.requirementKey) qs.set("requirementKey", params.requirementKey);
+    if (params?.priority) qs.set("priority", params.priority);
+    if (params?.executionType) qs.set("executionType", params.executionType);
+    if (params?.q) qs.set("q", params.q);
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/test-cases${query ? `?${query}` : ""}`);
+  }
+
+  public createTestCase<T = unknown>(payload: unknown): Promise<T> {
+    return this.post<T>("/api/v1/test-cases", payload);
+  }
+
+  public updateTestCase<T = unknown>(caseId: string, payload: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/test-cases/${caseId}`, payload);
+  }
+
+  public deleteTestCase<T = unknown>(caseId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/test-cases/${caseId}`);
+  }
+
+  public listTestPlans<T = unknown>(params?: { projectId?: string; status?: string }): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set("projectId", params.projectId);
+    if (params?.status) qs.set("status", params.status);
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/test-plans${query ? `?${query}` : ""}`);
+  }
+
+  public createTestPlan<T = unknown>(payload: unknown): Promise<T> {
+    return this.post<T>("/api/v1/test-plans", payload);
+  }
+
+  public updateTestPlan<T = unknown>(planId: string, payload: unknown): Promise<T> {
+    return this.patch<T>(`/api/v1/test-plans/${planId}`, payload);
+  }
+
+  public deleteTestPlan<T = unknown>(planId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/test-plans/${planId}`);
+  }
+
+  public launchTestPlanRun<T = unknown>(planId: string, payload: unknown = {}): Promise<T> {
+    return this.post<T>(`/api/v1/test-plans/${planId}/runs`, payload);
+  }
+
+  public recordManualTestResults<T = unknown>(runId: string, payload: unknown): Promise<T> {
+    return this.post<T>(`/api/v1/test-runs/${runId}/manual-results`, payload);
+  }
+
+  public async getTestResultsFiltered<T = unknown>(
+    runId: string,
+    params?: {
+      status?: string;
+      suiteId?: string;
+      q?: string;
+      flakyOnly?: boolean;
+      page?: number;
+      size?: number;
+      sortBy?: string;
+      sortDir?: string;
+    }
+  ): Promise<{ items: T[]; totalCount: number; page: number; size: number; totalPages: number }> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.suiteId) qs.set("suiteId", params.suiteId);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.flakyOnly) qs.set("flakyOnly", "true");
+    if (params?.page !== undefined) qs.set("page", String(params.page));
+    if (params?.size !== undefined) qs.set("size", String(params.size));
+    if (params?.sortBy) qs.set("sortBy", params.sortBy);
+    if (params?.sortDir) qs.set("sortDir", params.sortDir);
+    const query = qs.toString();
+    const res = await this.requestRaw(
+      `/api/v1/test-runs/${runId}/results${query ? `?${query}` : ""}`,
+      { method: "GET" }
+    );
+    const items = (await res.json()) as T[];
+    return {
+      items: Array.isArray(items) ? items : [],
+      totalCount: Number(res.headers.get("X-Total-Count") ?? (Array.isArray(items) ? items.length : 0)),
+      page: Number(res.headers.get("X-Page") ?? 0),
+      size: Number(res.headers.get("X-Page-Size") ?? (Array.isArray(items) ? items.length : 0)),
+      totalPages: Number(res.headers.get("X-Total-Pages") ?? 1),
+    };
+  }
+
+  public async uploadFormattedTestReport<T = unknown>(
+    runId: string,
+    format: string,
+    payload: string | File
+  ): Promise<T> {
+    const qs = `?format=${encodeURIComponent(format)}`;
+    if (typeof payload === "string") {
+      const isXml = format.endsWith("_XML");
+      const res = await this.requestRaw(`/api/v1/test-runs/${runId}/reports${qs}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": isXml ? "application/xml" : "application/json",
+        },
+        body: payload,
+      });
+      return (await res.json()) as T;
+    }
+    const formData = new FormData();
+    formData.append("file", payload);
+    const res = await this.requestRaw(`/api/v1/test-runs/${runId}/reports${qs}`, {
+      method: "POST",
+      body: formData,
+    });
+    return (await res.json()) as T;
+  }
+
+  public async uploadCoverageReport<T = unknown>(
+    runId: string,
+    format: string,
+    payload: string | File,
+    branch?: string
+  ): Promise<T> {
+    const qs = new URLSearchParams({ format });
+    if (branch) qs.set("branch", branch);
+    if (typeof payload === "string") {
+      const contentType = format === "LCOV" ? "text/plain" : "application/xml";
+      const res = await this.requestRaw(`/api/v1/test-runs/${runId}/coverage?${qs.toString()}`, {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body: payload,
+      });
+      return (await res.json()) as T;
+    }
+    const formData = new FormData();
+    formData.append("file", payload);
+    const res = await this.requestRaw(`/api/v1/test-runs/${runId}/coverage?${qs.toString()}`, {
+      method: "POST",
+      body: formData,
+    });
+    return (await res.json()) as T;
+  }
+
+  public getRunCoverage<T = unknown>(runId: string): Promise<T> {
+    return this.get<T>(`/api/v1/test-runs/${runId}/coverage`);
+  }
+
+  public getCoverageTrends<T = unknown>(repositoryId?: string): Promise<T> {
+    const qs = repositoryId ? `?repositoryId=${encodeURIComponent(repositoryId)}` : "";
+    return this.get<T>(`/api/v1/testing/coverage/trends${qs}`);
+  }
+
+  public listQualityGates<T = unknown>(projectId?: string): Promise<T> {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return this.get<T>(`/api/v1/testing/quality-gates${qs}`);
+  }
+
+  public createQualityGate<T = unknown>(payload: unknown): Promise<T> {
+    return this.post<T>("/api/v1/testing/quality-gates", payload);
+  }
+
+  public updateQualityGate<T = unknown>(gateId: string, payload: unknown): Promise<T> {
+    return this.put<T>(`/api/v1/testing/quality-gates/${gateId}`, payload);
+  }
+
+  public evaluateRunQualityGate<T = unknown>(
+    runId: string,
+    params?: { policyId?: string; baselineRunId?: string }
+  ): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.policyId) qs.set("policyId", params.policyId);
+    if (params?.baselineRunId) qs.set("baselineRunId", params.baselineRunId);
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/test-runs/${runId}/quality-gate${query ? `?${query}` : ""}`);
+  }
+
+  public listFlakyTests<T = unknown>(params?: { repositoryId?: string; includeQuarantined?: boolean }): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.repositoryId) qs.set("repositoryId", params.repositoryId);
+    if (params?.includeQuarantined !== undefined) {
+      qs.set("includeQuarantined", String(params.includeQuarantined));
+    }
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/testing/flaky-tests${query ? `?${query}` : ""}`);
+  }
+
+  public quarantineTestCase<T = unknown>(caseId: string, reason?: string): Promise<T> {
+    return this.post<T>(`/api/v1/test-cases/${caseId}/quarantine`, { reason: reason || "" });
+  }
+
+  public unquarantineTestCase<T = unknown>(caseId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/test-cases/${caseId}/quarantine`);
+  }
+
+  public compareTestRuns<T = unknown>(runId: string, baselineRunId: string): Promise<T> {
+    return this.get<T>(
+      `/api/v1/test-runs/${runId}/compare?baselineRunId=${encodeURIComponent(baselineRunId)}`
+    );
+  }
+
+  public listTestResultArtifacts<T = unknown>(runId: string, resultId: string): Promise<T> {
+    return this.get<T>(`/api/v1/test-runs/${runId}/results/${resultId}/artifacts`);
+  }
+
+  public async uploadTestResultArtifact<T = unknown>(
+    runId: string,
+    resultId: string,
+    file: File,
+    artifactType?: string
+  ): Promise<T> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const qs = artifactType ? `?artifactType=${encodeURIComponent(artifactType)}` : "";
+    const res = await this.requestRaw(
+      `/api/v1/test-runs/${runId}/results/${resultId}/artifacts${qs}`,
+      { method: "POST", body: formData }
+    );
+    return (await res.json()) as T;
+  }
+
+  public async downloadTestResultArtifact(artifactId: string): Promise<Blob> {
+    const res = await this.requestRaw(`/api/v1/testing/artifacts/${artifactId}/download`, {
+      method: "GET",
+    });
+    return res.blob();
+  }
+
+  public deleteTestResultArtifact<T = unknown>(artifactId: string): Promise<T> {
+    return this.delete<T>(`/api/v1/testing/artifacts/${artifactId}`);
+  }
+
+  public getTestingAnalyticsTrends<T = unknown>(params?: {
+    repositoryId?: string;
+    days?: number;
+  }): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.repositoryId) qs.set("repositoryId", params.repositoryId);
+    if (params?.days !== undefined) qs.set("days", String(params.days));
+    const query = qs.toString();
+    return this.get<T>(`/api/v1/testing/analytics/trends${query ? `?${query}` : ""}`);
+  }
+
+  public getTestingDurationRegressions<T = unknown>(repositoryId?: string): Promise<T> {
+    const qs = repositoryId ? `?repositoryId=${encodeURIComponent(repositoryId)}` : "";
+    return this.get<T>(`/api/v1/testing/analytics/duration-regressions${qs}`);
+  }
+
+  public dispatchTestTrigger<T = unknown>(payload: unknown): Promise<T> {
+    return this.post<T>("/api/v1/testing/triggers/dispatch", payload);
+  }
+
   public getBaseUrl(): string {
     return this.baseUrl;
   }

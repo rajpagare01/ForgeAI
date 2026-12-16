@@ -1,17 +1,22 @@
-version: '3.8'
-
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: forgeai-postgres
     ports:
       - "5432:5432"
     environment:
       POSTGRES_USER: forgeai
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: forgeai_identity
+      POSTGRES_DB: postgres
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/docker/init-multi-postgres.sh:/docker-entrypoint-initdb.d/init-multi-postgres.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forgeai -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   redis:
@@ -22,6 +27,12 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
     restart: unless-stopped
 
   project-service:
@@ -42,11 +53,53 @@ services:
     volumes:
       - project_attachments_data:/app/data/attachments
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8085/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  testing-service:
+    build:
+      context: .
+      dockerfile: services/testing-service/Dockerfile
+    container_name: forgeai-testing
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/testing_db
+      SPRING_DATASOURCE_USERNAME: forgeai
+      SPRING_DATASOURCE_PASSWORD: password
+      SERVER_PORT: 8083
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      FORGEAI_TEST_ARTIFACTS_DIR: /app/data/test-artifacts
+      FORGEAI_TESTING_RETENTION_ENABLED: ${FORGEAI_TESTING_RETENTION_ENABLED:-true}
+      FORGEAI_TEST_RUNNER_URL: ${FORGEAI_TEST_RUNNER_URL:-}
+      FORGEAI_TEST_RUNNER_SECRET: ${FORGEAI_TEST_RUNNER_SECRET:-forgeai-runner-secret}
+      FORGEAI_RABBITMQ_ENABLED: "false"
+      ENFORCE_INTERNAL_MARKER: "false"
+    volumes:
+      - testing_artifacts_data:/app/data/test-artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
     restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
   project_attachments_data:
-
+  testing_artifacts_data:

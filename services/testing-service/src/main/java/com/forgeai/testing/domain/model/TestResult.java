@@ -26,5 +26,13 @@ public class TestResult {
     private Long durationMs;
     private String errorMessage;
     private String stackTrace;
+    private String notes;
+    private String executedBy;
+    private String stepResultsJson;
+    @Builder.Default
+    private Integer attemptNumber = 1;
+    @Builder.Default
+    private Boolean isFlaky = false;
+    private String failureFingerprint;
     private Instant createdAt;
 }

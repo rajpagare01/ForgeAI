@@ -55,6 +55,12 @@ import {
   reconcileSelectedRepoFilter,
   resolveTestRunTimestamp,
 } from "@/lib/test-run-helpers";
+import { splitSseFrames } from "@/lib/testing-qa-helpers";
+import { TestPlanAndCaseManager } from "@/components/testing/TestPlanAndCaseManager";
+import { MultiFormatUploadModal } from "@/components/testing/MultiFormatUploadModal";
+import { RunComparisonAndFlakyPanel } from "@/components/testing/RunComparisonAndFlakyPanel";
+import { CoverageAndQualityGateCard } from "@/components/testing/CoverageAndQualityGateCard";
+import { TestAnalyticsDashboard, TestResultArtifactViewer } from "@/components/testing/TestAnalyticsDashboard";
 
 interface TestCaseResult {
   id?: string;
@@ -62,11 +68,15 @@ interface TestCaseResult {
   name?: string;
   className?: string;
   classname?: string;
-  status: "PASSED" | "FAILED" | "SKIPPED";
+  status: "PASSED" | "FAILED" | "SKIPPED" | "BLOCKED";
   durationMs?: number;
   errorMessage?: string;
   failureMessage?: string;
   stackTrace?: string;
+  isFlaky?: boolean;
+  attemptNumber?: number;
+  failureFingerprint?: string;
+  notes?: string;
 }
 
 interface DiagnosisResult {
@@ -181,6 +191,14 @@ export default function TestRunsPage() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [applyingFixForTest, setApplyingFixForTest] = useState<string | null>(null);
   const [fixPrUrlMap, setFixPrUrlMap] = useState<Record<string, string>>({});
+
+  // Enterprise QA Tabs, Multi-Format Upload, Filtered Inspector & Live SSE
+  const [activeTab, setActiveTab] = useState<"runs" | "planning" | "diff" | "coverage" | "analytics">("runs");
+  const [showMultiFormatModal, setShowMultiFormatModal] = useState(false);
+  const [resultStatusFilter, setResultStatusFilter] = useState<string>("");
+  const [resultQuery, setResultQuery] = useState<string>("");
+  const [resultFlakyOnly, setResultFlakyOnly] = useState<boolean>(false);
+  const [liveStreamConnected, setLiveStreamConnected] = useState<boolean>(false);
 
   const showNotification = (msg: string) => {
     setSuccessToast(msg);
@@ -355,25 +373,99 @@ export default function TestRunsPage() {
   }, [fetchRuns]);
 
   // Open Inspector Modal
-  const openInspector = async (run: TestRun) => {
-    setSelectedRun(run);
+  const loadInspectorResults = useCallback(async (runId: string, status?: string, q?: string, flakyOnly?: boolean) => {
     setLoadingResults(true);
-    setDiagnosisResult(null);
-    setOpenedPrUrl(null);
     try {
-      const results = await apiClient.get<any[]>(`/api/v1/test-runs/${run.id}/results`);
-      if (Array.isArray(results) && results.length > 0) {
-        setTestResults(results);
-      } else {
-        setTestResults([]);
-      }
+      const page = await apiClient.getTestResultsFiltered<TestCaseResult>(runId, {
+        status: status || undefined,
+        q: q || undefined,
+        flakyOnly: flakyOnly || undefined,
+      });
+      setTestResults(page.items);
     } catch (err) {
       console.warn("Could not fetch test results for run:", err);
       setTestResults([]);
     } finally {
       setLoadingResults(false);
     }
+  }, []);
+
+  const openInspector = async (run: TestRun) => {
+    setSelectedRun(run);
+    setDiagnosisResult(null);
+    setOpenedPrUrl(null);
+    setResultStatusFilter("");
+    setResultQuery("");
+    setResultFlakyOnly(false);
+    await loadInspectorResults(run.id);
   };
+
+  useEffect(() => {
+    if (!selectedRun) return;
+    loadInspectorResults(selectedRun.id, resultStatusFilter, resultQuery, resultFlakyOnly);
+  }, [selectedRun?.id, resultStatusFilter, resultQuery, resultFlakyOnly, loadInspectorResults, selectedRun]);
+
+  // Live SSE Stream for active RUNNING / QUEUED inspected run with CRLF support & reconnect
+  useEffect(() => {
+    if (!selectedRun || (selectedRun.status !== "RUNNING" && selectedRun.status !== "QUEUED")) {
+      setLiveStreamConnected(false);
+      return;
+    }
+    const controller = new AbortController();
+    let backoffMs = 1000;
+    let cancelled = false;
+
+    const connectSse = async () => {
+      while (!cancelled && !controller.signal.aborted) {
+        try {
+          const url = `${apiClient.getBaseUrl()}/api/v1/test-runs/${selectedRun.id}/events/stream`;
+          const headers = apiClient.getStreamHeaders(`/api/v1/test-runs/${selectedRun.id}/events/stream`);
+          const res = await fetch(url, { headers, signal: controller.signal });
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            setLiveStreamConnected(false);
+            return;
+          }
+          if (!res.ok || !res.body) {
+            throw new Error(`SSE status ${res.status}`);
+          }
+          backoffMs = 1000;
+          setLiveStreamConnected(true);
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (!cancelled && !controller.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const { frames, remainder } = splitSseFrames(buffer);
+            buffer = remainder;
+            for (const frame of frames) {
+              if (!frame.trim() || frame.startsWith(":")) continue;
+              const eventLine = frame.split(/\r?\n/).find((l) => l.startsWith("event:"));
+              const eventName = eventLine ? eventLine.slice(6).trim() : "";
+              if (eventName && eventName !== "CONNECTED") {
+                await loadInspectorResults(selectedRun.id, resultStatusFilter, resultQuery, resultFlakyOnly);
+                fetchRuns(true);
+              }
+            }
+          }
+          setLiveStreamConnected(false);
+        } catch {
+          setLiveStreamConnected(false);
+        }
+        if (cancelled || controller.signal.aborted) return;
+        await new Promise((r) => setTimeout(r, backoffMs));
+        backoffMs = Math.min(30_000, backoffMs * 2);
+      }
+    };
+
+    connectSse();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      setLiveStreamConnected(false);
+    };
+  }, [selectedRun, resultStatusFilter, resultQuery, resultFlakyOnly, loadInspectorResults, fetchRuns]);
 
   // Sync GitHub Actions CI
   const handleSyncWorkflowRuns = async () => {
@@ -765,6 +857,16 @@ export default function TestRunsPage() {
             </Button>
 
             <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowMultiFormatModal(true)}
+              className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
+            >
+              <FileCode className="h-3.5 w-3.5 text-zinc-400" />
+              Multi-Format / Coverage
+            </Button>
+
+            <Button
               size="sm"
               onClick={() => setShowGenerateTestsModal(true)}
               className="h-8 text-xs gap-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium"
@@ -815,6 +917,64 @@ export default function TestRunsPage() {
         </div>
       )}
 
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1C1C21] pb-2">
+        {[
+          { key: "runs", label: "Runs & Execution" },
+          { key: "planning", label: "Test Plans & Cases" },
+          { key: "diff", label: "Run Diff & Flaky Tests" },
+          { key: "coverage", label: "Coverage & Quality Gates" },
+          { key: "analytics", label: "QA Analytics & MTTF" },
+        ].map((tab) => (
+          <Button
+            key={tab.key}
+            type="button"
+            size="sm"
+            variant={activeTab === tab.key ? "default" : "outline"}
+            onClick={() => setActiveTab(tab.key as typeof activeTab)}
+            className="h-7 text-xs"
+          >
+            {tab.label}
+          </Button>
+        ))}
+      </div>
+
+      {activeTab === "planning" && (
+        <TestPlanAndCaseManager
+          workspaceId={activeWorkspace?.id || ""}
+          repositories={repositories}
+          onRunLaunched={() => fetchRuns(true)}
+          onNotify={showNotification}
+        />
+      )}
+
+      {activeTab === "diff" && (
+        <RunComparisonAndFlakyPanel
+          workspaceId={activeWorkspace?.id || ""}
+          runs={filteredRuns}
+          repositoryFilter={selectedRepoFilter}
+          onNotify={showNotification}
+        />
+      )}
+
+      {activeTab === "coverage" && (
+        <CoverageAndQualityGateCard
+          workspaceId={activeWorkspace?.id || ""}
+          runs={filteredRuns}
+          selectedRun={activeSelectedRun}
+          onNotify={showNotification}
+        />
+      )}
+
+      {activeTab === "analytics" && (
+        <TestAnalyticsDashboard
+          workspaceId={activeWorkspace?.id || ""}
+          repositoryFilter={selectedRepoFilter}
+        />
+      )}
+
+      {activeTab === "runs" && (
+        <>
       {/* 4-Column Metrics Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
@@ -1004,6 +1164,8 @@ export default function TestRunsPage() {
           </Table>
         )}
       </Card>
+        </>
+      )}
 
       {/* Inspector Modal with AI Failure Diagnosis & Fix PR */}
       {activeSelectedRun && (
@@ -1037,6 +1199,40 @@ export default function TestRunsPage() {
                   {activeSelectedRun.durationMs && activeSelectedRun.durationMs > 0 ? `${(activeSelectedRun.durationMs / 1000).toFixed(2)}s` : "—"}
                 </span>
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+              <Input
+                placeholder="Filter results by name or error..."
+                value={resultQuery}
+                onChange={(e) => setResultQuery(e.target.value)}
+                className="h-7 text-xs sm:col-span-2"
+              />
+              <select
+                aria-label="Filter Results by Status"
+                value={resultStatusFilter}
+                onChange={(e) => setResultStatusFilter(e.target.value)}
+                className="bg-[#09090B] border border-[#26262C] rounded px-2 py-1 text-xs text-zinc-200 h-7"
+              >
+                <option value="">All Statuses</option>
+                <option value="PASSED">PASSED</option>
+                <option value="FAILED">FAILED</option>
+                <option value="BLOCKED">BLOCKED</option>
+                <option value="SKIPPED">SKIPPED</option>
+              </select>
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer px-1">
+                <input
+                  type="checkbox"
+                  checked={resultFlakyOnly}
+                  onChange={(e) => setResultFlakyOnly(e.target.checked)}
+                />
+                Flaky only
+                {liveStreamConnected && (
+                  <Badge variant="outline" className="text-[9px] text-emerald-400 border-emerald-800 ml-auto">
+                    LIVE
+                  </Badge>
+                )}
+              </label>
             </div>
 
             {loadingResults ? (
@@ -1099,6 +1295,16 @@ export default function TestRunsPage() {
                       <div className="text-[11px] font-mono text-rose-300 bg-rose-950/30 p-2 rounded border border-rose-900/50">
                         {t.failureMessage || t.errorMessage}
                       </div>
+                    )}
+
+                    {t.isFlaky && (
+                      <Badge variant="outline" className="text-[9px] font-mono text-amber-300 border-amber-800">
+                        FLAKY (attempt {t.attemptNumber || 1})
+                      </Badge>
+                    )}
+
+                    {t.id && activeSelectedRun?.id && (
+                      <TestResultArtifactViewer runId={activeSelectedRun.id} resultId={t.id} />
                     )}
                   </div>
                 ))}
@@ -1599,6 +1805,18 @@ export default function TestRunsPage() {
           </Button>
         </DialogFooter>
       </Dialog>
+
+      <MultiFormatUploadModal
+        open={showMultiFormatModal}
+        onOpenChange={setShowMultiFormatModal}
+        repositories={repositories}
+        existingRuns={filteredRuns}
+        onSuccess={async (msg) => {
+          showNotification(msg);
+          workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, resourcePrefixes: ["test-runs:"] });
+          await fetchRuns(true);
+        }}
+      />
     </div>
   );
 }

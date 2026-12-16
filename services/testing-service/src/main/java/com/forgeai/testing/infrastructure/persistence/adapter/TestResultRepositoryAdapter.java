@@ -9,7 +9,9 @@ import com.forgeai.testing.infrastructure.persistence.repository.SpringDataTestR
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Component
@@ -23,7 +25,7 @@ public class TestResultRepositoryAdapter implements TestResultRepository {
     @Override
     public TestResult save(TestResult result) {
         TestResultJpaEntity entity = mapper.toEntity(result);
-        return mapper.toDomain(jpaRepository.save(entity));
+        return mapper.toDomain(jpaRepository.saveAndFlush(entity));
     }
 
     @Override
@@ -49,6 +51,12 @@ public class TestResultRepositoryAdapter implements TestResultRepository {
     }
 
     @Override
+    public Optional<TestResult> findByWorkspaceIdAndTestRunIdAndTestCaseId(UUID workspaceId, UUID testRunId, UUID testCaseId) {
+        return jpaRepository.findByWorkspaceIdAndTestRunIdAndTestCaseId(workspaceId, testRunId, testCaseId)
+                .map(mapper::toDomain);
+    }
+
+    @Override
     public List<TestResult> findAllByOrganizationIdAndTestCaseId(UUID organizationId, UUID testCaseId) {
         return jpaRepository.findAllByOrganizationIdAndTestCaseId(organizationId, testCaseId).stream()
                 .map(mapper::toDomain)
@@ -60,5 +68,17 @@ public class TestResultRepositoryAdapter implements TestResultRepository {
         return jpaRepository.findAllByWorkspaceIdAndTestCaseId(workspaceId, testCaseId).stream()
                 .map(mapper::toDomain)
                 .toList();
+    }
+
+    @Override
+    public List<TestResult> findAllByWorkspaceId(UUID workspaceId) {
+        return jpaRepository.findAllByWorkspaceId(workspaceId).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public int deleteByWorkspaceIdAndCreatedAtBefore(UUID workspaceId, Instant cutoff) {
+        return jpaRepository.deleteByWorkspaceIdAndCreatedAtBefore(workspaceId, cutoff);
     }
 }

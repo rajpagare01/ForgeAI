@@ -32,6 +32,9 @@ public class TestRunApplicationService {
     private final TestCaseRepository testCaseRepository;
     private final OutboxService outboxService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TestRunEventStreamService eventStreamService;
+
     private UUID resolveWorkspace(UUID workspaceId, UUID organizationId) {
         if (organizationId != null)
             return organizationId;
@@ -112,6 +115,7 @@ public class TestRunApplicationService {
         int passed = 0;
         int failed = 0;
         int skipped = 0;
+        int blocked = 0;
         long duration = 0L;
 
         for (TestResult r : results) {
@@ -119,6 +123,8 @@ public class TestRunApplicationService {
                 passed++;
             } else if (r.getStatus() == TestResultStatus.FAILED) {
                 failed++;
+            } else if (r.getStatus() == TestResultStatus.BLOCKED) {
+                blocked++;
             } else if (r.getStatus() == TestResultStatus.SKIPPED) {
                 skipped++;
             }
@@ -127,7 +133,11 @@ public class TestRunApplicationService {
             }
         }
 
-        run.finalizeRun(passed, failed, skipped, duration);
+        if (blocked > 0) {
+            run.finalizeRun(passed, failed, skipped, blocked, duration);
+        } else {
+            run.finalizeRun(passed, failed, skipped, duration);
+        }
         TestRun updated = testRunRepository.save(run);
 
         if (failed > 0) {
@@ -163,6 +173,20 @@ public class TestRunApplicationService {
 
         log.info("Finalized test run: id={}, status={}, total={}, passed={}, failed={}, skipped={}",
                 updated.getId(), updated.getStatus(), updated.getTotalTests(), passed, failed, skipped);
+        if (eventStreamService != null) {
+            eventStreamService.publish(new com.forgeai.testing.presentation.dto.TestRunStreamEvent(
+                    "RUN_COMPLETED",
+                    updated.getWorkspaceId(),
+                    updated.getId(),
+                    updated.getRepositoryId(),
+                    updated.getStatus() != null ? updated.getStatus().name() : "PASSED",
+                    java.util.Map.of(
+                            "totalTests", updated.getTotalTests() != null ? updated.getTotalTests() : 0,
+                            "passedTests", passed,
+                            "failedTests", failed,
+                            "skippedTests", updated.getSkippedTests() != null ? updated.getSkippedTests() : 0),
+                    Instant.now()));
+        }
         return updated;
     }
 
@@ -204,6 +228,16 @@ public class TestRunApplicationService {
 
     @Transactional(readOnly = true)
     public List<TestResult> getTestResults(UUID workspaceId, UUID organizationId, UUID runId) {
+        return searchTestResults(workspaceId, organizationId, runId,
+                com.forgeai.testing.application.dto.TestResultSearchCriteria.builder().build()).items();
+    }
+
+    @Transactional(readOnly = true)
+    public com.forgeai.testing.application.dto.TestResultPage searchTestResults(
+            UUID workspaceId,
+            UUID organizationId,
+            UUID runId,
+            com.forgeai.testing.application.dto.TestResultSearchCriteria criteria) {
         UUID effectiveWsId = resolveWorkspace(workspaceId, organizationId);
         List<TestResult> results = testResultRepository.findAllByWorkspaceIdAndTestRunId(effectiveWsId, runId);
         List<UUID> tcIds = results.stream()
@@ -211,21 +245,92 @@ public class TestRunApplicationService {
                 .filter(java.util.Objects::nonNull)
                 .distinct()
                 .toList();
-        if (!tcIds.isEmpty()) {
-            java.util.Map<UUID, TestCase> tcById = testCaseRepository.findAllByIdInAndWorkspaceId(tcIds, effectiveWsId)
-                    .stream()
-                    .collect(java.util.stream.Collectors.toMap(TestCase::getId, tc -> tc, (a, b) -> a));
-            for (TestResult r : results) {
-                if (r.getTestCaseId() != null) {
-                    TestCase tc = tcById.get(r.getTestCaseId());
-                    if (tc != null) {
-                        r.setName(tc.getName());
-                        r.setTestCaseName(tc.getName());
-                        r.setClassname(tc.getClassname());
-                    }
+
+        java.util.Map<UUID, TestCase> tcById = tcIds.isEmpty()
+                ? java.util.Map.of()
+                : testCaseRepository.findAllByIdInAndWorkspaceId(tcIds, effectiveWsId)
+                        .stream()
+                        .collect(java.util.stream.Collectors.toMap(TestCase::getId, tc -> tc, (a, b) -> a));
+
+        for (TestResult r : results) {
+            if (r.getTestCaseId() != null) {
+                TestCase tc = tcById.get(r.getTestCaseId());
+                if (tc != null) {
+                    r.setName(tc.getName());
+                    r.setTestCaseName(tc.getName());
+                    r.setClassname(tc.getClassname());
                 }
             }
         }
-        return results;
+
+        if (criteria == null || !criteria.hasQueryOrPagination()) {
+            int total = results.size();
+            return new com.forgeai.testing.application.dto.TestResultPage(
+                    results, total, 0, total, total == 0 ? 0 : 1);
+        }
+
+        String lowerQuery = criteria.query() != null && !criteria.query().isBlank()
+                ? criteria.query().trim().toLowerCase(java.util.Locale.ROOT)
+                : null;
+
+        java.util.stream.Stream<TestResult> stream = results.stream();
+        if (criteria.status() != null) {
+            stream = stream.filter(r -> r.getStatus() == criteria.status());
+        }
+        if (criteria.suiteId() != null) {
+            stream = stream.filter(r -> {
+                TestCase tc = r.getTestCaseId() != null ? tcById.get(r.getTestCaseId()) : null;
+                return tc != null && criteria.suiteId().equals(tc.getSuiteId());
+            });
+        }
+        if (Boolean.TRUE.equals(criteria.flakyOnly())) {
+            stream = stream.filter(r -> Boolean.TRUE.equals(r.getIsFlaky()));
+        }
+        if (lowerQuery != null) {
+            stream = stream.filter(r ->
+                    (r.getName() != null && r.getName().toLowerCase(java.util.Locale.ROOT).contains(lowerQuery))
+                    || (r.getClassname() != null && r.getClassname().toLowerCase(java.util.Locale.ROOT).contains(lowerQuery))
+                    || (r.getErrorMessage() != null && r.getErrorMessage().toLowerCase(java.util.Locale.ROOT).contains(lowerQuery)));
+        }
+
+        List<TestResult> filtered = stream.toList();
+        if (criteria.sortBy() != null && !criteria.sortBy().isBlank()) {
+            java.util.Comparator<TestResult> comparator = switch (criteria.sortBy().trim()) {
+                case "name", "testCaseName" -> java.util.Comparator.comparing(
+                        r -> r.getName() != null ? r.getName() : "",
+                        String.CASE_INSENSITIVE_ORDER);
+                case "status" -> java.util.Comparator.comparing(
+                        r -> r.getStatus() != null ? r.getStatus().name() : "");
+                case "durationMs" -> java.util.Comparator.comparing(
+                        r -> r.getDurationMs() != null ? r.getDurationMs() : 0L);
+                default -> java.util.Comparator.comparing(
+                        TestResult::getCreatedAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+            };
+            if ("desc".equalsIgnoreCase(criteria.sortDir())) {
+                comparator = comparator.reversed();
+            }
+            filtered = filtered.stream().sorted(comparator).toList();
+        }
+
+        long totalCount = filtered.size();
+        if (criteria.page() == null && criteria.size() == null) {
+            return new com.forgeai.testing.application.dto.TestResultPage(
+                    filtered, totalCount, 0, (int) totalCount, totalCount == 0 ? 0 : 1);
+        }
+
+        int page = criteria.page() != null ? Math.max(0, criteria.page()) : 0;
+        int size = criteria.size() != null ? Math.max(1, Math.min(500, criteria.size())) : 50;
+        int fromIndex = Math.min(page * size, filtered.size());
+        int toIndex = Math.min(fromIndex + size, filtered.size());
+        int totalPages = filtered.isEmpty() ? 0 : (int) Math.ceil((double) totalCount / size);
+
+        return new com.forgeai.testing.application.dto.TestResultPage(
+                filtered.subList(fromIndex, toIndex),
+                totalCount,
+                page,
+                size,
+                totalPages
+        );
     }
 }

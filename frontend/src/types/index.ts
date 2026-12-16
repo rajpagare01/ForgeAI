@@ -872,5 +872,260 @@ export interface TaskTraceabilityResponse {
   generatedAt: string;
 }
 
+// Enterprise Testing & QA Expansion Types
+export type TestPriorityLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type TestExecutionKind = "AUTOMATED" | "MANUAL";
+export type TestPlanStatus = "DRAFT" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
+export type TestReportFormat =
+  | "JUNIT_XML"
+  | "TESTNG_XML"
+  | "PLAYWRIGHT_JSON"
+  | "JEST_JSON"
+  | "PYTEST_JSON"
+  | "ALLURE_JSON"
+  | "SARIF_JSON";
+export type CoverageFormat = "JACOCO_XML" | "COBERTURA_XML" | "LCOV";
+export type ArtifactType =
+  | "SCREENSHOT"
+  | "TRACE_ZIP"
+  | "HAR"
+  | "CONSOLE_LOG"
+  | "VIDEO"
+  | "OTHER";
+
+export interface TestStep {
+  stepNumber: number;
+  action: string;
+  expectedResult: string;
+  testData?: string;
+}
+
+export interface TestSuiteRecord {
+  id: string;
+  repositoryId: string;
+  name: string;
+  framework: string;
+  description?: string;
+  tags?: string[];
+  priority?: TestPriorityLevel;
+  executionType: TestExecutionKind;
+  version?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TestCaseRecord {
+  id: string;
+  suiteId: string;
+  name: string;
+  classname?: string;
+  requirementKey?: string;
+  description?: string;
+  tags?: string[];
+  priority?: TestPriorityLevel;
+  executionType: TestExecutionKind;
+  steps?: TestStep[];
+  expectedResult?: string;
+  version?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TestPlan {
+  id: string;
+  projectId?: string;
+  name: string;
+  description?: string;
+  targetRelease?: string;
+  status: TestPlanStatus;
+  createdBy?: string;
+  suiteIds: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface FlakyTestSummary {
+  testCaseId: string;
+  testCaseName: string;
+  classname?: string | null;
+  requirementKey?: string | null;
+  totalRunsEvaluated: number;
+  flipCount: number;
+  flipRate: number;
+  quarantined: boolean;
+  quarantineId?: string | null;
+  quarantineReason?: string | null;
+  quarantineExpiresAt?: string | null;
+  recentStatuses?: string[];
+}
+
+export interface TestRunComparisonEntry {
+  testCaseId: string;
+  testCaseName: string;
+  classname?: string | null;
+  requirementKey?: string | null;
+  category: string;
+  changeType: string;
+  baselineStatus?: string | null;
+  currentStatus?: string | null;
+  failureFingerprint?: string | null;
+  errorMessage?: string | null;
+  flaky: boolean;
+  quarantined: boolean;
+}
+
+export interface TestRunFailureCluster {
+  failureFingerprint: string;
+  sampleErrorMessage?: string | null;
+  count: number;
+  failures: TestRunComparisonEntry[];
+}
+
+export interface TestRunComparison {
+  runId: string;
+  baselineRunId: string;
+  summary: {
+    newFailuresCount: number;
+    existingFailuresCount: number;
+    newlyFixedCount: number;
+    flakyCount: number;
+    addedOrRemovedCount: number;
+    failureClustersCount: number;
+  };
+  newFailures: TestRunComparisonEntry[];
+  existingFailures: TestRunComparisonEntry[];
+  newlyFixed: TestRunComparisonEntry[];
+  flaky: TestRunComparisonEntry[];
+  addedOrRemoved: TestRunComparisonEntry[];
+  failureClusters: TestRunFailureCluster[];
+}
+
+export interface CoverageFileEntry {
+  filePath: string;
+  linesCovered: number;
+  linesTotal: number;
+  lineCoveragePct: number;
+  branchCoveragePct: number;
+  methodCoveragePct: number;
+}
+
+export interface CoverageReport {
+  id: string;
+  testRunId: string;
+  repositoryId: string;
+  commitSha: string;
+  branch?: string | null;
+  format: CoverageFormat;
+  lineCoveragePct: number;
+  branchCoveragePct: number;
+  methodCoveragePct: number;
+  linesCovered: number;
+  linesTotal: number;
+  fileBreakdown: CoverageFileEntry[];
+  createdAt: string;
+}
+
+export interface CoverageTrendPoint {
+  coverageReportId: string;
+  testRunId: string;
+  repositoryId: string;
+  commitSha: string;
+  branch?: string | null;
+  format: CoverageFormat;
+  lineCoveragePct: number;
+  branchCoveragePct: number;
+  methodCoveragePct: number;
+  linesCovered: number;
+  linesTotal: number;
+  createdAt: string;
+}
+
+export interface QualityGatePolicy {
+  id: string;
+  projectId?: string | null;
+  name: string;
+  minPassRatePct?: number | null;
+  minLineCoveragePct?: number | null;
+  maxCoverageDropPct?: number | null;
+  failOnNewRegressions: boolean;
+  ignoreQuarantinedFlaky: boolean;
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface QualityGateRuleViolation {
+  rule: string;
+  actualValue: string;
+  thresholdValue: string;
+  message: string;
+}
+
+export interface QualityGateEvaluation {
+  runId: string;
+  policyId?: string | null;
+  policyName: string;
+  status: "PASSED" | "FAILED";
+  rawPassRatePct: number;
+  effectivePassRatePct: number;
+  totalTests: number;
+  passedTests: number;
+  effectiveFailedTests: number;
+  ignoredQuarantinedFailures: number;
+  lineCoveragePct?: number | null;
+  coverageDeltaPct?: number | null;
+  violations: QualityGateRuleViolation[];
+  evaluatedAt: string;
+}
+
+export interface TestResultArtifact {
+  id: string;
+  testRunId: string;
+  testResultId: string;
+  artifactType: ArtifactType;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface TestAnalyticsTrends {
+  days: number;
+  totalRuns: number;
+  avgRunDurationMs: number;
+  overallPassRatePct: number;
+  mttfHours: number;
+  mttfMs: number;
+  resolvedBreakagesCount: number;
+  dailyTrends: Array<{
+    date: string;
+    totalRuns: number;
+    passedRuns: number;
+    failedRuns: number;
+    totalTests: number;
+    passedTests: number;
+    passRatePct: number;
+    avgDurationMs: number;
+  }>;
+  topFailingRequirements: Array<{
+    requirementKey: string;
+    failedCount: number;
+    totalExecutions: number;
+    failureRatePct: number;
+  }>;
+}
+
+export interface DurationRegressionEntry {
+  testCaseId: string;
+  testCaseName: string;
+  classname?: string | null;
+  latestRunId: string;
+  latestDurationMs: number;
+  historicalP95Ms: number;
+  slowdownRatio: number;
+  sampleCount: number;
+}
+
+
 
 

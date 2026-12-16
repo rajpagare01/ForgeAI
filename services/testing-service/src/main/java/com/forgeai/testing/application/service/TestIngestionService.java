@@ -11,8 +11,11 @@ import com.forgeai.testing.domain.repository.TestResultRepository;
 import com.forgeai.testing.domain.repository.TestRunRepository;
 import com.forgeai.testing.domain.repository.TestSuiteRepository;
 import com.forgeai.testing.infrastructure.parser.JunitXmlParser;
+import com.forgeai.testing.infrastructure.parser.ReportFormat;
+import com.forgeai.testing.infrastructure.parser.TestReportParser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,8 +37,17 @@ public class TestIngestionService {
     private final java.util.concurrent.ConcurrentHashMap<String, Object> upsertLocks =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private List<TestReportParser> reportParsers = List.of();
+
+    @Autowired(required = false)
+    private FlakyTestDetectionService flakyTestDetectionService;
+
+    @Autowired(required = false)
+    private TestRunEventStreamService eventStreamService;
 
     @Transactional
     public int ingestBatch(UUID organizationId, UUID runId, List<RecordTestResultItem> items) {
@@ -93,6 +105,11 @@ public class TestIngestionService {
                 }
             }
 
+            String fingerprint = (item.status() == com.forgeai.testing.domain.model.TestResultStatus.FAILED
+                    || item.status() == com.forgeai.testing.domain.model.TestResultStatus.BLOCKED)
+                    ? FailureFingerprintUtil.computeFingerprint(item.errorMessage(), item.stackTrace())
+                    : null;
+
             // 3. Assemble TestResult
             TestResult result = TestResult.builder()
                     .organizationId(organizationId)
@@ -104,14 +121,31 @@ public class TestIngestionService {
                     .durationMs(item.durationMs() != null ? item.durationMs() : 0L)
                     .errorMessage(item.errorMessage())
                     .stackTrace(item.stackTrace())
+                    .attemptNumber(item.attemptNumber() != null ? item.attemptNumber() : 1)
+                    .isFlaky(false)
+                    .failureFingerprint(fingerprint)
                     .createdAt(now)
                     .build();
 
             resultsToSave.add(result);
         }
 
+        if (flakyTestDetectionService != null) {
+            flakyTestDetectionService.evaluateAndMarkFlakiness(effectiveWsId, run, resultsToSave);
+        }
+
         testResultRepository.saveAll(resultsToSave);
         log.info("Ingested {} test results for runId={}, wsId={}, orgId={}", resultsToSave.size(), runId, effectiveWsId, organizationId);
+        if (eventStreamService != null) {
+            eventStreamService.publish(new com.forgeai.testing.presentation.dto.TestRunStreamEvent(
+                    "RUN_RESULTS_INGESTED",
+                    effectiveWsId,
+                    run.getId(),
+                    run.getRepositoryId(),
+                    run.getStatus() != null ? run.getStatus().name() : "RUNNING",
+                    Map.of("ingestedCount", resultsToSave.size()),
+                    now));
+        }
         return resultsToSave.size();
     }
 
@@ -122,7 +156,15 @@ public class TestIngestionService {
 
     @Transactional
     public int ingestJunitXml(UUID workspaceId, UUID organizationId, String scope, UUID runId, byte[] xmlBytes) {
-        List<JunitXmlParser.ParsedSuite> parsedSuites = junitXmlParser.parse(xmlBytes);
+        return ingestReport(workspaceId, organizationId, scope, runId, ReportFormat.JUNIT_XML, xmlBytes);
+    }
+
+    @Transactional
+    public int ingestReport(UUID workspaceId, UUID organizationId, String scope, UUID runId,
+                            ReportFormat format, byte[] payload) {
+        ReportFormat effectiveFormat = format != null ? format : ReportFormat.JUNIT_XML;
+        TestReportParser parser = resolveParser(effectiveFormat);
+        List<JunitXmlParser.ParsedSuite> parsedSuites = parser.parse(payload);
         List<RecordTestResultItem> items = new ArrayList<>();
 
         for (JunitXmlParser.ParsedSuite suite : parsedSuites) {
@@ -135,12 +177,27 @@ public class TestIngestionService {
                         c.getStatus(),
                         c.getDurationMs(),
                         c.getErrorMessage(),
-                        c.getStackTrace()
+                        c.getStackTrace(),
+                        c.getAttemptNumber() != null ? c.getAttemptNumber() : 1
                 ));
             }
         }
 
         return ingestBatch(workspaceId, organizationId, scope, runId, items);
+    }
+
+    private TestReportParser resolveParser(ReportFormat format) {
+        if (reportParsers != null) {
+            for (TestReportParser p : reportParsers) {
+                if (p.getFormat() == format) {
+                    return p;
+                }
+            }
+        }
+        if (format == ReportFormat.JUNIT_XML) {
+            return junitXmlParser;
+        }
+        throw new IllegalArgumentException("Unsupported test report format: " + format);
     }
 
     private TestSuite resolveOrCreateSuite(UUID effectiveWsId, UUID organizationId, String effectiveScope,

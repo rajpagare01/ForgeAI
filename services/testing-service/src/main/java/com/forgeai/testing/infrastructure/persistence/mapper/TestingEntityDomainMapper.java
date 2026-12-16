@@ -1,11 +1,66 @@
 package com.forgeai.testing.infrastructure.persistence.mapper;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgeai.testing.domain.model.*;
 import com.forgeai.testing.infrastructure.persistence.entity.*;
 import org.springframework.stereotype.Component;
 
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+
 @Component
 public class TestingEntityDomainMapper {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<TestStep>> STEP_LIST_TYPE = new TypeReference<>() {};
+
+    public List<String> readTags(String tagsJson) {
+        if (tagsJson == null || tagsJson.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            return JSON.readValue(tagsJson, STRING_LIST_TYPE);
+        } catch (JsonProcessingException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    public String writeTags(List<String> tags) {
+        if (tags == null) {
+            return "[]";
+        }
+        try {
+            return JSON.writeValueAsString(tags);
+        } catch (JsonProcessingException e) {
+            return "[]";
+        }
+    }
+
+    public List<TestStep> readSteps(String stepsJson) {
+        if (stepsJson == null || stepsJson.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            return JSON.readValue(stepsJson, STEP_LIST_TYPE);
+        } catch (JsonProcessingException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    public String writeSteps(List<TestStep> steps) {
+        if (steps == null) {
+            return "[]";
+        }
+        try {
+            return JSON.writeValueAsString(steps);
+        } catch (JsonProcessingException e) {
+            return "[]";
+        }
+    }
 
     public TestSuite toDomain(TestSuiteJpaEntity entity) {
         if (entity == null) return null;
@@ -17,8 +72,14 @@ public class TestingEntityDomainMapper {
                 .repositoryId(entity.getRepositoryId())
                 .name(entity.getName())
                 .framework(entity.getFramework())
+                .description(entity.getDescription())
+                .tags(readTags(entity.getTagsJson()))
+                .priority(entity.getPriority())
+                .executionType(entity.getExecutionType())
+                .version(entity.getVersion())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
+                .deletedAt(entity.getDeletedAt())
                 .build();
     }
 
@@ -32,8 +93,14 @@ public class TestingEntityDomainMapper {
                 .repositoryId(domain.getRepositoryId())
                 .name(domain.getName())
                 .framework(domain.getFramework() != null ? domain.getFramework() : "JUNIT")
+                .description(domain.getDescription())
+                .tagsJson(writeTags(domain.getTags()))
+                .priority(domain.getPriority() != null ? domain.getPriority() : "MEDIUM")
+                .executionType(domain.getExecutionType() != null ? domain.getExecutionType() : "AUTOMATED")
+                .version(domain.getVersion() != null ? domain.getVersion() : 1)
                 .createdAt(domain.getCreatedAt())
                 .updatedAt(domain.getUpdatedAt())
+                .deletedAt(domain.getDeletedAt())
                 .build();
     }
 
@@ -48,8 +115,16 @@ public class TestingEntityDomainMapper {
                 .name(entity.getName())
                 .classname(entity.getClassname())
                 .requirementKey(entity.getRequirementKey())
+                .description(entity.getDescription())
+                .tags(readTags(entity.getTagsJson()))
+                .priority(entity.getPriority())
+                .executionType(entity.getExecutionType())
+                .steps(readSteps(entity.getStepsJson()))
+                .expectedResult(entity.getExpectedResult())
+                .version(entity.getVersion())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
+                .deletedAt(entity.getDeletedAt())
                 .build();
     }
 
@@ -64,8 +139,16 @@ public class TestingEntityDomainMapper {
                 .name(domain.getName())
                 .classname(domain.getClassname())
                 .requirementKey(domain.getRequirementKey())
+                .description(domain.getDescription())
+                .tagsJson(writeTags(domain.getTags()))
+                .priority(domain.getPriority() != null ? domain.getPriority() : "MEDIUM")
+                .executionType(domain.getExecutionType() != null ? domain.getExecutionType() : "AUTOMATED")
+                .stepsJson(writeSteps(domain.getSteps()))
+                .expectedResult(domain.getExpectedResult())
+                .version(domain.getVersion() != null ? domain.getVersion() : 1)
                 .createdAt(domain.getCreatedAt())
                 .updatedAt(domain.getUpdatedAt())
+                .deletedAt(domain.getDeletedAt())
                 .build();
     }
 
@@ -96,6 +179,8 @@ public class TestingEntityDomainMapper {
                 .headBranch(entity.getHeadBranch())
                 .triggerEvent(entity.getTriggerEvent())
                 .htmlUrl(entity.getHtmlUrl())
+                .testPlanId(entity.getTestPlanId())
+                .executionMode(entity.getExecutionMode())
                 .updatedAt(entity.getUpdatedAt())
                 .build();
     }
@@ -127,6 +212,8 @@ public class TestingEntityDomainMapper {
                 .headBranch(domain.getHeadBranch())
                 .triggerEvent(domain.getTriggerEvent())
                 .htmlUrl(domain.getHtmlUrl())
+                .testPlanId(domain.getTestPlanId())
+                .executionMode(domain.getExecutionMode() != null ? domain.getExecutionMode() : "AUTOMATED")
                 .updatedAt(domain.getUpdatedAt())
                 .build();
     }
@@ -144,6 +231,12 @@ public class TestingEntityDomainMapper {
                 .durationMs(entity.getDurationMs())
                 .errorMessage(entity.getErrorMessage())
                 .stackTrace(entity.getStackTrace())
+                .notes(entity.getNotes())
+                .executedBy(entity.getExecutedBy())
+                .stepResultsJson(entity.getStepResultsJson())
+                .attemptNumber(entity.getAttemptNumber() != null ? entity.getAttemptNumber() : 1)
+                .isFlaky(Boolean.TRUE.equals(entity.getIsFlaky()))
+                .failureFingerprint(entity.getFailureFingerprint())
                 .createdAt(entity.getCreatedAt())
                 .build();
     }
@@ -161,7 +254,53 @@ public class TestingEntityDomainMapper {
                 .durationMs(domain.getDurationMs() != null ? domain.getDurationMs() : 0L)
                 .errorMessage(domain.getErrorMessage())
                 .stackTrace(domain.getStackTrace())
+                .notes(domain.getNotes())
+                .executedBy(domain.getExecutedBy())
+                .stepResultsJson(domain.getStepResultsJson())
+                .attemptNumber(domain.getAttemptNumber() != null ? domain.getAttemptNumber() : 1)
+                .isFlaky(Boolean.TRUE.equals(domain.getIsFlaky()))
+                .failureFingerprint(domain.getFailureFingerprint())
                 .createdAt(domain.getCreatedAt())
+                .build();
+    }
+
+    public TestPlan toDomain(TestPlanJpaEntity entity) {
+        if (entity == null) return null;
+        return TestPlan.builder()
+                .id(entity.getId())
+                .workspaceId(entity.getWorkspaceId())
+                .organizationId(entity.getOrganizationId())
+                .scope(entity.getScope())
+                .projectId(entity.getProjectId())
+                .name(entity.getName())
+                .description(entity.getDescription())
+                .targetRelease(entity.getTargetRelease())
+                .status(entity.getStatus() != null ? TestPlanStatus.valueOf(entity.getStatus()) : TestPlanStatus.DRAFT)
+                .createdBy(entity.getCreatedBy())
+                .suiteIds(entity.getSuiteIds() != null ? List.copyOf(entity.getSuiteIds()) : List.of())
+                .createdAt(entity.getCreatedAt())
+                .updatedAt(entity.getUpdatedAt())
+                .deletedAt(entity.getDeletedAt())
+                .build();
+    }
+
+    public TestPlanJpaEntity toEntity(TestPlan domain) {
+        if (domain == null) return null;
+        return TestPlanJpaEntity.builder()
+                .id(domain.getId())
+                .workspaceId(domain.getWorkspaceId())
+                .organizationId(domain.getOrganizationId())
+                .scope(domain.getScope() != null ? domain.getScope() : (domain.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
+                .projectId(domain.getProjectId())
+                .name(domain.getName())
+                .description(domain.getDescription())
+                .targetRelease(domain.getTargetRelease())
+                .status(domain.getStatus() != null ? domain.getStatus().name() : "DRAFT")
+                .createdBy(domain.getCreatedBy())
+                .suiteIds(domain.getSuiteIds() != null ? new LinkedHashSet<>(domain.getSuiteIds()) : new LinkedHashSet<>())
+                .createdAt(domain.getCreatedAt())
+                .updatedAt(domain.getUpdatedAt())
+                .deletedAt(domain.getDeletedAt())
                 .build();
     }
 }

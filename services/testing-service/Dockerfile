@@ -32,10 +32,12 @@ RUN java -Djarmode=layertools -jar app.jar extract
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
-# Install curl for health probes and create unprivileged non-root user
+# Install curl for health probes and create unprivileged non-root user + persistent artifacts dir
 RUN apk add --no-cache curl tzdata && \
     addgroup -g 1000 -S forgeai && \
-    adduser -u 1000 -S forgeai -G forgeai
+    adduser -u 1000 -S forgeai -G forgeai && \
+    mkdir -p /app/data/test-artifacts && \
+    chown -R forgeai:forgeai /app/data
 
 # Copy layers in order of change frequency
 COPY --from=extractor --chown=forgeai:forgeai /extracted/dependencies/ ./

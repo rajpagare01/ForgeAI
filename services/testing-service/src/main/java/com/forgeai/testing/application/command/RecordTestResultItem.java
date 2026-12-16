@@ -27,5 +27,20 @@ public record RecordTestResultItem(
         String errorMessage,
 
         @JsonAlias({"stack_trace"})
-        String stackTrace
-) {}
+        String stackTrace,
+
+        @JsonAlias({"attempt_number"})
+        Integer attemptNumber
+) {
+    public RecordTestResultItem(
+            String suiteName,
+            String testName,
+            String classname,
+            String requirementKey,
+            TestResultStatus status,
+            Long durationMs,
+            String errorMessage,
+            String stackTrace) {
+        this(suiteName, testName, classname, requirementKey, status, durationMs, errorMessage, stackTrace, 1);
+    }
+}

@@ -30,6 +30,13 @@ public class TestCaseRepositoryAdapter implements TestCaseRepository {
                 entity.setName(testCase.getName());
                 entity.setClassname(testCase.getClassname());
                 entity.setRequirementKey(testCase.getRequirementKey());
+                entity.setDescription(testCase.getDescription());
+                entity.setTagsJson(mapper.writeTags(testCase.getTags()));
+                if (testCase.getPriority() != null) entity.setPriority(testCase.getPriority());
+                if (testCase.getExecutionType() != null) entity.setExecutionType(testCase.getExecutionType());
+                entity.setStepsJson(mapper.writeSteps(testCase.getSteps()));
+                entity.setExpectedResult(testCase.getExpectedResult());
+                entity.setDeletedAt(testCase.getDeletedAt());
                 entity.setUpdatedAt(Instant.now());
                 return mapper.toDomain(jpaRepository.saveAndFlush(entity));
             }
@@ -49,6 +56,11 @@ public class TestCaseRepositoryAdapter implements TestCaseRepository {
     }
 
     @Override
+    public Optional<TestCase> findActiveByIdAndWorkspaceId(UUID id, UUID workspaceId) {
+        return jpaRepository.findByIdAndWorkspaceIdAndDeletedAtIsNull(id, workspaceId).map(mapper::toDomain);
+    }
+
+    @Override
     public List<TestCase> findAllByIdInAndWorkspaceId(Collection<UUID> ids, UUID workspaceId) {
         if (ids == null || ids.isEmpty()) {
             return List.of();
@@ -60,27 +72,51 @@ public class TestCaseRepositoryAdapter implements TestCaseRepository {
 
     @Override
     public Optional<TestCase> findBySuiteIdAndNameAndClassname(UUID suiteId, String name, String classname) {
-        return jpaRepository.findBySuiteIdAndNameAndClassname(suiteId, name, classname)
+        return jpaRepository.findBySuiteIdAndNameAndClassnameAndDeletedAtIsNull(suiteId, name, classname)
                 .map(mapper::toDomain);
     }
 
     @Override
     public List<TestCase> findAllBySuiteId(UUID suiteId) {
-        return jpaRepository.findAllBySuiteId(suiteId).stream()
+        return jpaRepository.findAllBySuiteIdAndDeletedAtIsNull(suiteId).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<TestCase> findAllActiveByWorkspaceId(UUID workspaceId) {
+        return jpaRepository.findAllByWorkspaceIdAndDeletedAtIsNull(workspaceId).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<TestCase> findAllActiveBySuiteIdAndWorkspaceId(UUID suiteId, UUID workspaceId) {
+        return jpaRepository.findAllBySuiteIdAndWorkspaceIdAndDeletedAtIsNull(suiteId, workspaceId).stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<TestCase> findAllActiveBySuiteIdInAndWorkspaceId(Collection<UUID> suiteIds, UUID workspaceId) {
+        if (suiteIds == null || suiteIds.isEmpty()) {
+            return List.of();
+        }
+        return jpaRepository.findAllBySuiteIdInAndWorkspaceIdAndDeletedAtIsNull(suiteIds, workspaceId).stream()
                 .map(mapper::toDomain)
                 .toList();
     }
 
     @Override
     public List<TestCase> findAllByOrganizationIdAndRequirementKey(UUID organizationId, String requirementKey) {
-        return jpaRepository.findAllByOrganizationIdAndRequirementKey(organizationId, requirementKey).stream()
+        return jpaRepository.findAllByOrganizationIdAndRequirementKeyAndDeletedAtIsNull(organizationId, requirementKey).stream()
                 .map(mapper::toDomain)
                 .toList();
     }
 
     @Override
     public List<TestCase> findAllByWorkspaceIdAndRequirementKey(UUID workspaceId, String requirementKey) {
-        return jpaRepository.findAllByWorkspaceIdAndRequirementKey(workspaceId, requirementKey).stream()
+        return jpaRepository.findAllByWorkspaceIdAndRequirementKeyAndDeletedAtIsNull(workspaceId, requirementKey).stream()
                 .map(mapper::toDomain)
                 .toList();
     }

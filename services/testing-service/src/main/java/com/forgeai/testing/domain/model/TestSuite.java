@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -20,6 +21,12 @@ public class TestSuite {
     private UUID repositoryId;
     private String name;
     private String framework;
+    private String description;
+    private List<String> tags;
+    private String priority;
+    private String executionType;
+    private Integer version;
     private Instant createdAt;
     private Instant updatedAt;
+    private Instant deletedAt;
 }

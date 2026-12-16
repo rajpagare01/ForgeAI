@@ -3,6 +3,7 @@ package com.forgeai.testing.presentation.exception;
 import com.forgeai.testing.domain.exception.DuplicateResourceException;
 import com.forgeai.testing.domain.exception.InvalidTestRunStateException;
 import com.forgeai.testing.domain.exception.ResourceNotFoundException;
+import com.forgeai.testing.domain.exception.ServiceUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
@@ -43,6 +44,16 @@ public class GlobalExceptionHandler {
         return enrichProblem(problem, "NOT_FOUND");
     }
 
+    @ExceptionHandler(ServiceUnavailableException.class)
+    public ProblemDetail handleServiceUnavailable(ServiceUnavailableException ex) {
+        log.warn("Service unavailable in testing-service: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                sanitizeClientMessage(ex.getMessage(), "CI runner integration is not configured."));
+        problem.setTitle("Runner Integration Unconfigured");
+        problem.setType(URI.create("https://forgeai.com/errors/service-unavailable"));
+        return enrichProblem(problem, "SERVICE_UNAVAILABLE");
+    }
+
     @ExceptionHandler(DuplicateResourceException.class)
     public ProblemDetail handleDuplicateResource(DuplicateResourceException ex) {
         log.warn("Duplicate resource conflict: {}", ex.getMessage());
@@ -51,6 +62,16 @@ public class GlobalExceptionHandler {
         problem.setTitle("Conflict");
         problem.setType(URI.create("https://forgeai.com/errors/conflict"));
         return enrichProblem(problem, "RESOURCE_CONFLICT");
+    }
+
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLock(org.springframework.dao.OptimisticLockingFailureException ex) {
+        log.warn("Optimistic lock conflict in testing-service: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                sanitizeClientMessage(ex.getMessage(), "The record was modified concurrently. Please refresh and retry."));
+        problem.setTitle("Version Conflict");
+        problem.setType(URI.create("https://forgeai.com/errors/conflict"));
+        return enrichProblem(problem, "VERSION_CONFLICT");
     }
 
     @ExceptionHandler(org.springframework.dao.DataAccessException.class)

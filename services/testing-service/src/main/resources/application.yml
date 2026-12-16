@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: testing-service
+  servlet:
+    multipart:
+      max-file-size: 30MB
+      max-request-size: 35MB
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:testing_db}
     username: ${DB_USER:postgres}
@@ -57,6 +61,8 @@ management:
   health:
     rabbit:
       enabled: false
+    redis:
+      enabled: false
 
 forgeai:
   rabbitmq:
@@ -68,6 +74,20 @@ forgeai:
     poll-interval-ms: 2000
     batch-size: 50
     max-attempts: 5
+  testing:
+    artifacts:
+      storage-dir: ${FORGEAI_TEST_ARTIFACTS_DIR:/app/data/test-artifacts}
+      max-size-bytes: 26214400
+    flaky:
+      window-runs: 15
+      flip-threshold: 0.20
+    retention:
+      enabled: ${FORGEAI_TESTING_RETENTION_ENABLED:true}
+      cron: "0 15 2 * * *"
+    runner:
+      webhook-url: ${FORGEAI_TEST_RUNNER_URL:}
+      webhook-secret: ${FORGEAI_TEST_RUNNER_SECRET:forgeai-runner-secret}
+      internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
   security:
     enforce-internal-marker: ${ENFORCE_INTERNAL_MARKER:true}
     internal-secret: ${FORGEAI_INTERNAL_SECRET:}

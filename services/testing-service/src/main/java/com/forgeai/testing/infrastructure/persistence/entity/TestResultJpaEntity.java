@@ -51,6 +51,26 @@ public class TestResultJpaEntity {
     @Column(name = "stack_trace", columnDefinition = "TEXT")
     private String stackTrace;
 
+    @Column(name = "notes", columnDefinition = "TEXT")
+    private String notes;
+
+    @Column(name = "executed_by", length = 128)
+    private String executedBy;
+
+    @Column(name = "step_results_json", columnDefinition = "TEXT")
+    private String stepResultsJson;
+
+    @Column(name = "attempt_number", nullable = false)
+    @Builder.Default
+    private Integer attemptNumber = 1;
+
+    @Column(name = "is_flaky", nullable = false)
+    @Builder.Default
+    private Boolean isFlaky = false;
+
+    @Column(name = "failure_fingerprint", length = 64)
+    private String failureFingerprint;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

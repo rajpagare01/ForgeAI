@@ -9,20 +9,14 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Slf4j
 @Component
-public class JunitXmlParser {
-
-    private static final Pattern REQ_PATTERN = Pattern.compile("REQ-\\d+", Pattern.CASE_INSENSITIVE);
+public class JunitXmlParser implements TestReportParser {
 
     @Value
     @Builder
@@ -41,8 +35,16 @@ public class JunitXmlParser {
         long durationMs;
         String errorMessage;
         String stackTrace;
+        @Builder.Default
+        Integer attemptNumber = 1;
     }
 
+    @Override
+    public ReportFormat getFormat() {
+        return ReportFormat.JUNIT_XML;
+    }
+
+    @Override
     public List<ParsedSuite> parse(byte[] xmlBytes) {
         return parse(new ByteArrayInputStream(xmlBytes));
     }
@@ -50,15 +52,7 @@ public class JunitXmlParser {
     public List<ParsedSuite> parse(InputStream inputStream) {
         List<ParsedSuite> suites = new ArrayList<>();
         try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            // Disallow XXE injection
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-
-            DocumentBuilder builder = factory.newDocumentBuilder();
-            Document doc = builder.parse(inputStream);
-            doc.getDocumentElement().normalize();
+            Document doc = SecureXmlParserHelper.parseXmlSecurely(inputStream);
 
             NodeList suiteNodes = doc.getElementsByTagName("testsuite");
             if (suiteNodes.getLength() == 0 && "testsuite".equalsIgnoreCase(doc.getDocumentElement().getNodeName())) {
@@ -107,13 +101,11 @@ public class JunitXmlParser {
             } catch (NumberFormatException ignored) {}
         }
 
-        // Determine requirement key
         String reqKey = caseElem.getAttribute("requirement");
         if (reqKey == null || reqKey.isBlank()) {
-            reqKey = extractRequirementKey(name + " " + classname);
+            reqKey = SecureXmlParserHelper.extractRequirementKey(name + " " + classname);
         }
 
-        // Determine status and failure details
         TestResultStatus status = TestResultStatus.PASSED;
         String errorMessage = null;
         String stackTrace = null;
@@ -146,17 +138,7 @@ public class JunitXmlParser {
                 .durationMs(durationMs)
                 .errorMessage(errorMessage)
                 .stackTrace(stackTrace)
+                .attemptNumber(1)
                 .build();
-    }
-
-    private String extractRequirementKey(String text) {
-        if (text == null || text.isBlank()) {
-            return null;
-        }
-        Matcher matcher = REQ_PATTERN.matcher(text);
-        if (matcher.find()) {
-            return matcher.group().toUpperCase();
-        }
-        return null;
     }
 }

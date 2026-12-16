@@ -2,6 +2,7 @@ package com.forgeai.testing.presentation.controller;
 
 import com.forgeai.testing.application.command.RecordTestResultsBatchCommand;
 import com.forgeai.testing.application.service.TestIngestionService;
+import com.forgeai.testing.infrastructure.parser.ReportFormat;
 import com.forgeai.testing.infrastructure.security.TenantContext;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -64,6 +65,51 @@ public class TestIngestionController {
         int count = testIngestionService.ingestJunitXml(workspaceId, organizationId, scope, runId, xmlBytes);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
                 "status", "INGESTED",
+                "runId", runId,
+                "ingestedCount", count
+        ));
+    }
+
+    @PostMapping(value = "/{runId}/reports", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Map<String, Object>> uploadUnifiedReportMultipart(
+            @PathVariable UUID runId,
+            @RequestParam(value = "format", defaultValue = "JUNIT_XML") ReportFormat format,
+            @RequestParam("file") MultipartFile file) throws IOException {
+        int count = testIngestionService.ingestReport(
+                TenantContext.getWorkspaceId(),
+                TenantContext.getOrganizationId(),
+                TenantContext.getWorkspaceScope(),
+                runId,
+                format,
+                file.getBytes());
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
+                "status", "INGESTED",
+                "format", format.name(),
+                "runId", runId,
+                "ingestedCount", count
+        ));
+    }
+
+    @PostMapping(value = "/{runId}/reports", consumes = {
+            MediaType.APPLICATION_XML_VALUE,
+            MediaType.TEXT_XML_VALUE,
+            MediaType.APPLICATION_JSON_VALUE,
+            MediaType.TEXT_PLAIN_VALUE
+    })
+    public ResponseEntity<Map<String, Object>> uploadUnifiedReportRaw(
+            @PathVariable UUID runId,
+            @RequestParam(value = "format", defaultValue = "JUNIT_XML") ReportFormat format,
+            @RequestBody byte[] payload) {
+        int count = testIngestionService.ingestReport(
+                TenantContext.getWorkspaceId(),
+                TenantContext.getOrganizationId(),
+                TenantContext.getWorkspaceScope(),
+                runId,
+                format,
+                payload);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of(
+                "status", "INGESTED",
+                "format", format.name(),
                 "runId", runId,
                 "ingestedCount", count
         ));

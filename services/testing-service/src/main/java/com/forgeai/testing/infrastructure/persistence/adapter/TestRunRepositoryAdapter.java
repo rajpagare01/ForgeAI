@@ -40,6 +40,8 @@ public class TestRunRepositoryAdapter implements TestRunRepository {
                 if (run.getHeadBranch() != null) entity.setHeadBranch(run.getHeadBranch());
                 if (run.getTriggerEvent() != null) entity.setTriggerEvent(run.getTriggerEvent());
                 if (run.getHtmlUrl() != null) entity.setHtmlUrl(run.getHtmlUrl());
+                if (run.getTestPlanId() != null) entity.setTestPlanId(run.getTestPlanId());
+                if (run.getExecutionMode() != null) entity.setExecutionMode(run.getExecutionMode());
                 entity.setUpdatedAt(run.getUpdatedAt());
                 return mapper.toDomain(jpaRepository.saveAndFlush(entity));
             }
