@@ -3506,6 +3506,31 @@ async def generate_project_backlog(
     )
 
 
+@router.delete("/internal/purge/{organization_id}")
+async def internal_purge_organization(
+    organization_id: UUID,
+    request: Request,
+):
+    """GDPR idempotent erasure endpoint invoked during OrganizationPurgedEvent orchestration."""
+    from app.application.tenant_purge_service import TenantPurgeService
+
+    pool = await db_pool.get_pool()
+    actor_header = request.headers.get("X-User-Id")
+    actor_uuid = None
+    if actor_header:
+        try:
+            actor_uuid = UUID(actor_header.strip())
+        except Exception:
+            actor_uuid = None
+    corr_id = request.headers.get("X-Correlation-Id")
+    service = TenantPurgeService(pool=pool)
+    return await service.purge_organization(
+        organization_id=organization_id,
+        actor_user_id=actor_uuid,
+        correlation_id=corr_id,
+    )
+
+
 
 
 

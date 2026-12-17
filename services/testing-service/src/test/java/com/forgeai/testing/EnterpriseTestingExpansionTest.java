@@ -667,5 +667,25 @@ class EnterpriseTestingExpansionTest {
                                 "branch", "main"
                         ))))
                 .andExpect(status().isServiceUnavailable());
+
+        // GDPR Org purge removes runs, suites, and artifacts cleanly while preserving immutable audit log
+        mockMvc.perform(delete("/internal/purge/" + orgId)
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.runsDeleted").value(3))
+                .andExpect(jsonPath("$.suitesDeleted").value(1));
+
+        mockMvc.perform(get("/api/v1/testing/analytics/trends")
+                        .header("X-Org-Id", orgId.toString())
+                        .param("repositoryId", repoId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalRuns").value(0));
+
+        // Immutable audit trail preserves ORGANIZATION_PURGED entry
+        mockMvc.perform(get("/internal/operations/audit-events")
+                        .header("X-Org-Id", orgId.toString())
+                        .header("X-ForgeAI-Internal", "forgeai-dev-internal-secret"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].eventType", hasItem("ORGANIZATION_PURGED")));
     }
 }

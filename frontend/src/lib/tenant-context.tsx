@@ -12,7 +12,7 @@ export interface TenantContextType {
   workspaces: Workspace[];
   isPersonalWorkspace: boolean;
   switchWorkspace: (workspaceId: string) => void;
-  switchToPersonalWorkspace: () => void;
+  switchToPersonalWorkspace: () => void | Promise<void>;
   refreshWorkspaces: () => Promise<void>;
 
   // Organization backwards compatibility
@@ -61,7 +61,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         loadedWorkspaces = wsSettled.value;
       } else {
         try {
-          const personalWs = await apiClient.get<Workspace>("/api/v1/workspaces/personal");
+          const personalWs = await apiClient.getMyPersonalWorkspace<Workspace>();
           if (personalWs && personalWs.id) {
             loadedWorkspaces = [personalWs];
           }
@@ -162,10 +162,27 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [workspaces]
   );
 
-  const switchToPersonalWorkspace = useCallback(() => {
+  const switchToPersonalWorkspace = useCallback(async () => {
     const personal = workspaces.find((w) => w.type === "PERSONAL");
     if (personal) {
       switchWorkspace(personal.id);
+      return;
+    }
+    try {
+      const resolved = await apiClient.getMyPersonalWorkspace<Workspace>();
+      if (resolved && resolved.id) {
+        workspaceCache.clearAll();
+        setWorkspaces((prev) =>
+          prev.some((w) => w.id === resolved.id) ? prev : [...prev, resolved]
+        );
+        setActiveWorkspace(resolved);
+        apiClient.setActiveWorkspaceId(resolved.id);
+        apiClient.setActiveWorkspaceType("PERSONAL");
+        setCurrentOrgId(null);
+        apiClient.setActiveOrgId(null);
+      }
+    } catch (err) {
+      console.warn("Failed to resolve personal workspace:", err);
     }
   }, [workspaces, switchWorkspace]);
 
@@ -188,13 +205,30 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           type: "ORGANIZATION",
           name: matchedOrg?.name || "Organization Workspace",
           organizationId: orgId,
-          ownerUserId: user?.id || "",
+          ownerUserId: userIdRef.current || "",
         };
         setActiveWorkspace(syntheticOrgWs);
         apiClient.setActiveWorkspaceId(orgId);
         apiClient.setActiveWorkspaceType("ORGANIZATION");
         setCurrentOrgId(orgId);
         apiClient.setActiveOrgId(orgId);
+
+        void apiClient
+          .resolveOrganizationWorkspace<Workspace>(orgId)
+          .then((resolvedWs) => {
+            if (!resolvedWs?.id) return;
+            setWorkspaces((prev) =>
+              prev.some((w) => w.id === resolvedWs.id) ? prev : [...prev, resolvedWs]
+            );
+            setActiveWorkspace((current) =>
+              current?.organizationId === orgId ? resolvedWs : current
+            );
+            apiClient.setActiveWorkspaceId(resolvedWs.id);
+            apiClient.setActiveWorkspaceType("ORGANIZATION");
+          })
+          .catch((err) => {
+            console.warn("Could not initialize authoritative organization workspace:", err);
+          });
       }
     },
     [workspaces, organizations]

@@ -11,7 +11,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   githubStatus: GitHubStatusResponse | null;
-  login: (identifier: string, password: string) => Promise<void>;
+  login: (identifier: string, password: string) => Promise<{ mfaRequired?: boolean; mfaChallengeToken?: string } | void>;
+  completeMfaLogin: (mfaChallengeToken: string, code: string) => Promise<void>;
   register: (fullName: string, email: string, password: string, orgName?: string) => Promise<void>;
   logout: () => void;
   fetchGitHubStatus: () => Promise<GitHubStatusResponse | null>;
@@ -42,47 +43,89 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Initialize session on mount
+  // Initialize session in memory on mount via HttpOnly refresh cookie BFF
   useEffect(() => {
-    try {
-      const storedToken = apiClient.getAccessToken();
-      const storedUser = localStorage.getItem("forgeai_user");
+    let cancelled = false;
+    const bootstrap = async () => {
+      try {
+        const memoryToken = apiClient.getAccessToken();
+        const storedUser = typeof localStorage !== "undefined" ? localStorage.getItem("forgeai_user") : null;
 
-      if (storedToken && storedUser) {
-        setAccessToken(storedToken);
-        setUser(JSON.parse(storedUser));
-        fetchGitHubStatus();
-      } else {
-        setAccessToken(null);
-        setUser(null);
-        setGithubStatus(null);
+        if (memoryToken && storedUser) {
+          if (!cancelled) {
+            setAccessToken(memoryToken);
+            setUser(JSON.parse(storedUser));
+            void fetchGitHubStatus();
+          }
+          return;
+        }
+
+        if (typeof window !== "undefined") {
+          const res = await fetch("/api/auth/session", { credentials: "include", cache: "no-store" });
+          if (res.ok) {
+            const session = await res.json().catch(() => null);
+            if (!cancelled && session?.authenticated && session?.accessToken) {
+              apiClient.setAccessToken(session.accessToken);
+              setAccessToken(session.accessToken);
+              if (session.user) {
+                const u = session.user;
+                const mappedUser: User = {
+                  id: u.id,
+                  email: u.email,
+                  fullName: u.firstName ? `${u.firstName} ${u.lastName || ""}`.trim() : u.username || u.email,
+                  username: u.username,
+                  roles: u.roles || [],
+                };
+                setUser(mappedUser);
+                localStorage.setItem("forgeai_user", JSON.stringify(mappedUser));
+              } else if (storedUser) {
+                setUser(JSON.parse(storedUser));
+              }
+              void fetchGitHubStatus();
+              return;
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setAccessToken(null);
+          setUser(null);
+          setGithubStatus(null);
+        }
+      } catch (e) {
+        console.warn("Auth initialization error:", e);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-    } catch (e) {
-      console.warn("Auth initialization error:", e);
-    } finally {
-      setIsLoading(false);
-    }
+    };
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, [fetchGitHubStatus]);
 
   const login = useCallback(async (identifier: string, password: string) => {
     setIsLoading(true);
     try {
-      const data = await apiClient.post<any>(
-        "/api/v1/auth/login",
-        { identifier, password },
-        { skipAuth: true }
-      );
-
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "login", email: identifier, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || "Invalid email or password");
+      }
+      if (data?.mfaRequired && data?.mfaChallengeToken) {
+        return { mfaRequired: true, mfaChallengeToken: data.mfaChallengeToken };
+      }
       const token = data.accessToken || data.tokens?.accessToken;
-      const refreshToken = data.refreshToken || data.tokens?.refreshToken;
       const userData = data.user;
 
       if (token) {
         apiClient.setAccessToken(token);
         setAccessToken(token);
-      }
-      if (refreshToken) {
-        apiClient.setRefreshToken(refreshToken);
       }
       if (userData) {
         const mappedUser: User = {
@@ -103,16 +146,58 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [fetchGitHubStatus]);
 
+  const completeMfaLogin = useCallback(async (mfaChallengeToken: string, code: string) => {
+    setIsLoading(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "mfa", mfaChallengeToken, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || "Invalid authenticator code");
+      }
+      const token = data.accessToken || data.tokens?.accessToken;
+      const userData = data.user;
+      if (token) {
+        apiClient.setAccessToken(token);
+        setAccessToken(token);
+      }
+      if (userData) {
+        const mappedUser: User = {
+          id: userData.id,
+          email: userData.email,
+          fullName: userData.firstName
+            ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+            : userData.username || userData.email,
+          username: userData.username,
+          roles: userData.roles || [],
+        };
+        setUser(mappedUser);
+        localStorage.setItem("forgeai_user", JSON.stringify(mappedUser));
+      }
+      fetchGitHubStatus();
+    } finally {
+      setIsLoading(false);
+    }
+  }, [fetchGitHubStatus]);
+
   const loginWithGitHub = useCallback(
     async (code: string, state: string, redirectUri?: string) => {
       setIsLoading(true);
       try {
-        const data = await apiClient.post<any>(
-          "/api/v1/auth/github/callback",
-          { code, state, redirectUri },
-          { skipAuth: true }
-        );
-
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "github", code, state, redirectUri }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.message || data?.error || "GitHub authentication failed");
+        }
         const token = data.accessToken || data.tokens?.accessToken;
         const refreshToken = data.refreshToken || data.tokens?.refreshToken;
         const userData = data.user;
@@ -212,11 +297,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const logout = useCallback(() => {
-    const refreshToken = apiClient.getRefreshToken();
-    if (refreshToken) {
-      apiClient
-        .post("/api/v1/auth/logout", { refreshToken }, { skipAuth: false })
-        .catch((e) => console.warn("Logout notification failed:", e));
+    const token = apiClient.getAccessToken();
+    if (typeof window !== "undefined") {
+      fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({}),
+      }).catch((e) => console.warn("Logout notification failed:", e));
     }
     apiClient.setAccessToken(null);
     apiClient.setRefreshToken(null);
@@ -240,6 +331,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         githubStatus,
         login,
+        completeMfaLogin,
         register,
         logout,
         fetchGitHubStatus,

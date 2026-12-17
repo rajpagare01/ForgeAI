@@ -103,6 +103,8 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       SECURITY_JWT_RSA_PUBLIC_KEY_PATH: /app/secrets/jwt-rsa-public.pem
       SECURITY_JWT_RSA_PRIVATE_KEY_PATH: /app/secrets/jwt-rsa-private.pem
+      ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-forgeai}
@@ -311,6 +313,7 @@ services:
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
       ALLOW_TEST_FALLBACK: ${ALLOW_TEST_FALLBACK:-false}
       ENFORCE_INTERNAL_MARKER: "true"
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
       ENABLE_EMAIL_ALERTS: ${ENABLE_EMAIL_ALERTS:-false}
       SMTP_HOST: ${SMTP_HOST:-}
@@ -363,6 +366,7 @@ services:
       TESTING_SERVICE_URI: http://testing-service:8083
       AI_SERVICE_URI: http://ai-service:8084
       JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
+      FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       JAVA_TOOL_OPTIONS: "-Xmx192m -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -Djava.security.egd=file:/dev/./urandom -Djava.net.preferIPv4Stack=true"
     depends_on:
       identity-service:
@@ -404,7 +408,9 @@ services:
     ports:
       - "3000:3000"
     environment:
+      GATEWAY_URL: http://api-gateway:8080
       NEXT_PUBLIC_GATEWAY_URL: http://localhost:8080
+      COOKIE_SECURE: "false"
       NODE_ENV: production
       PORT: 3000
     volumes:

@@ -17,6 +17,8 @@ public class Repository {
     private UUID organizationId;
     private UUID workspaceId;
     private String scope;
+    @Builder.Default
+    private String provider = "GITHUB";
     private Long githubRepoId;
 
     private Long installationId;

@@ -26,6 +26,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AuditExplorerPanel } from "@/components/operations/AuditExplorerPanel";
 
 interface OutboxStats {
   pending: number;
@@ -452,6 +453,8 @@ export default function OperationsDashboardPage() {
           )}
         </div>
       </Card>
+
+      <AuditExplorerPanel />
 
       {/* Collapsible Platform Internals (Developer / SRE Mode) */}
       <div className="rounded-lg border border-[#1C1C21] bg-[#0B0B0E]">

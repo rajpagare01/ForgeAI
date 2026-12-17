@@ -2,6 +2,7 @@ import React, { Suspense } from "react";
 import { Sidebar } from "@/components/navigation/Sidebar";
 import { TopNav } from "@/components/navigation/TopNav";
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { CommandPalette } from "@/components/search/CommandPalette";
 
 export default function DashboardLayout({
   children,
@@ -10,6 +11,7 @@ export default function DashboardLayout({
 }) {
   return (
     <AuthGuard>
+      <CommandPalette />
       <div className="min-h-screen bg-[#09090B] text-zinc-100 flex antialiased selection:bg-zinc-800 selection:text-zinc-100">
         {/* Linear-Style Fixed 224px Sidebar */}
         <Suspense fallback={<div className="fixed inset-y-0 left-0 w-56 bg-[#0E0E11] border-r border-[#1C1C21]" />}>

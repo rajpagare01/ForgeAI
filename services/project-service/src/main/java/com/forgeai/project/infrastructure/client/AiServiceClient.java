@@ -164,6 +164,42 @@ public class AiServiceClient {
         }, Collections.emptyList());
     }
 
+    public List<java.util.Map<String, Object>> semanticSearch(
+            UUID workspaceId,
+            UUID organizationId,
+            String query,
+            int limit) {
+        if (organizationId == null || query == null || query.isBlank()) {
+            return Collections.emptyList();
+        }
+        return circuitBreaker.execute(() -> {
+            String body = objectMapper.writeValueAsString(java.util.Map.of(
+                    "query", query.trim(),
+                    "limit", Math.max(1, Math.min(limit, 25))
+            ));
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/api/v1/ai/search"))
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(3))
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                builder.header("X-ForgeAI-Internal", internalSecret);
+            }
+            builder.header("X-Org-Id", organizationId.toString());
+            builder.header("X-Organization-Id", organizationId.toString());
+            builder.header("X-Workspace-Id", (workspaceId != null ? workspaceId : organizationId).toString());
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                return objectMapper.readValue(response.body(), new TypeReference<List<java.util.Map<String, Object>>>() {});
+            }
+            if (response.statusCode() >= 500 || response.statusCode() == 429) {
+                throw new RuntimeException("Downstream ai-service search returned HTTP " + response.statusCode());
+            }
+            return Collections.<java.util.Map<String, Object>>emptyList();
+        }, Collections.emptyList());
+    }
+
     private HttpRequest buildRequest(String path, UUID workspaceId, UUID organizationId) throws Exception {
         String traceId = MDC.get("traceId");
         String correlationId = MDC.get("correlationId");

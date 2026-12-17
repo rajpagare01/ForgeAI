@@ -135,31 +135,36 @@ class ApiClient {
     this.baseUrl = baseUrl.replace(/\/$/, "");
   }
 
+  private inMemoryAccessToken: string | null = null;
+
   public getAccessToken(): string | null {
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem("forgeai_access_token");
+    return this.inMemoryAccessToken;
   }
 
   public setAccessToken(token: string | null): void {
-    if (typeof window === "undefined") return;
-    if (token) {
-      localStorage.setItem("forgeai_access_token", token);
-    } else {
-      localStorage.removeItem("forgeai_access_token");
+    this.inMemoryAccessToken = token || null;
+    if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem("forgeai_access_token");
+        localStorage.removeItem("forgeai_refresh_token");
+      } catch {
+        // ignore storage restrictions
+      }
     }
   }
 
   public getRefreshToken(): string | null {
-    if (typeof window === "undefined") return null;
-    return localStorage.getItem("forgeai_refresh_token");
+    // Refresh tokens live exclusively in HttpOnly browser cookies managed via /api/auth/* BFF
+    return null;
   }
 
-  public setRefreshToken(token: string | null): void {
-    if (typeof window === "undefined") return;
-    if (token) {
-      localStorage.setItem("forgeai_refresh_token", token);
-    } else {
-      localStorage.removeItem("forgeai_refresh_token");
+  public setRefreshToken(_token: string | null): void {
+    if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem("forgeai_refresh_token");
+      } catch {
+        // ignore storage restrictions
+      }
     }
   }
 
@@ -222,22 +227,25 @@ class ApiClient {
       return this.refreshPromise;
     }
 
+    const useBff = typeof window !== "undefined" && typeof document !== "undefined";
     const refreshToken = this.getRefreshToken();
-    if (!refreshToken) {
+    if (!useBff && !refreshToken) {
       this.clearTokensAndRedirect();
       return null;
     }
 
     this.refreshPromise = (async () => {
       try {
-        const response = await fetch(`${this.baseUrl}/api/v1/auth/refresh`, {
+        const refreshUrl = useBff ? "/api/auth/refresh" : `${this.baseUrl}/api/v1/auth/refresh`;
+        const response = await fetch(refreshUrl, {
           method: "POST",
+          credentials: useBff ? "include" : "same-origin",
           headers: {
             "Content-Type": "application/json",
             "X-Correlation-Id": generateCorrelationId(),
             traceparent: generateTraceparent(),
           },
-          body: JSON.stringify({ refreshToken }),
+          body: JSON.stringify(useBff ? {} : { refreshToken }),
         });
 
         if (!response.ok) {
@@ -1018,6 +1026,386 @@ class ApiClient {
 
   public dispatchTestTrigger<T = unknown>(payload: unknown): Promise<T> {
     return this.post<T>("/api/v1/testing/triggers/dispatch", payload);
+  }
+
+  public getTestingRetentionPolicy<T = unknown>(): Promise<T> {
+    return this.get<T>("/api/v1/testing/retention-policy");
+  }
+
+  public updateTestingRetentionPolicy<T = unknown>(payload: {
+    retainDays?: number;
+    retainArtifactsDays?: number;
+  }): Promise<T> {
+    return this.put<T>("/api/v1/testing/retention-policy", payload);
+  }
+
+  public ingestTestResultsBatch<T = unknown>(runId: string, payload: { results: unknown[] }): Promise<T> {
+    return this.post<T>(`/api/v1/test-runs/${runId}/results/batch`, payload);
+  }
+
+  public getRequirementTests<T = unknown>(reqKey: string): Promise<T> {
+    return this.get<T>(`/api/v1/traceability/requirements/${encodeURIComponent(reqKey)}/tests`);
+  }
+
+  // IAM: Workspaces, Organization Members, Invitations, Teams, Roles & User Profile
+  public getMyPersonalWorkspace<T = unknown>(): Promise<T> {
+    return this.get<T>("/api/v1/workspaces/me/personal");
+  }
+
+  public resolveOrganizationWorkspace<T = unknown>(organizationId: string): Promise<T> {
+    return this.post<T>(`/api/v1/workspaces/organization/${organizationId}`);
+  }
+
+  public getGitHubAuthConfig<T = unknown>(): Promise<T> {
+    return this.get<T>("/api/v1/auth/github/config", { skipAuth: true });
+  }
+
+  public listOrganizationMembers<T = unknown>(organizationId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/members`);
+  }
+
+  public getMyOrganizationMembership<T = unknown>(organizationId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/membership/me`);
+  }
+
+  public addOrganizationMember<T = unknown>(
+    organizationId: string,
+    payload: { userId: string; role: string }
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/members`, payload);
+  }
+
+  public changeOrganizationMemberRole<T = unknown>(
+    organizationId: string,
+    targetUserId: string,
+    role: string
+  ): Promise<T> {
+    return this.patch<T>(`/api/v1/organizations/${organizationId}/members/${targetUserId}/role`, {
+      role,
+    });
+  }
+
+  public removeOrganizationMember(organizationId: string, targetUserId: string): Promise<unknown> {
+    return this.delete(`/api/v1/organizations/${organizationId}/members/${targetUserId}`);
+  }
+
+  public transferOrganizationOwnership(organizationId: string, newOwnerUserId: string): Promise<unknown> {
+    return this.post(`/api/v1/organizations/${organizationId}/transfer-ownership`, {
+      newOwnerUserId,
+    });
+  }
+
+  public leaveOrganization(organizationId: string): Promise<unknown> {
+    return this.post(`/api/v1/organizations/${organizationId}/leave`, {});
+  }
+
+  public listOrganizationInvitations<T = unknown>(organizationId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/invitations`);
+  }
+
+  public createOrganizationInvitation<T = unknown>(
+    organizationId: string,
+    payload: { email: string; roleId: string }
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/invitations`, payload);
+  }
+
+  public revokeOrganizationInvitation(organizationId: string, invitationId: string): Promise<unknown> {
+    return this.delete(`/api/v1/organizations/${organizationId}/invitations/${invitationId}`);
+  }
+
+  public acceptOrganizationInvitation<T = unknown>(token: string): Promise<T> {
+    return this.post<T>("/api/v1/invitations/accept", { token });
+  }
+
+  public createOrganizationTeam<T = unknown>(
+    organizationId: string,
+    payload: { name: string; description?: string }
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/teams`, payload);
+  }
+
+  public getOrganizationTeam<T = unknown>(organizationId: string, teamId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/teams/${teamId}`);
+  }
+
+  public updateOrganizationTeam<T = unknown>(
+    organizationId: string,
+    teamId: string,
+    payload: { name?: string; description?: string }
+  ): Promise<T> {
+    return this.patch<T>(`/api/v1/organizations/${organizationId}/teams/${teamId}`, payload);
+  }
+
+  public deleteOrganizationTeam(organizationId: string, teamId: string): Promise<unknown> {
+    return this.delete(`/api/v1/organizations/${organizationId}/teams/${teamId}`);
+  }
+
+  public listTeamMembers<T = unknown>(organizationId: string, teamId: string): Promise<T> {
+    return this.get<T>(`/api/v1/organizations/${organizationId}/teams/${teamId}/members`);
+  }
+
+  public addTeamMember<T = unknown>(
+    organizationId: string,
+    teamId: string,
+    payload: { userId: string; roleId: string }
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/teams/${teamId}/members`, payload);
+  }
+
+  public changeTeamMemberRole<T = unknown>(
+    organizationId: string,
+    teamId: string,
+    memberId: string,
+    roleId: string
+  ): Promise<T> {
+    return this.patch<T>(
+      `/api/v1/organizations/${organizationId}/teams/${teamId}/members/${memberId}/role`,
+      { roleId }
+    );
+  }
+
+  public removeTeamMember(organizationId: string, teamId: string, memberId: string): Promise<unknown> {
+    return this.delete(`/api/v1/organizations/${organizationId}/teams/${teamId}/members/${memberId}`);
+  }
+
+  public createOrganizationRole<T = unknown>(
+    organizationId: string,
+    payload: { name: string; description?: string; scope: "SYSTEM" | "ORGANIZATION" | "TEAM" }
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/roles`, payload);
+  }
+
+  public updateOrganizationRole<T = unknown>(
+    organizationId: string,
+    roleId: string,
+    payload: { name?: string; description?: string; scope?: "SYSTEM" | "ORGANIZATION" | "TEAM" }
+  ): Promise<T> {
+    return this.patch<T>(`/api/v1/organizations/${organizationId}/roles/${roleId}`, payload);
+  }
+
+  public deleteOrganizationRole(organizationId: string, roleId: string): Promise<unknown> {
+    return this.delete(`/api/v1/organizations/${organizationId}/roles/${roleId}`);
+  }
+
+  public assignRolePermission<T = unknown>(
+    organizationId: string,
+    roleId: string,
+    permissionCode: string
+  ): Promise<T> {
+    return this.post<T>(`/api/v1/organizations/${organizationId}/roles/${roleId}/permissions`, {
+      permissionCode,
+    });
+  }
+
+  public removeRolePermission<T = unknown>(
+    organizationId: string,
+    roleId: string,
+    permissionCode: string
+  ): Promise<T> {
+    return this.delete<T>(
+      `/api/v1/organizations/${organizationId}/roles/${roleId}/permissions/${encodeURIComponent(permissionCode)}`
+    );
+  }
+
+  public getUserProfile<T = unknown>(): Promise<T> {
+    return this.get<T>("/api/v1/users/me");
+  }
+
+  public updateUserProfile<T = unknown>(payload: { firstName?: string; lastName?: string }): Promise<T> {
+    return this.patch<T>("/api/v1/users/me", payload);
+  }
+
+  public changeUsername<T = unknown>(username: string): Promise<T> {
+    return this.patch<T>("/api/v1/users/me/username", { username });
+  }
+
+  public requestEmailChange<T = unknown>(newEmail: string): Promise<T> {
+    return this.post<T>("/api/v1/users/me/email/request", { newEmail });
+  }
+
+  public verifyEmailChange<T = unknown>(token: string): Promise<T> {
+    return this.post<T>("/api/v1/users/me/email/verify", { token });
+  }
+
+  public changePassword<T = unknown>(payload: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<T> {
+    return this.post<T>("/api/v1/users/me/password", payload);
+  }
+
+  public logoutAllDevices<T = unknown>(): Promise<T> {
+    return this.post<T>("/api/v1/auth/logout-all", {});
+  }
+
+  public deactivateAccount<T = unknown>(): Promise<T> {
+    return this.post<T>("/api/v1/users/me/deactivate", {});
+  }
+
+  // Source Control Installations, Selective Sync & File Content
+  public getCurrentInstallation<T = unknown>(workspaceId?: string): Promise<T> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return this.get<T>(`/api/v1/installations/current${qs}`);
+  }
+
+  public discoverInstallations<T = unknown>(workspaceId?: string): Promise<T> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return this.get<T>(`/api/v1/installations/discover${qs}`);
+  }
+
+  public claimInstallation<T = unknown>(payload: {
+    installationId: number;
+    workspaceId?: string;
+  }): Promise<T> {
+    return this.post<T>("/api/v1/installations/claim", payload);
+  }
+
+  public autoOnboardInstallation<T = unknown>(payload?: {
+    installationId?: number;
+    workspaceId?: string;
+  }): Promise<T> {
+    return this.post<T>("/api/v1/installations/auto-onboard", payload || {});
+  }
+
+  public reconcileInstallation<T = unknown>(installationId: number, workspaceId?: string): Promise<T> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return this.post<T>(`/api/v1/installations/${installationId}/reconcile${qs}`, {});
+  }
+
+  public syncRepositoryCommits<T = unknown>(
+    repositoryId: string,
+    params?: { workspaceId?: string; branch?: string }
+  ): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.workspaceId) qs.set("workspaceId", params.workspaceId);
+    if (params?.branch) qs.set("branch", params.branch);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.post<T>(`/api/v1/repositories/${repositoryId}/sync/commits${suffix}`, {});
+  }
+
+  public syncRepositoryPullRequests<T = unknown>(
+    repositoryId: string,
+    workspaceId?: string
+  ): Promise<T> {
+    const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+    return this.post<T>(`/api/v1/repositories/${repositoryId}/sync/pull-requests${qs}`, {});
+  }
+
+  public async getRepositoryFileContent(
+    repositoryId: string,
+    filePath: string,
+    params?: { workspaceId?: string; ref?: string }
+  ): Promise<string> {
+    const cleanPath = filePath.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
+    const qs = new URLSearchParams();
+    if (params?.workspaceId) qs.set("workspaceId", params.workspaceId);
+    if (params?.ref) qs.set("ref", params.ref);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await this.requestRaw(
+      `/api/v1/repositories/${repositoryId}/contents/${cleanPath}${suffix}`,
+      { method: "GET" }
+    );
+    return res.text();
+  }
+
+  // AI Service Indexing, Deep Drilldowns & Cross-Repo Dependencies
+  public enqueueAiIndex<T = unknown>(payload: {
+    repository_id: string;
+    commit_sha: string;
+    files: Array<{ file_path: string; content?: string | null; status?: string }>;
+  }): Promise<T> {
+    return this.post<T>("/api/v1/ai/index/enqueue", payload);
+  }
+
+  public triggerAiPushSync<T = unknown>(payload: {
+    repository_id: string;
+    commit_sha: string;
+    ref?: string;
+    files: Array<{ file_path: string; status: string; content?: string | null }>;
+    author_name?: string;
+    author_email?: string;
+    commit_message?: string;
+    generate_docs?: boolean;
+  }): Promise<T> {
+    return this.post<T>("/api/v1/ai/sync/push", payload);
+  }
+
+  public getAiJobStatus<T = unknown>(jobId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  public getAiAnalysisSecurity<T = unknown>(analysisId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/analyses/${encodeURIComponent(analysisId)}/security`);
+  }
+
+  public getAiAnalysisReliability<T = unknown>(analysisId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/analyses/${encodeURIComponent(analysisId)}/reliability`);
+  }
+
+  public getAiAnalysisActions<T = unknown>(analysisId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/analyses/${encodeURIComponent(analysisId)}/actions`);
+  }
+
+  public getAiTestImpact<T = unknown>(analysisId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/test-impact/${encodeURIComponent(analysisId)}`);
+  }
+
+  public getAiMergeReadiness<T = unknown>(analysisId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/merge-readiness/${encodeURIComponent(analysisId)}`);
+  }
+
+  public getAiActionPatch<T = unknown>(actionId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/patch`);
+  }
+
+  public getAiActionEffectiveness<T = unknown>(actionId: string): Promise<T> {
+    return this.get<T>(`/api/v1/ai/actions/${encodeURIComponent(actionId)}/effectiveness`);
+  }
+
+  public listAiRepositoryDependencies<T = unknown>(
+    repositoryId: string,
+    params?: { role?: "source" | "target" | "both"; state?: string }
+  ): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.role) qs.set("role", params.role);
+    if (params?.state) qs.set("state", params.state);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.get<T>(`/api/v1/ai/repositories/${encodeURIComponent(repositoryId)}/dependencies${suffix}`);
+  }
+
+  public registerAiRepositoryDependency<T = unknown>(
+    repositoryId: string,
+    payload: {
+      source_repository_id: string;
+      target_repository_id: string;
+      dependency_type: string;
+      evidence_type?: string;
+      confidence?: string;
+      source_reference?: string;
+      target_reference?: string;
+      evidence_file_path?: string;
+      evidence_excerpt?: string;
+      commit_sha?: string;
+    }
+  ): Promise<T> {
+    return this.post<T>(
+      `/api/v1/ai/repositories/${encodeURIComponent(repositoryId)}/dependencies`,
+      payload
+    );
+  }
+
+  public getAiDistributedImpact<T = unknown>(
+    repositoryId: string,
+    params?: { pr_number?: number; commit_sha?: string }
+  ): Promise<T> {
+    const qs = new URLSearchParams();
+    if (params?.pr_number !== undefined) qs.set("pr_number", String(params.pr_number));
+    if (params?.commit_sha) qs.set("commit_sha", params.commit_sha);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.get<T>(
+      `/api/v1/ai/repositories/${encodeURIComponent(repositoryId)}/distributed-impact${suffix}`
+    );
   }
 
   public getBaseUrl(): string {

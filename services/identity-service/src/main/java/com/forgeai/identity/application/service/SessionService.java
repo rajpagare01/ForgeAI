@@ -36,12 +36,21 @@ public class SessionService {
 
     @Transactional
     public Session createSession(UUID userId, Instant expiresAt, String metadata) {
+        return createSession(userId, expiresAt, metadata, null, null);
+    }
+
+    @Transactional
+    public Session createSession(UUID userId, Instant expiresAt, String metadata, String deviceInfo, String ipAddress) {
+        Instant now = Instant.now();
         Session session = new Session();
         session.setUserId(userId);
-        session.setCreatedAt(Instant.now());
-        session.setLastUsedAt(Instant.now());
+        session.setCreatedAt(now);
+        session.setLastUsedAt(now);
+        session.setLastActiveAt(now);
         session.setExpiresAt(expiresAt);
         session.setMetadata(metadata);
+        session.setDeviceInfo(deviceInfo != null && deviceInfo.length() > 255 ? deviceInfo.substring(0, 255) : deviceInfo);
+        session.setIpAddress(ipAddress != null && ipAddress.length() > 64 ? ipAddress.substring(0, 64) : ipAddress);
 
         return sessionRepository.save(session);
     }
@@ -90,5 +99,24 @@ public class SessionService {
     @Transactional
     public void updateSession(Session session) {
         sessionRepository.save(session);
+    }
+
+    @Transactional
+    public void updateClientContext(UUID sessionId, String deviceInfo, String ipAddress) {
+        if (sessionId == null) {
+            return;
+        }
+        sessionRepository.findById(sessionId).ifPresent(session -> {
+            Instant now = Instant.now();
+            session.setLastActiveAt(now);
+            session.setLastUsedAt(now);
+            if (deviceInfo != null && !deviceInfo.isBlank()) {
+                session.setDeviceInfo(deviceInfo.length() > 255 ? deviceInfo.substring(0, 255) : deviceInfo);
+            }
+            if (ipAddress != null && !ipAddress.isBlank()) {
+                session.setIpAddress(ipAddress.length() > 64 ? ipAddress.substring(0, 64) : ipAddress);
+            }
+            sessionRepository.save(session);
+        });
     }
 }

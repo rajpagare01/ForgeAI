@@ -21,8 +21,8 @@ RUN apt-get -o Acquire::ForceIPv4=true update && apt-get -o Acquire::ForceIPv4=t
 COPY requirements.txt .
 
 # Pre-compile wheels & packages into isolated /install prefix
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --default-timeout=100 --retries=5 --prefix=/install -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --default-timeout=300 --retries=10 --prefix=/install -r requirements.txt
 
 # Copy source and verify tree-sitter bindings pre-compilation
 COPY . .

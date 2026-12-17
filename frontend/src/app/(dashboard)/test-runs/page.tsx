@@ -61,6 +61,8 @@ import { MultiFormatUploadModal } from "@/components/testing/MultiFormatUploadMo
 import { RunComparisonAndFlakyPanel } from "@/components/testing/RunComparisonAndFlakyPanel";
 import { CoverageAndQualityGateCard } from "@/components/testing/CoverageAndQualityGateCard";
 import { TestAnalyticsDashboard, TestResultArtifactViewer } from "@/components/testing/TestAnalyticsDashboard";
+import { RetentionPolicyModal } from "@/components/testing/RetentionPolicyModal";
+import { BatchResultsUploadModal } from "@/components/testing/BatchResultsUploadModal";
 
 interface TestCaseResult {
   id?: string;
@@ -195,6 +197,8 @@ export default function TestRunsPage() {
   // Enterprise QA Tabs, Multi-Format Upload, Filtered Inspector & Live SSE
   const [activeTab, setActiveTab] = useState<"runs" | "planning" | "diff" | "coverage" | "analytics">("runs");
   const [showMultiFormatModal, setShowMultiFormatModal] = useState(false);
+  const [showRetentionModal, setShowRetentionModal] = useState(false);
+  const [showBatchUploadModal, setShowBatchUploadModal] = useState(false);
   const [resultStatusFilter, setResultStatusFilter] = useState<string>("");
   const [resultQuery, setResultQuery] = useState<string>("");
   const [resultFlakyOnly, setResultFlakyOnly] = useState<boolean>(false);
@@ -867,6 +871,16 @@ export default function TestRunsPage() {
             </Button>
 
             <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowRetentionModal(true)}
+              className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
+            >
+              <Clock className="h-3.5 w-3.5 text-zinc-400" />
+              Retention Policy
+            </Button>
+
+            <Button
               size="sm"
               onClick={() => setShowGenerateTestsModal(true)}
               className="h-8 text-xs gap-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium"
@@ -1233,6 +1247,19 @@ export default function TestRunsPage() {
                   </Badge>
                 )}
               </label>
+            </div>
+
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowBatchUploadModal(true)}
+                className="h-7 text-[11px] gap-1.5 border-[#26262C] text-zinc-300"
+              >
+                <Upload className="h-3 w-3" />
+                Batch Upload Results (JSON)
+              </Button>
             </div>
 
             {loadingResults ? (
@@ -1817,6 +1844,34 @@ export default function TestRunsPage() {
           await fetchRuns(true);
         }}
       />
+
+      <RetentionPolicyModal
+        open={showRetentionModal}
+        onClose={() => setShowRetentionModal(false)}
+        onSaved={(policy) => {
+          showNotification(
+            `Saved QA retention policy (${policy.retainDays}d results, ${policy.retainArtifactsDays}d artifacts).`
+          );
+        }}
+      />
+
+      {activeSelectedRun && (
+        <BatchResultsUploadModal
+          open={showBatchUploadModal}
+          runId={activeSelectedRun.id}
+          onClose={() => setShowBatchUploadModal(false)}
+          onIngested={async (resp) => {
+            showNotification(`Ingested ${resp.ingestedCount} batch test result(s).`);
+            await loadInspectorResults(
+              activeSelectedRun.id,
+              resultStatusFilter,
+              resultQuery,
+              resultFlakyOnly
+            );
+            await fetchRuns(true);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1530,4 +1530,141 @@ public class GitHubAppClient {
             return List.of();
         }
     }
+
+    public Optional<String> fetchRawFileContent(Long installationId, String fullName, String ref, String filePath) {
+        String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
+        if (!config.isConfigured() || installationId == null || installationId <= 0
+                || cleanFullName.isBlank() || filePath == null || filePath.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String token = getInstallationToken(installationId);
+            String encodedPath = java.net.URLEncoder.encode(filePath.trim(), StandardCharsets.UTF_8)
+                    .replace("+", "%20").replace("%2F", "/");
+            String url = GITHUB_API + "/repos/" + cleanFullName + "/contents/" + encodedPath
+                    + (ref != null && !ref.isBlank() ? "?ref=" + java.net.URLEncoder.encode(ref.trim(), StandardCharsets.UTF_8) : "");
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                return Optional.empty();
+            }
+            JsonNode root = objectMapper.readTree(resp.body());
+            String content = root.path("content").asText(null);
+            if (content == null || content.isBlank()) {
+                return Optional.empty();
+            }
+            byte[] decoded = Base64.getMimeDecoder().decode(content);
+            return Optional.of(new String(decoded, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            log.debug("Failed to fetch {} from {}: {}", filePath, cleanFullName, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public Optional<String> fetchBranchProtectionJson(Long installationId, String fullName, String branch) {
+        String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
+        if (!config.isConfigured() || installationId == null || installationId <= 0
+                || cleanFullName.isBlank() || branch == null || branch.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String token = getInstallationToken(installationId);
+            String encodedBranch = java.net.URLEncoder.encode(branch.trim(), StandardCharsets.UTF_8).replace("+", "%20");
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/branches/" + encodedBranch + "/protection"))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200 && resp.body() != null && !resp.body().isBlank()) {
+                return Optional.of(resp.body());
+            }
+            return Optional.empty();
+        } catch (Exception e) {
+            log.debug("Failed to fetch branch protection for {}@{}: {}", cleanFullName, branch, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public Optional<String> createCheckRun(
+            Long installationId,
+            String fullName,
+            Map<String, Object> checkRunPayload) {
+        String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
+        config.requireConfigured();
+        if (installationId == null || installationId <= 0 || cleanFullName.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String token = getInstallationToken(installationId);
+            String bodyJson = objectMapper.writeValueAsString(checkRunPayload);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/check-runs"))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                JsonNode node = objectMapper.readTree(resp.body());
+                return node.hasNonNull("id") ? Optional.of(node.get("id").asText()) : Optional.empty();
+            }
+            log.warn("GitHub check-runs API responded HTTP {} for {}: {}", resp.statusCode(), cleanFullName, resp.body());
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("Failed to publish GitHub check run for {}: {}", cleanFullName, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public Optional<String> postPullRequestComment(
+            Long installationId,
+            String fullName,
+            int prNumber,
+            String body) {
+        String cleanFullName = fullName != null ? fullName.trim().replaceAll("^/+|/+$", "") : "";
+        if (!config.isConfigured() || installationId == null || installationId <= 0
+                || cleanFullName.isBlank() || body == null || body.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String token = getInstallationToken(installationId);
+            String bodyJson = objectMapper.writeValueAsString(Map.of("body", body));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(GITHUB_API + "/repos/" + cleanFullName + "/issues/" + prNumber + "/comments"))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(bodyJson, StandardCharsets.UTF_8))
+                    .timeout(Duration.ofSeconds(15))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                JsonNode node = objectMapper.readTree(resp.body());
+                return node.hasNonNull("id") ? Optional.of(node.get("id").asText()) : Optional.empty();
+            }
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("Failed to post PR comment on {}#{}: {}", cleanFullName, prNumber, e.getMessage());
+            return Optional.empty();
+        }
+    }
 }

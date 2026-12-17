@@ -168,6 +168,26 @@ public class TestingServiceClient {
         }, Optional.empty());
     }
 
+    public List<java.util.Map<String, Object>> listAuditEvents(UUID workspaceId, UUID organizationId, int limit) {
+        if (workspaceId == null && organizationId == null) {
+            return Collections.emptyList();
+        }
+        return circuitBreaker.execute(() -> {
+            HttpRequest request = buildRequest(
+                    "/internal/operations/audit-events?limit=" + Math.max(1, Math.min(limit, 200)),
+                    workspaceId,
+                    organizationId);
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                return objectMapper.readValue(response.body(), new TypeReference<List<java.util.Map<String, Object>>>() {});
+            }
+            if (response.statusCode() >= 500 || response.statusCode() == 429) {
+                throw new RuntimeException("Downstream testing-service audit-events returned HTTP " + response.statusCode());
+            }
+            return Collections.<java.util.Map<String, Object>>emptyList();
+        }, Collections.emptyList());
+    }
+
     private HttpRequest buildRequest(String path, UUID workspaceId, UUID organizationId) throws Exception {
         String traceId = MDC.get("traceId");
         String correlationId = MDC.get("correlationId");

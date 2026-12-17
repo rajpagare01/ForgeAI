@@ -12,4 +12,8 @@ public interface AuthenticationUseCase {
         logout(userId, rawRefreshToken);
     }
     void logoutAll(java.util.UUID userId);
+
+    default LoginResponse completeMfaChallenge(String challengeToken, String code) {
+        throw new UnsupportedOperationException("MFA challenge is not enabled");
+    }
 }

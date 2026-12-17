@@ -19,4 +19,5 @@ public interface TestRunRepository {
     List<TestRun> findAllByWorkspaceIdAndCommitSha(UUID workspaceId, String commitSha);
     List<TestRun> findAllByOrganizationIdAndRepositoryIdAndPullRequestNumber(UUID organizationId, UUID repositoryId, Integer pullRequestNumber);
     List<TestRun> findAllByWorkspaceIdAndRepositoryIdAndPullRequestNumber(UUID workspaceId, UUID repositoryId, Integer pullRequestNumber);
+    List<UUID> findDistinctWorkspaceIds();
 }

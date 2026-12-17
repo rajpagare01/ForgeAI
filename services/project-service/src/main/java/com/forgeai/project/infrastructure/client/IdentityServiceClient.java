@@ -128,6 +128,41 @@ public class IdentityServiceClient {
                 "Unable to verify user identity right now.");
     }
 
+    public java.util.List<java.util.Map<String, Object>> listAuditEvents(UUID workspaceId, UUID organizationId, int limit) {
+        if (workspaceId == null && organizationId == null) {
+            return java.util.Collections.emptyList();
+        }
+        return circuitBreaker.execute(() -> {
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/internal/operations/audit-events?limit=" + Math.max(1, Math.min(limit, 200))))
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(3))
+                    .GET();
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                builder.header("X-ForgeAI-Internal", internalSecret);
+            }
+            if (organizationId != null) {
+                builder.header("X-Org-Id", organizationId.toString());
+                builder.header("X-Organization-Id", organizationId.toString());
+            }
+            if (workspaceId != null) {
+                builder.header("X-Workspace-Id", workspaceId.toString());
+            }
+            String corrId = MDC.get("correlationId");
+            if (corrId != null && !corrId.isBlank()) {
+                builder.header("X-Correlation-Id", corrId);
+            }
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                return objectMapper.readValue(response.body(), new com.fasterxml.jackson.core.type.TypeReference<java.util.List<java.util.Map<String, Object>>>() {});
+            }
+            if (response.statusCode() >= 500 || response.statusCode() == 429) {
+                throw new IllegalStateException("Identity audit-events returned HTTP " + response.statusCode());
+            }
+            return java.util.Collections.<java.util.Map<String, Object>>emptyList();
+        }, java.util.Collections.emptyList());
+    }
+
     private <T> T executeGet(String path, Class<T> responseType, String unavailableMessage) {
         CallOutcome<T> outcome = circuitBreaker.execute(() -> {
             HttpRequest.Builder builder = HttpRequest.newBuilder()

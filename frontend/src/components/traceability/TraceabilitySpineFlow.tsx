@@ -20,6 +20,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { TraceabilityInspectionSheet } from "./TraceabilityInspectionSheet";
+import { RequirementTestsPanel } from "./RequirementTestsPanel";
 import {
   formatTestRunDisplayNumber,
   mapApiTestRunStatus,
@@ -493,6 +494,9 @@ export const TraceabilitySpineFlow: React.FC<TraceabilitySpineFlowProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Expandable Requirement Test Evidence via GET /api/v1/traceability/requirements/{reqKey}/tests */}
+          <RequirementTestsPanel requirementKey={selectedNode.requirement.key} />
         </div>
       )}
 

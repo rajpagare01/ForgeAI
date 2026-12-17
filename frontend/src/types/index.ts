@@ -1126,6 +1126,370 @@ export interface DurationRegressionEntry {
   sampleCount: number;
 }
 
+// Enterprise IAM, Organization, Teams, RBAC & Profile
+export interface OrganizationMember {
+  membershipId: string;
+  userId: string;
+  username: string;
+  email: string;
+  role: string;
+  status: string;
+}
+
+export interface OrganizationInvitation {
+  id: string;
+  organizationId: string;
+  email: string;
+  roleId: string;
+  invitedBy: string;
+  status: "PENDING" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+  expiresAt: string;
+  createdAt: string;
+  token?: string | null;
+}
+
+export interface OrganizationMembershipRecord {
+  id?: string;
+  organizationId: string;
+  userId: string;
+  roleId: string;
+  status: string;
+}
+
+export interface TeamMembershipRecord {
+  id: string;
+  teamId: string;
+  userId: string;
+  roleId: string;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type RoleScope = "SYSTEM" | "ORGANIZATION" | "TEAM";
+
+export interface PermissionRecord {
+  id: string;
+  resource: string;
+  action: string;
+  code: string;
+  description?: string | null;
+}
+
+export interface RoleRecord {
+  id: string;
+  organizationId?: string | null;
+  name: string;
+  description?: string | null;
+  scope: RoleScope;
+  systemDefined: boolean;
+  permissions: PermissionRecord[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  username: string;
+  firstName: string;
+  lastName: string;
+  status: string;
+  emailVerified: boolean;
+  pendingEmail?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// Testing Retention, Batch Ingestion & Requirement Traceability
+export interface TestRetentionPolicy {
+  id?: string;
+  workspaceId: string;
+  organizationId?: string | null;
+  scope: string;
+  retainDays: number;
+  retainArtifactsDays: number;
+  updatedAt?: string;
+}
+
+export interface BatchTestResultItemInput {
+  suiteName?: string;
+  testName: string;
+  classname?: string;
+  requirementKey?: string;
+  status: "PASSED" | "FAILED" | "SKIPPED" | "BLOCKED";
+  durationMs?: number;
+  errorMessage?: string;
+  stackTrace?: string;
+  attemptNumber?: number;
+}
+
+export interface BatchTestResultsResponse {
+  status: string;
+  runId: string;
+  ingestedCount: number;
+}
+
+export interface RequirementTestTraceEntry {
+  testCaseId: string;
+  testName: string;
+  classname?: string | null;
+  latestStatus?: string | null;
+}
+
+export interface RequirementTestTraceResponse {
+  requirementKey: string;
+  totalTests: number;
+  passedTests: number;
+  failedTests: number;
+  tests: RequirementTestTraceEntry[];
+}
+
+// AI Indexing, Analysis Drilldowns & Cross-Repo Impact
+export interface AiIndexFileInput {
+  file_path: string;
+  content?: string | null;
+  status?: string;
+}
+
+export interface AiIndexEnqueueResponse {
+  status: string;
+  repository_id: string;
+  commit_sha: string;
+  files_enqueued: number;
+  job_id?: string | null;
+}
+
+export interface AiPushSyncRequest {
+  repository_id: string;
+  commit_sha: string;
+  ref?: string;
+  files: AiIndexFileInput[];
+  author_name?: string;
+  author_email?: string;
+  commit_message?: string;
+  generate_docs?: boolean;
+}
+
+export interface AiPushSyncResponse {
+  status: string;
+  repository_id: string;
+  commit_sha: string;
+  job_id?: string | null;
+  files_queued?: number;
+  security_findings_count?: number;
+  risk_score?: number;
+  report_id?: string | null;
+  generated_docs_count?: number;
+  [key: string]: unknown;
+}
+
+export interface AiIndexJobStatus {
+  id: string;
+  organization_id: string;
+  repository_id: string;
+  commit_sha: string;
+  status: string;
+  attempt_count: number;
+  max_attempts: number;
+  last_error?: string | null;
+  files_count: number;
+  created_at: string;
+  updated_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface AiEngineeringActionRecord {
+  id: string;
+  action_id: string;
+  analysis_id?: string | null;
+  organization_id: string;
+  repository_id: string;
+  pr_number: number;
+  commit_sha: string;
+  action_type: string;
+  title: string;
+  description: string;
+  reason: string;
+  severity: string;
+  confidence: string;
+  evidence: string;
+  affected_files: string[];
+  affected_symbols: string[];
+  status: string;
+  source_finding_id?: string | null;
+  source_finding_type?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiAnalysisFinding {
+  id?: string;
+  title?: string;
+  severity?: string;
+  category?: string;
+  rule_id?: string;
+  file_path?: string;
+  line_number?: number;
+  description?: string;
+  remediation?: string;
+  redacted_evidence?: string;
+  evidence?: string;
+  failure_scenario?: string;
+  is_blocker?: boolean;
+  confidence?: string;
+  [key: string]: unknown;
+}
+
+export interface AiSecurityAnalysisDetail {
+  analysis_id: string;
+  organization_id?: string;
+  security_status?: string;
+  evidence_status?: string;
+  security_risk_score?: number;
+  critical_count?: number;
+  high_count?: number;
+  medium_count?: number;
+  low_count?: number;
+  summary?: string;
+  findings?: AiAnalysisFinding[];
+}
+
+export interface AiReliabilityAnalysisDetail {
+  analysis_id: string;
+  organization_id?: string;
+  reliability_status?: string;
+  evidence_status?: string;
+  reliability_risk_score?: number;
+  critical_count?: number;
+  high_count?: number;
+  medium_count?: number;
+  low_count?: number;
+  summary?: string;
+  findings?: AiAnalysisFinding[];
+}
+
+export interface AiMergeReadinessDetail {
+  analysis_id: string;
+  organization_id?: string;
+  entity_id?: string;
+  merge_readiness: {
+    decision?: string;
+    readiness_score?: number;
+    confidence?: string;
+    blocking_reasons?: string[];
+    warnings?: string[];
+    required_actions?: string[];
+    required_checks?: Array<Record<string, unknown>>;
+    security_status?: string;
+    reliability_status?: string;
+    unified_risk_score?: number;
+  } | null;
+  review_findings?: Array<Record<string, unknown>>;
+  risk_level?: string;
+  risk_score?: number;
+  created_at?: string;
+}
+
+export interface AiTestImpactDetail {
+  analysis_id: string;
+  organization_id?: string;
+  entity_id?: string;
+  risk_level?: string;
+  risk_score?: number;
+  confidence?: string;
+  confidence_rationale?: string;
+  must_run?: Array<Record<string, unknown>>;
+  should_run?: Array<Record<string, unknown>>;
+  optional?: Array<Record<string, unknown>>;
+  coverage_summary?: Record<string, unknown>;
+}
+
+export interface AiPatchProposalDetail {
+  id?: string;
+  action_id: string;
+  target_file: string;
+  target_symbol?: string;
+  original_context?: string;
+  proposed_replacement?: string;
+  unified_diff: string;
+  rationale?: string;
+  source_finding?: string;
+  confidence?: string;
+  status?: string;
+  created_at?: string;
+}
+
+export interface AiRemediationEffectivenessDetail {
+  id?: string;
+  action_id: string;
+  before_risk_score: number;
+  after_risk_score: number;
+  risk_delta: number;
+  before_merge_readiness?: string;
+  after_merge_readiness?: string;
+  merge_readiness_delta: string;
+  findings_fixed: string[];
+  findings_persisted: string[];
+  new_findings_introduced: string[];
+  tests_added: number;
+  tests_passed: boolean;
+  is_effective: boolean;
+  remediation_summary: string;
+  created_at?: string;
+}
+
+export interface AiDownstreamImpactItem {
+  repository_id: string;
+  repository_name: string;
+  dependency_type: string;
+  dependency_confidence: string;
+  evidence_type: string;
+  contract_status: string;
+  ci_status?: string | null;
+  ci_conclusion?: string | null;
+  depth: number;
+  provenance_path?: string[];
+}
+
+export interface AiDistributedImpactResponse {
+  distributed_risk_score: number;
+  distributed_risk_level: string;
+  combined_risk_score: number;
+  combined_risk_level: string;
+  direct_downstream_count: number;
+  transitive_downstream_count: number;
+  max_cross_repo_depth: number;
+  contract_status: string;
+  contract_rationale?: string | null;
+  downstream_impacts: AiDownstreamImpactItem[];
+  distributed_risk_factors?: Array<Record<string, unknown>>;
+}
+
+export interface AiRepositoryDependencyRecord {
+  id: string;
+  organization_id: string;
+  source_repository_id: string;
+  target_repository_id: string;
+  source_repository_name?: string | null;
+  target_repository_name?: string | null;
+  dependency_type: string;
+  evidence_type: string;
+  confidence: string;
+  source_reference?: string | null;
+  target_reference?: string | null;
+  current_state: string;
+  evidence?: Array<{
+    id?: string;
+    evidence_kind?: string;
+    file_path?: string;
+    excerpt?: string | null;
+    commit_sha?: string | null;
+  }>;
+}
+
+
 
 
 

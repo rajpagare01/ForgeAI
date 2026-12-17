@@ -220,6 +220,53 @@ public class SourceControlClient {
         }, Collections.emptyList());
     }
 
+    public List<java.util.Map<String, Object>> listAuditEvents(
+            UUID workspaceId,
+            UUID organizationId,
+            String rolesHeader,
+            String permissionsHeader,
+            int limit) {
+        if (workspaceId == null && organizationId == null) {
+            return Collections.emptyList();
+        }
+        return circuitBreaker.execute(() -> {
+            String path = "/api/v1/operations/audit-events?limit=" + Math.max(1, Math.min(limit, 200));
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + path))
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(3))
+                    .GET();
+            if (internalSecret != null && !internalSecret.isBlank()) {
+                builder.header("X-ForgeAI-Internal", internalSecret);
+            }
+            if (organizationId != null) {
+                builder.header("X-Org-Id", organizationId.toString());
+                builder.header("X-Organization-Id", organizationId.toString());
+                builder.header("X-Workspace-Id", (workspaceId != null ? workspaceId : organizationId).toString());
+            } else {
+                builder.header("X-Workspace-Id", workspaceId.toString());
+            }
+            UUID userId = com.forgeai.project.infrastructure.security.TenantContext.getUserId();
+            if (userId != null) {
+                builder.header("X-User-Id", userId.toString());
+            }
+            if (rolesHeader != null && !rolesHeader.isBlank()) {
+                builder.header("X-User-Roles", rolesHeader);
+            }
+            if (permissionsHeader != null && !permissionsHeader.isBlank()) {
+                builder.header("X-Permissions", permissionsHeader);
+            }
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                return objectMapper.readValue(response.body(), new TypeReference<List<java.util.Map<String, Object>>>() {});
+            }
+            if (response.statusCode() >= 500 || response.statusCode() == 429) {
+                throw new RuntimeException("Downstream source-control audit-events returned HTTP " + response.statusCode());
+            }
+            return Collections.<java.util.Map<String, Object>>emptyList();
+        }, Collections.emptyList());
+    }
+
     private HttpRequest buildRequest(String path, UUID workspaceId, UUID organizationId) throws Exception {
         String traceId = MDC.get("traceId");
         String correlationId = MDC.get("correlationId");

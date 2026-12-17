@@ -899,6 +899,15 @@ If no defects or risks are detected, provide positive validation findings with s
             "confidence_rationale": test_strategy.confidence_rationale,
         }
 
+        governance_rules: Optional[Dict[str, Any]] = None
+        if self.source_control_client and hasattr(self.source_control_client, "get_repository_governance"):
+            try:
+                governance_rules = await self.source_control_client.get_repository_governance(repository_id)
+                if governance_rules:
+                    impact_metadata["governance"] = governance_rules
+            except Exception as gov_err:
+                logger.debug("Governance rules lookup skipped: %s", gov_err)
+
         merge_readiness = MergeReadinessEngine.evaluate_merge_readiness(
             organization_id=organization_id,
             repository_id=repository_id,
@@ -927,6 +936,41 @@ If no defects or risks are detected, provide positive validation findings with s
             security_assessment=security_assessment,
             reliability_assessment=reliability_assessment,
         )
+
+        # Publish bi-directional check run to SCM provider best-effort
+        if self.source_control_client and hasattr(self.source_control_client, "publish_check_run"):
+            try:
+                annotations = []
+                for f in structured_review_findings[:25]:
+                    if getattr(f, "affected_file", None):
+                        sev = str(getattr(f, "severity", "MEDIUM")).upper()
+                        level = "failure" if sev in ("CRITICAL", "HIGH") else "warning"
+                        annotations.append({
+                            "path": f.affected_file,
+                            "startLine": int(getattr(f, "line_number", 1) or 1),
+                            "endLine": int(getattr(f, "line_number", 1) or 1),
+                            "annotationLevel": level,
+                            "title": getattr(f, "title", "ForgeAI Finding"),
+                            "message": getattr(f, "description", "")[:500] or getattr(f, "title", "Review finding"),
+                        })
+                summary_lines = [
+                    f"- **Decision:** `{merge_readiness.decision}`",
+                    f"- **Readiness Score:** `{merge_readiness.readiness_score:.1f}/100`",
+                    f"- **Unified Risk:** `{unified_risk.final_risk:.1f}/100`",
+                ]
+                if isinstance(governance_rules, dict) and governance_rules.get("hasCodeowners"):
+                    summary_lines.append(f"- **CODEOWNERS:** Active ({governance_rules.get('codeownersRulesCount', 0)} rules)")
+                await self.source_control_client.publish_check_run(
+                    repository_id=repository_id,
+                    pr_number=pr_number,
+                    head_sha=head_sha,
+                    decision=merge_readiness.decision,
+                    readiness_score=float(merge_readiness.readiness_score),
+                    summary="\n".join(summary_lines),
+                    annotations=annotations,
+                )
+            except Exception as check_err:
+                logger.debug("Bi-directional SCM check run publish skipped cleanly: %s", check_err)
 
         # ----------------------------------------------------------------------
         # 14b. Controlled AI Remediation & Engineering Action Derivation Layer

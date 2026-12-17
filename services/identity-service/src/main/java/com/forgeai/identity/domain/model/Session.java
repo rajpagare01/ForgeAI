@@ -16,4 +16,7 @@ public class Session {
     private Instant expiresAt;
     private Instant revokedAt;
     private String metadata; // Stored as JSON string
+    private String deviceInfo;
+    private String ipAddress;
+    private Instant lastActiveAt;
 }

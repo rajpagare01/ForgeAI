@@ -233,7 +233,7 @@ class GitHubAuthServiceTest {
         Session mockSession = new Session();
         mockSession.setId(UUID.randomUUID());
         when(sessionService.createSession(any(UUID.class), any(Instant.class), anyString())).thenReturn(mockSession);
-        when(tokenProvider.generateToken(any(UUID.class))).thenReturn("jwt-forgeai-token");
+        when(tokenProvider.generateToken(any(UUID.class), any())).thenReturn("jwt-forgeai-token");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
 
         LoginResponse response = gitHubAuthService.handleCallback("code123", state, REDIRECT_URI);
@@ -311,7 +311,7 @@ class GitHubAuthServiceTest {
         Session mockSession = new Session();
         mockSession.setId(UUID.randomUUID());
         when(sessionService.createSession(any(UUID.class), any(Instant.class), anyString())).thenReturn(mockSession);
-        when(tokenProvider.generateToken(existingUserId)).thenReturn("jwt-session-token");
+        when(tokenProvider.generateToken(eq(existingUserId), any())).thenReturn("jwt-session-token");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
 
         LoginResponse response = gitHubAuthService.handleCallback("code456", state, REDIRECT_URI);

@@ -47,7 +47,9 @@ export const SmtpTestBanner: React.FC<SmtpTestBannerProps> = ({
           const parsed = JSON.parse(rawUser);
           if (parsed?.email) setRecipient(parsed.email);
         }
-      } catch { }
+      } catch (err) {
+        console.warn("Failed to parse stored user profile for SMTP recipient:", err);
+      }
     }
   }, [recipient]);
 

@@ -83,6 +83,9 @@ import { MarkdownMermaidViewer } from "@/components/ai/MarkdownMermaidViewer";
 import { GroundedReasoningRenderer } from "@/components/ai/GroundedReasoningRenderer";
 import { SmtpTestBanner } from "@/components/ai/SmtpTestBanner";
 import { AutoDocsGridSkeleton, CommitReportsListSkeleton } from "@/components/ai/SkeletonLoaders";
+import { AiIndexingAndSyncPanel } from "@/components/ai/AiIndexingAndSyncPanel";
+import { AnalysisDrilldownPanel } from "@/components/ai/AnalysisDrilldownPanel";
+import { CrossRepoDependencyPanel } from "@/components/ai/CrossRepoDependencyPanel";
 
 type LifecycleStep = "idle" | "fetching" | "deriving" | "indexing" | "graph" | "reasoning" | "complete";
 
@@ -1566,7 +1569,9 @@ function AiInsightsContent() {
           const parsedUser = JSON.parse(rawUser);
           currentUserEmail = parsedUser?.email || "";
         }
-      } catch { }
+      } catch (err) {
+        console.warn("Failed to parse stored user profile for commit analysis:", err);
+      }
 
       await apiClient.post(
         `/api/v1/ai/repositories/${selectedRepoId}/analyze-commit`,
@@ -1733,7 +1738,9 @@ function AiInsightsContent() {
                   `5 architecture documents regenerated for commit ${shortSha}`
                 );
               }
-            } catch { }
+            } catch (err) {
+              console.warn("Failed to parse AI SSE event payload:", err);
+            }
           }
         }
       } catch {
@@ -5559,6 +5566,13 @@ function AiInsightsContent() {
               </Card>
             </div>
           )}
+
+          {(prAnalysisResult?.analysis_id || selectedActionId) && (
+            <AnalysisDrilldownPanel
+              analysisId={prAnalysisResult?.analysis_id}
+              selectedActionId={selectedActionId}
+            />
+          )}
         </div>
       )}
 
@@ -5567,6 +5581,12 @@ function AiInsightsContent() {
       {/* ========================================================================= */}
       {activeTab === "search" && (
         <div className="space-y-6">
+          <AiIndexingAndSyncPanel
+            repositoryId={selectedRepoId}
+            repositoryName={selectedRepo?.fullName}
+            defaultCommitSha={activeBranchSha}
+            defaultBranch={selectedBranch || selectedRepo?.defaultBranch || "main"}
+          />
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Natural Language Code Search</CardTitle>
@@ -5895,6 +5915,13 @@ function AiInsightsContent() {
               )}
             </CardContent>
           </Card>
+
+          <CrossRepoDependencyPanel
+            selectedRepoId={selectedRepoId}
+            repositories={repositories}
+            selectedPrNumber={selectedPrNumber}
+            commitSha={activeBranchSha}
+          />
         </div>
       )}
 
@@ -6584,6 +6611,11 @@ function AiInsightsContent() {
                           </CardContent>
                         </Card>
                       )}
+
+                      <AnalysisDrilldownPanel
+                        analysisId={prAnalysisResult?.analysis_id}
+                        selectedActionId={currentAction.action_id}
+                      />
                     </div>
                   );
                 })()}

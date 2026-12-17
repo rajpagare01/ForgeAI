@@ -19,7 +19,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
@@ -35,8 +36,7 @@ public class OutboxPublisherRelay {
     private final ObjectMapper objectMapper;
     private final IdentityMetrics identityMetrics;
     private final StructuredLogger structuredLogger;
-    @Autowired(required = false)
-    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${outbox.publisher.batch-size:50}")
     private int batchSize = 50;
@@ -45,25 +45,36 @@ public class OutboxPublisherRelay {
     private int maxAttempts = 5;
 
     public OutboxPublisherRelay(OutboxEventRepository outboxEventRepository,
-                                EventPublisher eventPublisher,
-                                ObjectMapper objectMapper) {
-        this(outboxEventRepository, eventPublisher, objectMapper, null, null);
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper) {
+        this(outboxEventRepository, eventPublisher, objectMapper, null, null, null, null);
+    }
+
+    public OutboxPublisherRelay(OutboxEventRepository outboxEventRepository,
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            IdentityMetrics identityMetrics,
+            StructuredLogger structuredLogger) {
+        this(outboxEventRepository, eventPublisher, objectMapper, identityMetrics, structuredLogger, null, null);
     }
 
     @Autowired
     public OutboxPublisherRelay(OutboxEventRepository outboxEventRepository,
-                                EventPublisher eventPublisher,
-                                ObjectMapper objectMapper,
-                                @Autowired(required = false) IdentityMetrics identityMetrics,
-                                @Autowired(required = false) StructuredLogger structuredLogger) {
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) IdentityMetrics identityMetrics,
+            @Autowired(required = false) StructuredLogger structuredLogger,
+            @Autowired(required = false) TransactionTemplate transactionTemplate,
+            @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.outboxEventRepository = outboxEventRepository;
         this.eventPublisher = eventPublisher;
-        this.objectMapper = objectMapper;
-        if (this.objectMapper != null) {
-            this.objectMapper.configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-        }
+        this.objectMapper = (objectMapper != null ? objectMapper.copy() : new ObjectMapper().findAndRegisterModules())
+                .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         this.identityMetrics = identityMetrics;
         this.structuredLogger = structuredLogger;
+        this.transactionTemplate = transactionTemplate != null
+                ? transactionTemplate
+                : (transactionManager != null ? new TransactionTemplate(transactionManager) : null);
     }
 
     @Scheduled(fixedDelayString = "${outbox.poll.interval-ms:500}")
@@ -76,10 +87,9 @@ public class OutboxPublisherRelay {
     }
 
     public int processBatchInternal() {
-        if (transactionTemplate == null) {
-            return processBatchTransactional();
-        }
-        List<OutboxEventEntity> claimed = transactionTemplate.execute(status -> claimPendingBatch());
+        List<OutboxEventEntity> claimed = transactionTemplate != null
+                ? transactionTemplate.execute(status -> claimPendingBatch())
+                : claimPendingBatch();
         if (claimed == null || claimed.isEmpty()) {
             return 0;
         }
@@ -87,32 +97,6 @@ public class OutboxPublisherRelay {
             processSingleEvent(eventEntity);
         }
         return claimed.size();
-    }
-
-    @Transactional
-    public int processBatchTransactional() {
-        List<OutboxEventEntity> pendingEvents = outboxEventRepository
-                .findUnprocessedEventsForUpdateSkipLocked(batchSize, maxAttempts);
-
-        if (identityMetrics != null) {
-            try {
-                identityMetrics.updatePendingOutboxCount((int) outboxEventRepository.countByPublishedAtIsNull());
-            } catch (Exception ignored) {
-                identityMetrics.updatePendingOutboxCount(pendingEvents.size());
-            }
-        }
-
-        if (pendingEvents.isEmpty()) {
-            return 0;
-        }
-
-        log.debug("Acquired {} outbox events for dispatch", pendingEvents.size());
-
-        for (OutboxEventEntity eventEntity : pendingEvents) {
-            processSingleEvent(eventEntity);
-        }
-
-        return pendingEvents.size();
     }
 
     private List<OutboxEventEntity> claimPendingBatch() {
@@ -174,7 +158,12 @@ public class OutboxPublisherRelay {
                 case "USER_UPDATED" -> objectMapper.treeToValue(payloadNode, UserUpdatedEvent.class);
                 case "ORGANIZATION_CREATED" -> objectMapper.treeToValue(payloadNode, OrganizationCreatedEvent.class);
                 case "MEMBER_ROLE_CHANGED" -> objectMapper.treeToValue(payloadNode, MemberRoleChangedEvent.class);
-                case "EMAIL_VERIFICATION_REQUESTED" -> objectMapper.treeToValue(payloadNode, EmailVerificationRequestedEvent.class);
+                case "EMAIL_VERIFICATION_REQUESTED" ->
+                    objectMapper.treeToValue(payloadNode, EmailVerificationRequestedEvent.class);
+                case "PASSWORD_RESET_REQUESTED" -> objectMapper.treeToValue(payloadNode,
+                        com.forgeai.identity.domain.event.PasswordResetRequestedEvent.class);
+                case "ORGANIZATION_PURGED" -> objectMapper.treeToValue(payloadNode,
+                        com.forgeai.identity.domain.event.OrganizationPurgedEvent.class);
                 default -> null;
             };
 
@@ -218,8 +207,7 @@ public class OutboxPublisherRelay {
                                 "eventId", entity.getId().toString(),
                                 "eventType", entity.getEventType(),
                                 "aggregateType", entity.getAggregateType(),
-                                "aggregateId", entity.getAggregateId()
-                        ));
+                                "aggregateId", entity.getAggregateId()));
             }
 
             log.debug("Outbox event successfully published: id={}, type={}", entity.getId(), entity.getEventType());
@@ -244,13 +232,13 @@ public class OutboxPublisherRelay {
                 if (structuredLogger != null) {
                     structuredLogger.logEvent("ERROR", "outbox.event.dead_letter", "publish", "DEAD_LETTER", latency,
                             e.getClass().getSimpleName(),
-                            "Identity outbox event " + entity.getId() + " reached max attempts (" + newAttemptCount + "/" + effectiveMax + "): " + errorMsg,
+                            "Identity outbox event " + entity.getId() + " reached max attempts (" + newAttemptCount
+                                    + "/" + effectiveMax + "): " + errorMsg,
                             Map.of(
                                     "eventId", entity.getId().toString(),
                                     "eventType", entity.getEventType(),
                                     "attempts", newAttemptCount,
-                                    "maxAttempts", effectiveMax
-                            ));
+                                    "maxAttempts", effectiveMax));
                 }
             } else {
                 entity.setStatus("RETRYING");
@@ -264,13 +252,13 @@ public class OutboxPublisherRelay {
                 if (structuredLogger != null) {
                     structuredLogger.logEvent("WARN", "outbox.event.retry", "publish", "RETRYING", latency,
                             e.getClass().getSimpleName(),
-                            "Identity outbox event " + entity.getId() + " failed attempt " + newAttemptCount + "; retrying in " + backoffSeconds + "s: " + errorMsg,
+                            "Identity outbox event " + entity.getId() + " failed attempt " + newAttemptCount
+                                    + "; retrying in " + backoffSeconds + "s: " + errorMsg,
                             Map.of(
                                     "eventId", entity.getId().toString(),
                                     "eventType", entity.getEventType(),
                                     "attempts", newAttemptCount,
-                                    "nextRetryInSeconds", backoffSeconds
-                            ));
+                                    "nextRetryInSeconds", backoffSeconds));
                 }
             }
 

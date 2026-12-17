@@ -145,7 +145,7 @@ class AccountLockoutTest {
 
         when(userRepository.findByEmail(any(Email.class))).thenReturn(Optional.of(testUser));
         when(passwordHasher.matches("correctPassword", testUser.getPasswordHash())).thenReturn(true);
-        when(tokenProvider.generateToken(any())).thenReturn("valid.jwt");
+        when(tokenProvider.generateToken(any(UUID.class), any())).thenReturn("valid.jwt");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
 
         Session session = new Session();

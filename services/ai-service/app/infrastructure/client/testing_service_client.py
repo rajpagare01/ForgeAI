@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional
 from uuid import UUID
 import httpx
 from app.core.config import settings
+from app.core.http_client import get_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +38,12 @@ class TestingServiceClient:
             params["commitSha"] = commit_sha
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers, params=params)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    return data if isinstance(data, list) else []
-                return []
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, params=params, timeout=10.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                return data if isinstance(data, list) else []
+            return []
         except httpx.RequestError as e:
             logger.debug("Testing service unavailable at %s: %s", url, e)
             return []
@@ -56,12 +57,12 @@ class TestingServiceClient:
         url = f"{self.base_url}/api/v1/test-runs/{run_id}/results"
         headers = self._headers(organization_id)
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    return data if isinstance(data, list) else []
-                return []
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                return data if isinstance(data, list) else []
+            return []
         except httpx.RequestError as e:
             logger.debug("Testing service results query failed: %s", e)
             return []

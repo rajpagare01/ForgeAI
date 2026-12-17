@@ -44,6 +44,13 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
 
     private String internalSecret;
 
+    @Autowired(required = false)
+    private com.forgeai.gateway.security.ApiKeyGatewayVerifier apiKeyGatewayVerifier;
+
+    public void setApiKeyGatewayVerifier(com.forgeai.gateway.security.ApiKeyGatewayVerifier apiKeyGatewayVerifier) {
+        this.apiKeyGatewayVerifier = apiKeyGatewayVerifier;
+    }
+
     public GatewayTenantFilter(ReactiveJwtDecoder jwtDecoder,
                                ReactiveRedisOperations<String, String> redisOperations,
                                WebClient.Builder webClientBuilder) {
@@ -94,10 +101,14 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                 || path.equals("/api/v1/auth/login")
                 || path.equals("/api/v1/auth/register")
                 || path.equals("/api/v1/auth/refresh")
+                || path.equals("/api/v1/auth/forgot-password")
+                || path.equals("/api/v1/auth/reset-password")
+                || path.equals("/api/v1/auth/mfa/challenge")
+                || path.equals("/api/v1/auth/sso/discover")
                 || path.equals("/api/v1/auth/github/config")
                 || path.equals("/api/v1/auth/github/start")
                 || path.equals("/api/v1/auth/github/callback")
-                || path.startsWith("/api/v1/webhooks")
+                || (path.startsWith("/api/v1/webhooks") && !path.startsWith("/api/v1/webhooks/outbound"))
                 || path.startsWith("/api/v1/github/installation-callback")
                 || (request.getMethod() == HttpMethod.GET && path.startsWith("/api/v1/installations/setup-callback"))
                 || path.equals("/api/v1/ai/health")
@@ -134,12 +145,28 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
             if (isPublic) {
                 // Unauthenticated requests pass through to public endpoints (e.g. /auth/login, /webhooks/**, etc.)
                 return chain.filter(exchange.mutate().request(sanitizedRequest).build());
-            } else {
-                // Missing JWT on protected route => 401 Unauthorized
-                log.warn("Blocked unauthenticated request to protected route: {}", sanitizedRequest.getURI().getPath());
-                exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-                return exchange.getResponse().setComplete();
             }
+            com.forgeai.gateway.security.ApiKeyGatewayVerifier.VerifiedApiKeyContext preVerifiedKey =
+                    exchange.getAttribute(com.forgeai.gateway.security.ApiKeyGatewayVerifier.ATTR_VERIFIED_API_KEY);
+            if (preVerifiedKey != null) {
+                return handleVerifiedApiKey(exchange, chain, sanitizedRequest, preVerifiedKey, clientOrgId, clientWorkspaceId);
+            }
+            String rawApiKey = sanitizedRequest.getHeaders().getFirst("X-API-Key");
+            if (rawApiKey != null && !rawApiKey.isBlank() && apiKeyGatewayVerifier != null) {
+                final String reqOrgId = clientOrgId;
+                final String reqWsId = clientWorkspaceId;
+                return apiKeyGatewayVerifier.verify(rawApiKey)
+                        .flatMap(ctx -> handleVerifiedApiKey(exchange, chain, sanitizedRequest, ctx, reqOrgId, reqWsId))
+                        .switchIfEmpty(Mono.defer(() -> {
+                            log.warn("Blocked invalid X-API-Key on protected route: {}", sanitizedRequest.getURI().getPath());
+                            exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+                            return exchange.getResponse().setComplete();
+                        }));
+            }
+            // Missing JWT / API key on protected route => 401 Unauthorized
+            log.warn("Blocked unauthenticated request to protected route: {}", sanitizedRequest.getURI().getPath());
+            exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+            return exchange.getResponse().setComplete();
         }
 
         String token = authHeader.substring(7).trim();
@@ -396,6 +423,46 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                 });
     }
 
+    private Mono<Void> handleVerifiedApiKey(
+            ServerWebExchange exchange,
+            GatewayFilterChain chain,
+            ServerHttpRequest sanitizedRequest,
+            com.forgeai.gateway.security.ApiKeyGatewayVerifier.VerifiedApiKeyContext apiKeyCtx,
+            String requestedClientOrgId,
+            String requestedClientWsId) {
+        if (apiKeyCtx.organizationId() != null && !apiKeyCtx.organizationId().isBlank()) {
+            if (requestedClientOrgId != null && !requestedClientOrgId.isBlank()
+                    && !requestedClientOrgId.equalsIgnoreCase(apiKeyCtx.organizationId())) {
+                log.warn("Blocked spoofed X-Org-Id on API key request: client={}, keyOrg={}",
+                        requestedClientOrgId, apiKeyCtx.organizationId());
+                exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+                return exchange.getResponse().setComplete();
+            }
+            return forwardDownstream(
+                    exchange, chain, sanitizedRequest,
+                    apiKeyCtx.userId(), apiKeyCtx.organizationId(), "API_KEY",
+                    apiKeyCtx.scopes(), apiKeyCtx.workspaceId(), "ORGANIZATION");
+        }
+
+        if (requestedClientOrgId != null && !requestedClientOrgId.isBlank()) {
+            log.warn("Blocked org header on PERSONAL API key request: clientOrg={}", requestedClientOrgId);
+            exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+            return exchange.getResponse().setComplete();
+        }
+        if (requestedClientWsId != null && !requestedClientWsId.isBlank()
+                && apiKeyCtx.workspaceId() != null
+                && !requestedClientWsId.equalsIgnoreCase(apiKeyCtx.workspaceId())) {
+            log.warn("Blocked mismatched X-Workspace-Id on API key request: clientWs={}, keyWs={}",
+                    requestedClientWsId, apiKeyCtx.workspaceId());
+            exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+            return exchange.getResponse().setComplete();
+        }
+        return forwardDownstream(
+                exchange, chain, sanitizedRequest,
+                apiKeyCtx.userId(), null, "API_KEY",
+                apiKeyCtx.scopes(), apiKeyCtx.workspaceId(), "PERSONAL");
+    }
+
     private Mono<Void> forwardDownstream(ServerWebExchange exchange,
                                         GatewayFilterChain chain,
                                         ServerHttpRequest sanitizedRequest,
@@ -405,7 +472,8 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                                         List<String> permissions,
                                         String workspaceId,
                                         String workspaceScope) {
-        ServerHttpRequest.Builder requestBuilder = sanitizedRequest.mutate();
+        ServerHttpRequest.Builder requestBuilder = sanitizedRequest.mutate()
+                .headers(httpHeaders -> httpHeaders.remove("X-API-Key"));
 
         if (userId != null && !userId.isBlank()) {
             requestBuilder.header("X-User-Id", userId);

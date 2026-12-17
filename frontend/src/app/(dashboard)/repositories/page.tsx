@@ -43,7 +43,12 @@ import {
   CheckSquare,
   Square,
   Trash2,
+  FileCode,
+  GitCommit,
+  Settings2,
 } from "lucide-react";
+import { InstallationSyncDrawer } from "@/components/repositories/InstallationSyncDrawer";
+import { RepoFilePreviewDrawer } from "@/components/repositories/RepoFilePreviewDrawer";
 
 const GitHubIcon: React.FC<{ className?: string }> = ({ className = "h-4 w-4" }) => (
   <svg className={`${className} fill-current`} viewBox="0 0 24 24">
@@ -111,6 +116,10 @@ export default function RepositoriesPage() {
   // Modal & Selection state
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [selectedRepoNames, setSelectedRepoNames] = useState<string[]>([]);
+  const [showInstallDrawer, setShowInstallDrawer] = useState(false);
+  const [previewRepo, setPreviewRepo] = useState<Repository | null>(null);
+  const [syncingCommitsRepoId, setSyncingCommitsRepoId] = useState<string | null>(null);
+  const [syncingPrsRepoId, setSyncingPrsRepoId] = useState<string | null>(null);
 
   const workspaceDisplayName = isPersonalWorkspace
     ? "Personal Workspace"
@@ -542,6 +551,45 @@ export default function RepositoriesPage() {
     }
   };
 
+  const handleSyncCommits = async (repo: Repository) => {
+    if (!activeWorkspace?.id) return;
+    setSyncingCommitsRepoId(repo.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const commits = await apiClient.syncRepositoryCommits<unknown[]>(repo.id, {
+        workspaceId: activeWorkspace.id,
+        branch: repo.defaultBranch || "main",
+      });
+      const count = Array.isArray(commits) ? commits.length : 0;
+      setSuccess(`Synchronized ${count} commit(s) for ${repo.fullName}.`);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
+      await fetchData({ preserveAlerts: true, forceRefresh: true });
+    } catch (err) {
+      setError(formatUserError(err, `Failed to sync commits for ${repo.fullName}.`));
+    } finally {
+      setSyncingCommitsRepoId(null);
+    }
+  };
+
+  const handleSyncPullRequests = async (repo: Repository) => {
+    if (!activeWorkspace?.id) return;
+    setSyncingPrsRepoId(repo.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const prs = await apiClient.syncRepositoryPullRequests<unknown[]>(repo.id, activeWorkspace.id);
+      const count = Array.isArray(prs) ? prs.length : 0;
+      setSuccess(`Synchronized ${count} pull request(s) for ${repo.fullName}.`);
+      workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
+      await fetchData({ preserveAlerts: true, forceRefresh: true });
+    } catch (err) {
+      setError(formatUserError(err, `Failed to sync pull requests for ${repo.fullName}.`));
+    } finally {
+      setSyncingPrsRepoId(null);
+    }
+  };
+
   // Render status badge based on syncStatus
   const renderSyncStatusBadge = (repo: Repository) => {
     const status = (repo.syncStatus || "UNKNOWN").toUpperCase();
@@ -648,7 +696,17 @@ export default function RepositoriesPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowInstallDrawer(true)}
+              className="h-8 text-xs gap-1.5 border-[#26262C] bg-[#141418] text-zinc-300"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              Installation &amp; Sync
+            </Button>
+
             <Button
               variant="outline"
               size="sm"
@@ -1010,7 +1068,39 @@ export default function RepositoriesPage() {
                       {repo.lastSyncAt ? formatDate(repo.lastSyncAt) : "Never"}
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
+                      <div className="flex items-center justify-end gap-1 flex-wrap">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleSyncCommits(repo)}
+                          disabled={syncingCommitsRepoId === repo.id}
+                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          title="Sync repository commits"
+                        >
+                          <GitCommit className={`h-3 w-3 ${syncingCommitsRepoId === repo.id ? "animate-pulse" : ""}`} />
+                          Commits
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleSyncPullRequests(repo)}
+                          disabled={syncingPrsRepoId === repo.id}
+                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          title="Sync pull requests"
+                        >
+                          <GitPullRequest className={`h-3 w-3 ${syncingPrsRepoId === repo.id ? "animate-pulse" : ""}`} />
+                          PRs
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setPreviewRepo(repo)}
+                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          title="Preview repository file contents"
+                        >
+                          <FileCode className="h-3 w-3" />
+                          Files
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1398,6 +1488,23 @@ export default function RepositoriesPage() {
           </DialogFooter>
         </form>
       </Dialog>
+
+      <InstallationSyncDrawer
+        open={showInstallDrawer}
+        workspaceId={activeWorkspace?.id || ""}
+        onClose={() => setShowInstallDrawer(false)}
+        onUpdated={async () => {
+          workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id });
+          await fetchData({ preserveAlerts: true, forceRefresh: true });
+        }}
+      />
+
+      <RepoFilePreviewDrawer
+        open={!!previewRepo}
+        repository={previewRepo}
+        workspaceId={activeWorkspace?.id || ""}
+        onClose={() => setPreviewRepo(null)}
+      />
     </div>
   );
 }

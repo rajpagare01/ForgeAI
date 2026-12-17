@@ -582,14 +582,7 @@ public class GitHubAuthService implements GitHubAuthenticationUseCase {
         refreshToken.setCreatedAt(Instant.now());
         refreshTokenRepository.save(refreshToken);
 
-        String token = null;
-        try {
-            token = tokenProvider.generateToken(user.getId(), session.getId());
-        } catch (Throwable ignored) {
-        }
-        if (token == null) {
-            token = tokenProvider.generateToken(user.getId());
-        }
+        String token = tokenProvider.generateToken(user.getId(), session.getId());
 
         return new LoginResponse(
                 token,

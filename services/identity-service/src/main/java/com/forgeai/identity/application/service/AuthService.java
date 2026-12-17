@@ -1,5 +1,6 @@
 package com.forgeai.identity.application.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgeai.identity.api.dto.LoginResponse;
 import com.forgeai.identity.application.port.in.AuthenticationUseCase;
 import com.forgeai.identity.application.port.out.PasswordHasher;
@@ -42,30 +43,54 @@ public class AuthService implements AuthenticationUseCase {
     private final TokenRotationService tokenRotationService;
     private final com.forgeai.identity.infrastructure.metrics.IdentityMetrics identityMetrics;
     private final com.forgeai.identity.infrastructure.logging.StructuredLogger structuredLogger;
+    private final ObjectMapper objectMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MfaService mfaService;
+
+    public void setMfaService(MfaService mfaService) {
+        this.mfaService = mfaService;
+    }
 
     public AuthService(UserService userService,
-                       UserRepository userRepository,
-                       PasswordHasher passwordHasher,
-                       TokenProvider tokenProvider,
-                       SessionService sessionService,
-                       SecurityEventService securityEventService,
-                       RefreshTokenRepository refreshTokenRepository,
-                       TokenRotationService tokenRotationService) {
+            UserRepository userRepository,
+            PasswordHasher passwordHasher,
+            TokenProvider tokenProvider,
+            SessionService sessionService,
+            SecurityEventService securityEventService,
+            RefreshTokenRepository refreshTokenRepository,
+            TokenRotationService tokenRotationService) {
         this(userService, userRepository, passwordHasher, tokenProvider, sessionService,
-                securityEventService, refreshTokenRepository, tokenRotationService, null, null);
+                securityEventService, refreshTokenRepository, tokenRotationService, null, null, null);
+    }
+
+    public AuthService(UserService userService,
+            UserRepository userRepository,
+            PasswordHasher passwordHasher,
+            TokenProvider tokenProvider,
+            SessionService sessionService,
+            SecurityEventService securityEventService,
+            RefreshTokenRepository refreshTokenRepository,
+            TokenRotationService tokenRotationService,
+            com.forgeai.identity.infrastructure.metrics.IdentityMetrics identityMetrics,
+            com.forgeai.identity.infrastructure.logging.StructuredLogger structuredLogger) {
+        this(userService, userRepository, passwordHasher, tokenProvider, sessionService,
+                securityEventService, refreshTokenRepository, tokenRotationService, identityMetrics, structuredLogger,
+                null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthService(UserService userService,
-                       UserRepository userRepository,
-                       PasswordHasher passwordHasher,
-                       TokenProvider tokenProvider,
-                       SessionService sessionService,
-                       SecurityEventService securityEventService,
-                       RefreshTokenRepository refreshTokenRepository,
-                       TokenRotationService tokenRotationService,
-                       @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.identity.infrastructure.metrics.IdentityMetrics identityMetrics,
-                       @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.identity.infrastructure.logging.StructuredLogger structuredLogger) {
+            UserRepository userRepository,
+            PasswordHasher passwordHasher,
+            TokenProvider tokenProvider,
+            SessionService sessionService,
+            SecurityEventService securityEventService,
+            RefreshTokenRepository refreshTokenRepository,
+            TokenRotationService tokenRotationService,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.identity.infrastructure.metrics.IdentityMetrics identityMetrics,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.forgeai.identity.infrastructure.logging.StructuredLogger structuredLogger,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) ObjectMapper objectMapper) {
         this.userService = userService;
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
@@ -76,6 +101,7 @@ public class AuthService implements AuthenticationUseCase {
         this.tokenRotationService = tokenRotationService;
         this.identityMetrics = identityMetrics;
         this.structuredLogger = structuredLogger;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
     }
 
     @Override
@@ -85,7 +111,8 @@ public class AuthService implements AuthenticationUseCase {
     }
 
     @Override
-    @Transactional(noRollbackFor = {InvalidCredentialsException.class, AccountLockedException.class, InvalidUserStateException.class})
+    @Transactional(noRollbackFor = { InvalidCredentialsException.class, AccountLockedException.class,
+            InvalidUserStateException.class })
     public LoginResponse login(String identifier, String password) {
         User user = resolveUser(identifier);
 
@@ -105,7 +132,8 @@ public class AuthService implements AuthenticationUseCase {
         if (user != null && user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now())) {
             securityEventService.recordEvent(user.getId(), null, "LOGIN_BLOCKED_ACCOUNT_LOCKED", ipAddress, userAgent,
                     "{\"lockedUntil\":\"" + user.getLockedUntil() + "\"}");
-            throw new AccountLockedException("Account is locked due to multiple failed login attempts. Please try again later.");
+            throw new AccountLockedException(
+                    "Account is locked due to multiple failed login attempts. Please try again later.");
         }
 
         if (user == null || !passwordHasher.matches(password, user.getPasswordHash())) {
@@ -114,8 +142,8 @@ public class AuthService implements AuthenticationUseCase {
             }
             if (structuredLogger != null) {
                 structuredLogger.warn("security.authentication.login_failure", java.util.Map.of(
-                        "identifier", identifier != null ? identifier.replaceAll("(?<=.{2}).(?=.*@)", "*") : "unknown"
-                ));
+                        "identifier",
+                        identifier != null ? identifier.replaceAll("(?<=.{2}).(?=.*@)", "*") : "unknown"));
             }
             if (user != null) {
                 int newCount = user.getFailedLoginCount() + 1;
@@ -124,7 +152,8 @@ public class AuthService implements AuthenticationUseCase {
                     Instant lockoutTime = Instant.now().plus(15, ChronoUnit.MINUTES);
                     user.setLockedUntil(lockoutTime);
                     userRepository.save(user);
-                    securityEventService.recordEvent(user.getId(), null, "ACCOUNT_LOCKED_BRUTE_FORCE", ipAddress, userAgent,
+                    securityEventService.recordEvent(user.getId(), null, "ACCOUNT_LOCKED_BRUTE_FORCE", ipAddress,
+                            userAgent,
                             "{\"failedAttempts\":" + newCount + ",\"lockedUntil\":\"" + lockoutTime + "\"}");
                 } else {
                     userRepository.save(user);
@@ -134,16 +163,18 @@ public class AuthService implements AuthenticationUseCase {
             } else {
                 String safeDetails = "{}";
                 try {
-                    safeDetails = new com.fasterxml.jackson.databind.ObjectMapper()
+                    safeDetails = objectMapper
                             .writeValueAsString(java.util.Map.of("identifier", identifier != null ? identifier : ""));
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
                 securityEventService.recordEvent(null, null, "LOGIN_FAILURE", ipAddress, userAgent, safeDetails);
             }
             throw new InvalidCredentialsException("Invalid credentials");
         }
 
         if (user.getStatus() != UserStatus.ACTIVE) {
-            securityEventService.recordEvent(user.getId(), null, "LOGIN_BLOCKED", ipAddress, userAgent, "{\"status\":\"" + user.getStatus().name() + "\"}");
+            securityEventService.recordEvent(user.getId(), null, "LOGIN_BLOCKED", ipAddress, userAgent,
+                    "{\"status\":\"" + user.getStatus().name() + "\"}");
             throw new InvalidUserStateException("User account is not active");
         }
 
@@ -154,9 +185,51 @@ public class AuthService implements AuthenticationUseCase {
             userRepository.save(user);
         }
 
-        // Create session
+        if (mfaService != null && mfaService.isMfaEnabled(user.getId())) {
+            String challengeToken = mfaService.createChallengeToken(user.getId());
+            securityEventService.recordEvent(user.getId(), null, "LOGIN_MFA_CHALLENGE_ISSUED", ipAddress, userAgent,
+                    "{}");
+            return LoginResponse.mfaChallenge(challengeToken, toUserDto(user));
+        }
+
+        return issueSessionAndTokens(user, ipAddress, userAgent, "LOGIN_SUCCESS");
+    }
+
+    @Override
+    @Transactional
+    public LoginResponse completeMfaChallenge(String challengeToken, String code) {
+        if (mfaService == null) {
+            throw new IllegalStateException("MFA service is not configured");
+        }
+        UUID userId = mfaService.verifyChallengeAndConsumeCode(challengeToken, code);
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new InvalidCredentialsException("Invalid MFA challenge"));
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new InvalidUserStateException("User account is not active");
+        }
+        String ipAddress = null;
+        String userAgent = null;
+        var attrs = RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof ServletRequestAttributes servletAttrs) {
+            HttpServletRequest req = servletAttrs.getRequest();
+            ipAddress = req.getRemoteAddr();
+            String forwardedFor = req.getHeader("X-Forwarded-For");
+            if (forwardedFor != null && !forwardedFor.isBlank()) {
+                ipAddress = forwardedFor.split(",")[0].trim();
+            }
+            userAgent = req.getHeader("User-Agent");
+        }
+        return issueSessionAndTokens(user, ipAddress, userAgent, "MFA_CHALLENGE_LOGIN_SUCCESS");
+    }
+
+    private LoginResponse issueSessionAndTokens(User user, String ipAddress, String userAgent, String eventType) {
+        // Create session (keep 3-arg call compatible with unit test stubs, then enrich
+        // device/IP)
         Instant sessionExpiry = Instant.now().plus(30, ChronoUnit.DAYS);
         Session session = sessionService.createSession(user.getId(), sessionExpiry, "{}");
+        if (session != null && session.getId() != null) {
+            sessionService.updateClientContext(session.getId(), userAgent, ipAddress);
+        }
 
         // Generate Refresh Token
         String rawRefreshToken = generateSecureRandomString();
@@ -171,7 +244,7 @@ public class AuthService implements AuthenticationUseCase {
         refreshToken.setCreatedAt(Instant.now());
         refreshTokenRepository.save(refreshToken);
 
-        securityEventService.recordEvent(user.getId(), null, "LOGIN_SUCCESS", ipAddress, userAgent, "{}");
+        securityEventService.recordEvent(user.getId(), null, eventType, ipAddress, userAgent, "{}");
 
         if (identityMetrics != null) {
             identityMetrics.recordLoginSuccess();
@@ -179,31 +252,25 @@ public class AuthService implements AuthenticationUseCase {
         if (structuredLogger != null) {
             structuredLogger.info("security.authentication.login_success", java.util.Map.of(
                     "userId", user.getId().toString(),
-                    "username", user.getUsername().value()
-            ));
+                    "username", user.getUsername().value()));
         }
 
-        String token = null;
-        try {
-            token = tokenProvider.generateToken(user.getId(), session.getId());
-        } catch (Throwable ignored) {
-        }
-        if (token == null) {
-            token = tokenProvider.generateToken(user.getId());
-        }
+        String token = tokenProvider.generateToken(user.getId(), session.getId());
         return new LoginResponse(
                 token,
                 rawRefreshToken,
                 "Bearer",
                 tokenProvider.getExpirationSeconds(),
-                new LoginResponse.UserDto(
-                        user.getId(),
-                        user.getUsername().value(),
-                        user.getEmail().value(),
-                        user.getFirstName(),
-                        user.getLastName()
-                )
-        );
+                toUserDto(user));
+    }
+
+    private LoginResponse.UserDto toUserDto(User user) {
+        return new LoginResponse.UserDto(
+                user.getId(),
+                user.getUsername().value(),
+                user.getEmail().value(),
+                user.getFirstName(),
+                user.getLastName());
     }
 
     private User resolveUser(String identifier) {

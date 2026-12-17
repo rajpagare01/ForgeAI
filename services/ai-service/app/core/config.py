@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379/0"
 
     # Source Control & Testing Service Integration
+    IDENTITY_SERVICE_URL: str = "http://identity-service:8081"
+    AI_QUOTA_CACHE_TTL_SECONDS: int = 60
     SOURCE_CONTROL_SERVICE_URL: str = "http://source-control-service:8082"
     TESTING_SERVICE_URL: str = "http://testing-service:8083"
 

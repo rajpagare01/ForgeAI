@@ -5,26 +5,40 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgeai.testing.domain.model.*;
 import com.forgeai.testing.infrastructure.persistence.entity.*;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 
+@Slf4j
 @Component
 public class TestingEntityDomainMapper {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<TestStep>> STEP_LIST_TYPE = new TypeReference<>() {};
+
+    private final ObjectMapper objectMapper;
+
+    public TestingEntityDomainMapper() {
+        this(new ObjectMapper().findAndRegisterModules());
+    }
+
+    @Autowired
+    public TestingEntityDomainMapper(@Autowired(required = false) ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
+    }
 
     public List<String> readTags(String tagsJson) {
         if (tagsJson == null || tagsJson.isBlank()) {
             return Collections.emptyList();
         }
         try {
-            return JSON.readValue(tagsJson, STRING_LIST_TYPE);
+            return objectMapper.readValue(tagsJson, STRING_LIST_TYPE);
         } catch (JsonProcessingException e) {
+            log.warn("Failed to deserialize test tags JSON (returning empty list): {}", e.getMessage(), e);
             return Collections.emptyList();
         }
     }
@@ -34,8 +48,9 @@ public class TestingEntityDomainMapper {
             return "[]";
         }
         try {
-            return JSON.writeValueAsString(tags);
+            return objectMapper.writeValueAsString(tags);
         } catch (JsonProcessingException e) {
+            log.warn("Failed to serialize test tags to JSON (returning '[]'): {}", e.getMessage(), e);
             return "[]";
         }
     }
@@ -45,8 +60,9 @@ public class TestingEntityDomainMapper {
             return Collections.emptyList();
         }
         try {
-            return JSON.readValue(stepsJson, STEP_LIST_TYPE);
+            return objectMapper.readValue(stepsJson, STEP_LIST_TYPE);
         } catch (JsonProcessingException e) {
+            log.warn("Failed to deserialize test steps JSON (returning empty list): {}", e.getMessage(), e);
             return Collections.emptyList();
         }
     }
@@ -56,8 +72,9 @@ public class TestingEntityDomainMapper {
             return "[]";
         }
         try {
-            return JSON.writeValueAsString(steps);
+            return objectMapper.writeValueAsString(steps);
         } catch (JsonProcessingException e) {
+            log.warn("Failed to serialize test steps to JSON (returning '[]'): {}", e.getMessage(), e);
             return "[]";
         }
     }

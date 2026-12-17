@@ -54,7 +54,8 @@ public class TokenRotationService {
         }
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = {CompromisedTokenException.class, InvalidCredentialsException.class})
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = { CompromisedTokenException.class,
+            InvalidCredentialsException.class })
     public RefreshTokenResponse rotateToken(String rawRefreshToken) {
         String tokenHash = hashWithSHA256(rawRefreshToken);
 
@@ -73,7 +74,8 @@ public class TokenRotationService {
         if (incomingToken.isRevoked()) {
             // Case A: Within grace window
             if (incomingToken.getGracePeriodUntil() != null && now.isBefore(incomingToken.getGracePeriodUntil())) {
-                log.info("Concurrent refresh detected within grace window for token family {}. Returning active generation.",
+                log.info(
+                        "Concurrent refresh detected within grace window for token family {}. Returning active generation.",
                         incomingToken.getFamilyId());
 
                 UUID successorId = incomingToken.getReplacedBy();
@@ -89,21 +91,14 @@ public class TokenRotationService {
                 validateActiveUser(session.getUserId());
 
                 // Issue fresh access token without revoking the family
-                String freshAccessToken = null;
-                try {
-                    freshAccessToken = tokenProvider.generateToken(session.getUserId(), session.getId());
-                } catch (Throwable ignored) {}
-                if (freshAccessToken == null) {
-                    freshAccessToken = tokenProvider.generateToken(session.getUserId());
-                }
+                String freshAccessToken = tokenProvider.generateToken(session.getUserId(), session.getId());
 
                 // Return fresh access token and null or successor token identifier
                 return new RefreshTokenResponse(
                         freshAccessToken,
                         null, // client reuses previously rotated token or continues with new access token
                         "Bearer",
-                        tokenProvider.getExpirationSeconds()
-                );
+                        tokenProvider.getExpirationSeconds());
             }
 
             // Case B: Replay Attack (revoked and past grace period)
@@ -116,9 +111,11 @@ public class TokenRotationService {
             blacklistSessionInRedis(incomingToken.getSessionId());
 
             recordSecurityEvent(null, "COMPROMISED_TOKEN_REPLAY_DETECTED",
-                    "{\"familyId\":\"" + incomingToken.getFamilyId() + "\",\"sessionId\":\"" + incomingToken.getSessionId() + "\"}");
+                    "{\"familyId\":\"" + incomingToken.getFamilyId() + "\",\"sessionId\":\""
+                            + incomingToken.getSessionId() + "\"}");
 
-            throw new CompromisedTokenException("Refresh token reuse detected. All sessions in this family have been terminated.");
+            throw new CompromisedTokenException(
+                    "Refresh token reuse detected. All sessions in this family have been terminated.");
         }
 
         // Case C: Valid Rotation (Token is not revoked)
@@ -154,20 +151,13 @@ public class TokenRotationService {
         recordSecurityEvent(session.getUserId(), "REFRESH_SUCCESS",
                 "{\"familyId\":\"" + incomingToken.getFamilyId() + "\"}");
 
-        String accessToken = null;
-        try {
-            accessToken = tokenProvider.generateToken(session.getUserId(), session.getId());
-        } catch (Throwable ignored) {}
-        if (accessToken == null) {
-            accessToken = tokenProvider.generateToken(session.getUserId());
-        }
+        String accessToken = tokenProvider.generateToken(session.getUserId(), session.getId());
 
         return new RefreshTokenResponse(
                 accessToken,
                 newRawRefreshToken,
                 "Bearer",
-                tokenProvider.getExpirationSeconds()
-        );
+                tokenProvider.getExpirationSeconds());
     }
 
     private Session validateActiveSession(UUID sessionId, Instant now) {

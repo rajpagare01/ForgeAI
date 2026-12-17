@@ -39,7 +39,19 @@ public class WebhookIngestionService {
             InstallationEventHandler installationEventHandler,
             WorkflowRunEventHandler workflowRunEventHandler) {
         this(signatureVerifier, webhookDeliveryRepository, pushEventHandler, pullRequestEventHandler,
-                installationEventHandler, workflowRunEventHandler, null);
+                installationEventHandler, workflowRunEventHandler, null, null);
+    }
+
+    public WebhookIngestionService(
+            GitHubSignatureVerifier signatureVerifier,
+            WebhookDeliveryRepository webhookDeliveryRepository,
+            PushEventHandler pushEventHandler,
+            PullRequestEventHandler pullRequestEventHandler,
+            InstallationEventHandler installationEventHandler,
+            WorkflowRunEventHandler workflowRunEventHandler,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        this(signatureVerifier, webhookDeliveryRepository, pushEventHandler, pullRequestEventHandler,
+                installationEventHandler, workflowRunEventHandler, transactionManager, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -50,28 +62,29 @@ public class WebhookIngestionService {
             PullRequestEventHandler pullRequestEventHandler,
             InstallationEventHandler installationEventHandler,
             WorkflowRunEventHandler workflowRunEventHandler,
-            @org.springframework.beans.factory.annotation.Autowired(required = false)
-            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) org.springframework.transaction.PlatformTransactionManager transactionManager,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) ObjectMapper objectMapper) {
         this.signatureVerifier = signatureVerifier;
         this.webhookDeliveryRepository = webhookDeliveryRepository;
         this.pushEventHandler = pushEventHandler;
         this.pullRequestEventHandler = pullRequestEventHandler;
         this.installationEventHandler = installationEventHandler;
         this.workflowRunEventHandler = workflowRunEventHandler;
-        this.objectMapper = new ObjectMapper();
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
         this.transactionManager = transactionManager;
     }
 
     public WebhookIngestionResult ingestWebhook(String deliveryId,
-                                                String eventType,
-                                                String signatureHeader,
-                                                byte[] payloadBytes) {
+            String eventType,
+            String signatureHeader,
+            byte[] payloadBytes) {
         // 1. Verify HMAC SHA-256 signature
         signatureVerifier.verify(payloadBytes, signatureHeader);
 
         // 2. Check delivery idempotency
         if (webhookDeliveryRepository.existsByDeliveryId(deliveryId)) {
-            log.info("Webhook delivery {} has already been processed (idempotency key hit); ignoring duplicate", deliveryId);
+            log.info("Webhook delivery {} has already been processed (idempotency key hit); ignoring duplicate",
+                    deliveryId);
             return WebhookIngestionResult.builder()
                     .deliveryId(deliveryId)
                     .status("IDEMPOTENT_IGNORED")
@@ -121,8 +134,8 @@ public class WebhookIngestionService {
 
     private WebhookDelivery saveDeliveryRequiresNew(WebhookDelivery delivery) {
         if (transactionManager != null) {
-            org.springframework.transaction.support.TransactionTemplate tx =
-                    new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(
+                    transactionManager);
             tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             return tx.execute(statusTx -> webhookDeliveryRepository.save(delivery));
         }
@@ -134,7 +147,8 @@ public class WebhookIngestionService {
             pushEventHandler.handle(rootNode, deliveryId);
         } else if ("pull_request".equalsIgnoreCase(eventType)) {
             pullRequestEventHandler.handle(rootNode, deliveryId);
-        } else if ("installation".equalsIgnoreCase(eventType) || "installation_repositories".equalsIgnoreCase(eventType)) {
+        } else if ("installation".equalsIgnoreCase(eventType)
+                || "installation_repositories".equalsIgnoreCase(eventType)) {
             installationEventHandler.handle(rootNode, deliveryId);
         } else if ("workflow_run".equalsIgnoreCase(eventType)) {
             workflowRunEventHandler.handle(rootNode, deliveryId);

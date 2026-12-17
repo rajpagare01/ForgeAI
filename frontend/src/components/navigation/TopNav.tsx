@@ -1,23 +1,24 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
 import { apiClient } from "@/lib/api-client";
 import { subscribeGatewayHealth } from "@/lib/gateway-health";
+import { NotificationCenter } from "@/components/notifications/NotificationCenter";
 import {
-  Bell,
   Search,
   LogOut,
   CheckCircle2,
   Unlink,
   ExternalLink,
   AlertCircle,
-  Activity,
   ShieldCheck,
-  Radio,
   ChevronRight,
+  User as UserIcon,
+  Users,
 } from "lucide-react";
 
 const GitHubIcon: React.FC<{ className?: string }> = ({ className = "h-3.5 w-3.5" }) => (
@@ -37,8 +38,6 @@ export const TopNav: React.FC = () => {
   const { isPersonalWorkspace, currentOrg, activeWorkspace } = useTenant();
   const [gatewayOnline, setGatewayOnline] = useState<boolean | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const notificationsRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -50,11 +49,7 @@ export const TopNav: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       const isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      } else if (e.key === "/" && !isInput) {
+      if (e.key === "/" && !isInput) {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === "Escape" && document.activeElement === searchInputRef.current) {
@@ -68,16 +63,12 @@ export const TopNav: React.FC = () => {
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (notificationsOpen && notificationsRef.current && !notificationsRef.current.contains(target)) {
-        setNotificationsOpen(false);
-      }
       if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
         setUserMenuOpen(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setNotificationsOpen(false);
         setUserMenuOpen(false);
       }
     };
@@ -87,7 +78,7 @@ export const TopNav: React.FC = () => {
       document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("keydown", handleEsc);
     };
-  }, [notificationsOpen, userMenuOpen]);
+  }, [userMenuOpen]);
 
   useEffect(() => {
     const gatewayBase = apiClient.getBaseUrl();
@@ -144,8 +135,11 @@ export const TopNav: React.FC = () => {
     if (pathname.startsWith("/test-runs")) return "Test Runs";
     if (pathname.startsWith("/ai-insights")) return "PR & Code Intelligence";
     if (pathname.startsWith("/traceability")) return "Traceability Graph";
-    if (pathname.startsWith("/operations")) return "Operations & Outbox";
-    return "Dashboard";
+  if (pathname.startsWith("/operations")) return "Operations & Outbox";
+  if (pathname.startsWith("/settings/organization")) return "Team & Organization";
+  if (pathname.startsWith("/settings/profile")) return "Profile & Account";
+  if (pathname.startsWith("/settings/security")) return "Security & IAM";
+  return "Dashboard";
   })();
 
   const workspaceLabel = isPersonalWorkspace
@@ -243,62 +237,8 @@ export const TopNav: React.FC = () => {
           </button>
         )}
 
-        {/* Notifications Icon & Popover */}
-        <div ref={notificationsRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setNotificationsOpen(!notificationsOpen)}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#26262C] bg-[#0E0E11] text-zinc-400 hover:text-zinc-200 hover:bg-[#141418] transition-colors cursor-pointer"
-            title="System & Governance Alerts"
-          >
-            <Bell className="h-3.5 w-3.5" />
-          </button>
-
-          {notificationsOpen && (
-              <div className="absolute right-0 mt-1.5 w-80 rounded-lg border border-[#26262C] bg-[#0E0E11] p-3 shadow-2xl z-50 space-y-2">
-                <div className="flex items-center justify-between pb-2 border-b border-[#1C1C21]">
-                  <span className="text-xs font-semibold text-zinc-100">Telemetry & Alerts</span>
-                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/20 border border-emerald-500/30 px-1.5 py-0.5 rounded">
-                    All Active
-                  </span>
-                </div>
-
-                <div className="space-y-1.5 text-xs">
-                  <div className="flex items-start gap-2 p-2 rounded-md bg-[#141418] border border-[#1C1C21]">
-                    <Activity className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-medium text-zinc-200 text-[11px]">API Gateway Status</div>
-                      <div className="text-[10px] text-zinc-400 mt-0.5">
-                        Gateway is {gatewayOnline ? "ONLINE and routing requests" : "connecting..."}.
-                      </div>
-                    </div>
-                  </div>
-
-                  {isGitHubLinked && (
-                    <div className="flex items-start gap-2 p-2 rounded-md bg-[#141418] border border-[#1C1C21]">
-                      <ShieldCheck className="h-3.5 w-3.5 text-zinc-300 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-medium text-zinc-200 text-[11px]">GitHub App Ingestion</div>
-                        <div className="text-[10px] text-zinc-400 mt-0.5">
-                          Webhook deliveries verified for @{githubIdentity?.githubLogin}.
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-start gap-2 p-2 rounded-md bg-[#141418] border border-[#1C1C21]">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-zinc-300 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-medium text-zinc-200 text-[11px]">AI Synthesis Pipeline</div>
-                      <div className="text-[10px] text-zinc-400 mt-0.5">
-                        PR impact, AST blast radius & automated suite generators ready.
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-          )}
-        </div>
+        {/* Federated Notifications Hub */}
+        <NotificationCenter workspaceKey={currentOrg?.id || activeWorkspace?.id || user?.id || "default"} />
 
         {/* User Profile Menu */}
         <div ref={userMenuRef} className="relative">
@@ -409,8 +349,32 @@ export const TopNav: React.FC = () => {
                   )}
                 </div>
 
-                {/* Sign Out Button */}
-                <div className="pt-1">
+                {/* Security Settings & Sign Out */}
+                <div className="pt-1 space-y-0.5">
+                  <Link
+                    href="/settings/profile"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
+                  >
+                    <UserIcon className="h-3.5 w-3.5 text-zinc-400" />
+                    Profile &amp; Account
+                  </Link>
+                  <Link
+                    href="/settings/organization"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
+                  >
+                    <Users className="h-3.5 w-3.5 text-zinc-400" />
+                    Team &amp; Organization
+                  </Link>
+                  <Link
+                    href="/settings/security"
+                    onClick={() => setUserMenuOpen(false)}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
+                    Security, MFA &amp; API Keys
+                  </Link>
                   <button
                     onClick={logout}
                     className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors font-medium cursor-pointer"

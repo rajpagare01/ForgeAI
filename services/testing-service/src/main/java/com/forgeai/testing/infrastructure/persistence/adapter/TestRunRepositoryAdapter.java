@@ -123,4 +123,9 @@ public class TestRunRepositoryAdapter implements TestRunRepository {
                 .map(mapper::toDomain)
                 .toList();
     }
+
+    @Override
+    public List<UUID> findDistinctWorkspaceIds() {
+        return jpaRepository.findDistinctWorkspaceIds();
+    }
 }

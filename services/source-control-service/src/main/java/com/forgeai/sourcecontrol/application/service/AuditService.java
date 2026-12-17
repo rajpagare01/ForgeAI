@@ -27,16 +27,16 @@ public class AuditService {
     private final ObjectMapper objectMapper;
 
     public AuditService(SpringDataAuditEventRepository auditEventRepository, StructuredLogger structuredLogger) {
-        this(auditEventRepository, structuredLogger, new ObjectMapper());
+        this(auditEventRepository, structuredLogger, null);
     }
 
     @Autowired
     public AuditService(SpringDataAuditEventRepository auditEventRepository,
-                        StructuredLogger structuredLogger,
-                        @Autowired(required = false) ObjectMapper objectMapper) {
+            StructuredLogger structuredLogger,
+            @Autowired(required = false) ObjectMapper objectMapper) {
         this.auditEventRepository = auditEventRepository;
         this.structuredLogger = structuredLogger;
-        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper().findAndRegisterModules();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -49,7 +49,8 @@ public class AuditService {
             String action,
             String outcome,
             Map<String, Object> metadata) {
-        return recordEvent(organizationId, organizationId, actorUserId, eventType, entityType, entityId, action, outcome, metadata);
+        return recordEvent(organizationId, organizationId, actorUserId, eventType, entityType, entityId, action,
+                outcome, metadata);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -99,8 +100,7 @@ public class AuditService {
                 "entityType", entityType,
                 "entityId", entityId,
                 "action", action,
-                "outcome", outcome
-        ));
+                "outcome", outcome));
 
         return saved;
     }

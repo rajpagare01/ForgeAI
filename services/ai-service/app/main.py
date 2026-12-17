@@ -4,6 +4,7 @@ import sys
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from app.core.config import settings
+from app.core.http_client import http_client_manager
 from app.core.logging import setup_logging
 from app.core.database import db_pool
 from app.infrastructure.persistence.repositories import (
@@ -25,6 +26,9 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(
             "FORGEAI_INTERNAL_SECRET must be set in production when ENFORCE_INTERNAL_MARKER=true"
         )
+
+    # Initialize shared pooled outbound HTTP client
+    http_client_manager.init()
 
     # Initialize database connection pool
     logger.info("Initializing AI Service database pool...")
@@ -54,6 +58,7 @@ async def lifespan(app: FastAPI):
         await ai_router.index_worker.stop_worker()
     from app.presentation.dependencies import ai_rate_limiter
     await ai_rate_limiter.close()
+    await http_client_manager.close()
     await db_pool.close()
     logger.info("AI Service shutdown complete.")
 

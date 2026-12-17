@@ -37,4 +37,13 @@ public class SessionJpaEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "metadata")
     private String metadata;
+
+    @Column(name = "device_info", length = 255)
+    private String deviceInfo;
+
+    @Column(name = "ip_address", length = 64)
+    private String ipAddress;
+
+    @Column(name = "last_active_at")
+    private Instant lastActiveAt;
 }

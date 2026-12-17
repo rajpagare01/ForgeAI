@@ -12,6 +12,8 @@ import {
   Layers,
   Activity,
   Terminal,
+  ShieldCheck,
+  Users,
 } from "lucide-react";
 import { OrgSwitcher } from "./OrgSwitcher";
 import { apiClient } from "@/lib/api-client";
@@ -34,6 +36,8 @@ const intelligenceNavItems: NavItem[] = [
   { name: "PR & Code Intelligence", href: "/ai-insights", icon: Sparkles },
   { name: "Traceability Graph", href: "/traceability", icon: Layers },
   { name: "Operations & Outbox", href: "/operations", icon: Activity },
+  { name: "Team & Org", href: "/settings/organization", icon: Users },
+  { name: "Security & IAM", href: "/settings/security", icon: ShieldCheck },
 ];
 
 export const Sidebar: React.FC = () => {
@@ -144,9 +148,14 @@ export const Sidebar: React.FC = () => {
             />
             <span className="text-[10px] text-zinc-400">Gateway {gatewayStatus.toUpperCase()}</span>
           </div>
-          <kbd className="font-mono text-[9px] text-zinc-500 border border-zinc-800 rounded px-1 py-0.2 bg-[#09090B]">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("forgeai:open-command-palette"))}
+            className="font-mono text-[9px] text-zinc-500 border border-zinc-800 rounded px-1 py-0.2 bg-[#09090B] hover:text-zinc-200 cursor-pointer"
+            title="Open Global Command Palette Search (Ctrl/Cmd+K)"
+          >
             ⌘K
-          </kbd>
+          </button>
         </div>
       </div>
     </aside>

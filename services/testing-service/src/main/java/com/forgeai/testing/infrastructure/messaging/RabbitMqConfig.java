@@ -19,6 +19,7 @@ public class RabbitMqConfig {
     public static final String EXCHANGE_NAME = "forgeai.events.exchange";
     public static final String DLX_NAME = "forgeai.events.dlx";
     public static final String DLQ_NAME = "forgeai.events.dlq";
+    public static final String TESTING_IDENTITY_QUEUE = "forgeai.testing.identity.queue";
     public static final String TEST_RUN_FANOUT_EXCHANGE = "forgeai.testing.run.events.fanout";
 
     @Bean
@@ -39,6 +40,19 @@ public class RabbitMqConfig {
     @Bean
     public Binding bindDeadLetterQueue(Queue forgeAiDeadLetterQueue, TopicExchange forgeAiDeadLetterExchange) {
         return BindingBuilder.bind(forgeAiDeadLetterQueue).to(forgeAiDeadLetterExchange).with("#");
+    }
+
+    @Bean
+    public Queue testingIdentityQueue() {
+        return QueueBuilder.durable(TESTING_IDENTITY_QUEUE)
+                .withArgument("x-dead-letter-exchange", DLX_NAME)
+                .withArgument("x-dead-letter-routing-key", "dlq.testing.identity")
+                .build();
+    }
+
+    @Bean
+    public Binding bindTestingIdentityQueue(Queue testingIdentityQueue, TopicExchange forgeAiEventsExchange) {
+        return BindingBuilder.bind(testingIdentityQueue).to(forgeAiEventsExchange).with("forgeai.identity.#");
     }
 
     @Bean

@@ -78,6 +78,14 @@ public class RepositoryApplicationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PlatformTransactionManager transactionManager;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private RepositoryGovernanceService governanceService;
+
+    public void setGovernanceService(RepositoryGovernanceService governanceService) {
+        this.governanceService = governanceService;
+    }
+
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
         this.transactionManager = transactionManager;
     }
@@ -1532,6 +1540,10 @@ public class RepositoryApplicationService {
                 log.debug("[Reconcile] Could not query/forward workflow runs for repo {}: {}", repo.getFullName(),
                         ex.getMessage());
             }
+        }
+
+        if (governanceService != null) {
+            governanceService.syncGovernanceBestEffort(repo);
         }
 
         return getSyncStatus(organizationId, workspaceId, repositoryId);

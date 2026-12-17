@@ -5,6 +5,7 @@ import { TraceabilityNode, TaskTraceabilityResponse } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
+import { RequirementTestsPanel } from "./RequirementTestsPanel";
 import {
   X,
   FileText,
@@ -335,20 +336,22 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
                       {node.verification.passedTests}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg border border-[#1C1C21] bg-[#141418] text-center">
-                    <div className="text-xs text-zinc-400">Failures / Errors</div>
-                    <div
-                      className={`text-lg font-bold font-mono mt-0.5 ${node.verification.totalTests - node.verification.passedTests > 0
-                        ? "text-rose-400"
-                        : "text-zinc-400"
-                        }`}
-                    >
-                      {node.verification.totalTests - node.verification.passedTests}
+                    <div className="p-3 rounded-lg border border-[#1C1C21] bg-[#141418] text-center">
+                      <div className="text-xs text-zinc-400">Failures / Errors</div>
+                      <div
+                        className={`text-lg font-bold font-mono mt-0.5 ${node.verification.totalTests - node.verification.passedTests > 0
+                          ? "text-rose-400"
+                          : "text-zinc-400"
+                          }`}
+                      >
+                        {node.verification.totalTests - node.verification.passedTests}
+                      </div>
                     </div>
                   </div>
+
+                  <RequirementTestsPanel requirementKey={node.requirement.key} defaultExpanded />
                 </div>
-              </div>
-            )}
+              )}
 
             {/* Tab 3: PR & Commit Lineage */}
             {activeTab === "git" && (

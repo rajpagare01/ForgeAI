@@ -74,7 +74,9 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
       await navigator.clipboard.writeText(text);
       setCopiedBlockId(id);
       setTimeout(() => setCopiedBlockId(null), 2000);
-    } catch { }
+    } catch (err) {
+      console.warn("Failed to copy code snippet to clipboard:", err);
+    }
   };
 
   // Dynamically load Mermaid and render diagrams

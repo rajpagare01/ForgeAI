@@ -165,17 +165,71 @@ def get_trace_id(request: Request) -> str:
     return uuid4().hex
 
 
+async def resolve_org_quota_limits(org_id: UUID) -> tuple[int, int]:
+    """
+    Resolves organization-specific AI quotas (cached 60s in Redis, fetched from identity-service).
+    Falls back cleanly to default (60 RPM, 100,000 tokens/day) when unconfigured or unreachable.
+    """
+    default_rpm = 60
+    default_daily = 100_000
+    cache_key = f"ai:org:quota:{org_id}"
+
+    try:
+        r = await ai_rate_limiter.get_redis()
+        cached = await r.get(cache_key)
+        if cached:
+            import json
+            parsed = json.loads(cached)
+            return (
+                int(parsed.get("aiRpmLimit", default_rpm)),
+                int(parsed.get("aiDailyTokenLimit", default_daily)),
+            )
+    except Exception:
+        pass
+
+    try:
+        import httpx
+        headers = {}
+        if settings.FORGEAI_INTERNAL_SECRET:
+            headers[settings.INTERNAL_MARKER_HEADER] = settings.FORGEAI_INTERNAL_SECRET
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.get(
+                f"{settings.IDENTITY_SERVICE_URL.rstrip('/')}/internal/organizations/{org_id}/quotas",
+                headers=headers,
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            rpm = int(data.get("aiRpmLimit", default_rpm))
+            daily = int(data.get("aiDailyTokenLimit", default_daily))
+            try:
+                import json
+                r = await ai_rate_limiter.get_redis()
+                await r.setex(
+                    cache_key,
+                    settings.AI_QUOTA_CACHE_TTL_SECONDS,
+                    json.dumps({"aiRpmLimit": rpm, "aiDailyTokenLimit": daily}),
+                )
+            except Exception:
+                pass
+            return rpm, daily
+    except Exception as e:
+        logger.debug(f"Org quota lookup unavailable for {org_id} ({e}); using defaults")
+
+    return default_rpm, default_daily
+
+
 async def check_ai_quota(org_id: UUID = Depends(get_tenant_org_id)):
     """
     FastAPI dependency enforcing daily token quota and rate limiting.
     Rejects with HTTP 429 Too Many Requests and Retry-After header if exceeded.
     """
     try:
+        max_rpm, daily_limit = await resolve_org_quota_limits(org_id)
         allowed, retry_after = await ai_rate_limiter.check_and_consume_quota(
             org_id=org_id,
             estimated_tokens=500,
-            max_requests_per_minute=60,
-            daily_token_limit=100_000,
+            max_requests_per_minute=max_rpm,
+            daily_token_limit=daily_limit,
         )
         if not allowed:
             raise HTTPException(

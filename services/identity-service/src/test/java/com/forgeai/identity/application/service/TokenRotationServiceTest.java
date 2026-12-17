@@ -87,7 +87,7 @@ class TokenRotationServiceTest {
             }
             return r;
         });
-        when(tokenProvider.generateToken(activeUser.getId())).thenReturn("fresh_access_token");
+        when(tokenProvider.generateToken(eq(activeUser.getId()), any())).thenReturn("fresh_access_token");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
 
         RefreshTokenResponse response = tokenRotationService.rotateToken("client_raw_refresh_token");
@@ -127,7 +127,7 @@ class TokenRotationServiceTest {
         when(refreshTokenRepository.findById(successorId)).thenReturn(Optional.of(successor));
         when(sessionRepository.findById(activeSession.getId())).thenReturn(Optional.of(activeSession));
         when(userRepository.findById(activeUser.getId())).thenReturn(Optional.of(activeUser));
-        when(tokenProvider.generateToken(activeUser.getId())).thenReturn("grace_access_token");
+        when(tokenProvider.generateToken(eq(activeUser.getId()), any())).thenReturn("grace_access_token");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
 
         RefreshTokenResponse response = tokenRotationService.rotateToken("duplicate_concurrent_refresh_token");

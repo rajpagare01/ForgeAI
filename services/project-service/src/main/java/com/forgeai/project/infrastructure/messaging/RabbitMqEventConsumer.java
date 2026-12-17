@@ -70,6 +70,13 @@ public class RabbitMqEventConsumer {
             } else if ("USER_UPDATED".equalsIgnoreCase(eventType)) {
                 UserUpdatedEvent event = objectMapper.treeToValue(payloadNode, UserUpdatedEvent.class);
                 identityEventConsumer.onUserUpdated(event);
+            } else if ("ORGANIZATION_PURGED".equalsIgnoreCase(eventType) && projectTenantPurgeService != null) {
+                String rawOrg = payloadNode.path("organizationId").asText("");
+                String rawActor = payloadNode.path("actorUserId").asText(null);
+                if (!rawOrg.isBlank()) {
+                    java.util.UUID actorId = (rawActor != null && !rawActor.isBlank()) ? java.util.UUID.fromString(rawActor) : null;
+                    projectTenantPurgeService.purgeOrganization(java.util.UUID.fromString(rawOrg), actorId);
+                }
             }
         } catch (Exception e) {
             log.error("[RabbitMQ Consumer] Failed to process identity event: {}", e.getMessage(), e);
@@ -78,6 +85,9 @@ public class RabbitMqEventConsumer {
             MDC.remove("traceId");
         }
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.forgeai.project.application.service.ProjectTenantPurgeService projectTenantPurgeService;
 
     @RabbitListener(queues = "forgeai.project.sourcecontrol.queue")
     public void onSourceControlEvent(Message message) {

@@ -90,6 +90,12 @@ public class AuditService {
     @Transactional(readOnly = true)
     public List<AuditEventEntity> getRecentEventsForTenant(UUID organizationId, int limit) {
         return auditEventRepository.findByOrganizationIdOrderByCreatedAtDesc(
-                organizationId, PageRequest.of(0, Math.min(limit, 100)));
+                organizationId, PageRequest.of(0, Math.min(limit, 200)));
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuditEventEntity> getRecentEventsForWorkspace(UUID workspaceId, int limit) {
+        return auditEventRepository.findByWorkspaceIdOrderByCreatedAtDesc(
+                workspaceId, PageRequest.of(0, Math.min(limit, 200)));
     }
 }

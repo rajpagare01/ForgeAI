@@ -3,6 +3,7 @@ from typing import Dict, Any, Optional, List
 from uuid import UUID
 import httpx
 from app.core.config import settings
+from app.core.http_client import get_http_client
 
 logger = logging.getLogger(__name__)
 
@@ -34,25 +35,25 @@ class SourceControlClient:
         params = {"repositoryId": str(repository_id)}
 
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.get(url, headers=headers, params=params)
-                if resp.status_code == 200:
-                    return resp.json()
-                elif resp.status_code == 404:
-                    logger.warning(
-                        "PR #%d or repository %s not found in source-control-service (status=404)",
-                        pr_number,
-                        repository_id,
-                    )
-                    return None
-                else:
-                    logger.error(
-                        "Source control service returned status %d for PR #%d: %s",
-                        resp.status_code,
-                        pr_number,
-                        resp.text,
-                    )
-                    return None
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, params=params, timeout=15.0)
+            if resp.status_code == 200:
+                return resp.json()
+            elif resp.status_code == 404:
+                logger.warning(
+                    "PR #%d or repository %s not found in source-control-service (status=404)",
+                    pr_number,
+                    repository_id,
+                )
+                return None
+            else:
+                logger.error(
+                    "Source control service returned status %d for PR #%d: %s",
+                    resp.status_code,
+                    pr_number,
+                    resp.text,
+                )
+                return None
         except httpx.RequestError as e:
             logger.warning(
                 "Could not connect to source-control-service at %s (%s). Will rely on request payload if present.",
@@ -70,11 +71,11 @@ class SourceControlClient:
         url = f"{self.base_url}/api/v1/repositories/{repository_id}/commits"
         headers = self._headers(organization_id)
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    return resp.json()
-                return []
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                return resp.json()
+            return []
         except httpx.RequestError as e:
             logger.warning("Could not fetch commits from source-control-service: %s", e)
             return []
@@ -88,11 +89,11 @@ class SourceControlClient:
         url = f"{self.base_url}/api/v1/repositories/{repository_id}/sync-status"
         headers = self._headers(organization_id)
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    return resp.json()
-                return None
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                return resp.json()
+            return None
         except httpx.RequestError as e:
             logger.warning("Could not fetch sync-status from source-control-service: %s", e)
             return None
@@ -107,16 +108,16 @@ class SourceControlClient:
         url = f"{self.base_url}/api/v1/repositories"
         headers = self._headers(organization_id)
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    return resp.json()
-                logger.warning(
-                    "Source control service returned status %d for org repos: %s",
-                    resp.status_code,
-                    resp.text,
-                )
-                return []
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, timeout=10.0)
+            if resp.status_code == 200:
+                return resp.json()
+            logger.warning(
+                "Source control service returned status %d for org repos: %s",
+                resp.status_code,
+                resp.text,
+            )
+            return []
         except httpx.RequestError as e:
             logger.warning("Could not fetch repositories from source-control-service: %s", e)
             return []
@@ -134,12 +135,12 @@ class SourceControlClient:
             params["ref"] = ref
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url, headers=headers, params=params)
-                if resp.status_code == 200:
-                    data = resp.text
-                    return data
-                return None
+            client = get_http_client()
+            resp = await client.get(url, headers=headers, params=params, timeout=10.0)
+            if resp.status_code == 200:
+                data = resp.text
+                return data
+            return None
         except httpx.RequestError as e:
             logger.warning("Could not fetch file content from source-control-service: %s", e)
             return None
@@ -177,12 +178,12 @@ class SourceControlClient:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code in [200, 201]:
-                    return resp.json()
-                logger.warning("Source control PR creation returned %d: %s", resp.status_code, resp.text)
-                last_err = f"HTTP {resp.status_code}"
+            client = get_http_client()
+            resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
+            if resp.status_code in [200, 201]:
+                return resp.json()
+            logger.warning("Source control PR creation returned %d: %s", resp.status_code, resp.text)
+            last_err = f"HTTP {resp.status_code}"
         except Exception as e:
             logger.debug("Source control service call failed (propose_files_pull_request): %s", e)
             last_err = str(e)
@@ -197,5 +198,62 @@ class SourceControlClient:
                 "status": "OPEN",
             }
         raise RuntimeError(f"Failed to create pull request in source-control-service: {last_err}")
+
+    async def get_repository_governance(self, repository_id: UUID) -> Optional[Dict[str, Any]]:
+        """
+        Fetches CODEOWNERS and branch protection metadata for Merge Readiness evaluation.
+        Degrades cleanly to None if unconfigured or unreachable.
+        """
+        url = f"{self.base_url}/internal/repositories/{repository_id}/governance"
+        try:
+            client = get_http_client()
+            resp = await client.get(url, headers=self._headers(), timeout=3.0)
+            if resp.status_code == 200:
+                return resp.json()
+            return None
+        except Exception as e:
+            logger.debug("Governance lookup unavailable for repo %s: %s", repository_id, e)
+            return None
+
+    async def publish_check_run(
+        self,
+        repository_id: UUID,
+        pr_number: int,
+        head_sha: str,
+        decision: str,
+        readiness_score: float,
+        summary: str,
+        annotations: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Publishes Merge Readiness check run verdict + file/line annotations to source-control-service.
+        Gracefully returns None on error/unconfigured provider.
+        """
+        conclusion = "neutral"
+        if decision in ("READY", "READY_WITH_WARNINGS"):
+            conclusion = "success"
+        elif decision == "NOT_READY":
+            conclusion = "failure"
+
+        url = f"{self.base_url}/internal/repositories/{repository_id}/pull-requests/{pr_number}/publish-check-run"
+        payload = {
+            "checkName": "ForgeAI Merge Readiness",
+            "headSha": head_sha or "0000000",
+            "status": "COMPLETED",
+            "conclusion": conclusion,
+            "title": f"ForgeAI Merge Readiness: {decision} ({readiness_score:.1f}/100)",
+            "summary": summary,
+            "annotations": annotations or [],
+            "postSummaryComment": False,
+        }
+        try:
+            client = get_http_client()
+            resp = await client.post(url, headers=self._headers(), json=payload, timeout=4.0)
+            if resp.status_code == 200:
+                return resp.json()
+            return None
+        except Exception as e:
+            logger.debug("Check run publish skipped for repo %s PR #%d: %s", repository_id, pr_number, e)
+            return None
 
 

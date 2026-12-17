@@ -65,11 +65,15 @@ class AuthServiceTest {
 
         SessionService sessionService = new SessionService(sessionRepository);
         SecurityEventService securityEventService = new SecurityEventService(securityEventRepository);
-        com.forgeai.identity.infrastructure.outbox.OutboxService outboxService = mock(com.forgeai.identity.infrastructure.outbox.OutboxService.class);
-        var emailTokenRepo = mock(com.forgeai.identity.infrastructure.adapter.out.persistence.repository.EmailVerificationTokenRepository.class);
-        UserService userService = new UserService(userRepository, sessionService, securityEventService, passwordHasher, refreshTokenRepository, outboxService, emailTokenRepo);
+        com.forgeai.identity.infrastructure.outbox.OutboxService outboxService = mock(
+                com.forgeai.identity.infrastructure.outbox.OutboxService.class);
+        var emailTokenRepo = mock(
+                com.forgeai.identity.infrastructure.adapter.out.persistence.repository.EmailVerificationTokenRepository.class);
+        UserService userService = new UserService(userRepository, sessionService, securityEventService, passwordHasher,
+                refreshTokenRepository, outboxService, emailTokenRepo);
 
-        authService = new AuthService(userService, userRepository, passwordHasher, tokenProvider, sessionService, securityEventService, refreshTokenRepository, tokenRotationService);
+        authService = new AuthService(userService, userRepository, passwordHasher, tokenProvider, sessionService,
+                securityEventService, refreshTokenRepository, tokenRotationService);
 
         activeUser = new User();
         activeUser.setId(UUID.randomUUID());
@@ -103,31 +107,35 @@ class AuthServiceTest {
     @Test
     void register_DuplicateEmail() {
         when(userRepository.findByEmail(any())).thenReturn(Optional.of(activeUser));
-        assertThrows(UserAlreadyExistsException.class, () -> authService.register("test@example.com", "newuser", "StrongP@ss1", "Test", "User"));
+        assertThrows(UserAlreadyExistsException.class,
+                () -> authService.register("test@example.com", "newuser", "StrongP@ss1", "Test", "User"));
     }
 
     @Test
     void register_DuplicateUsername() {
         when(userRepository.findByEmail(any())).thenReturn(Optional.empty());
         when(userRepository.findByUsername(any())).thenReturn(Optional.of(activeUser));
-        assertThrows(UserAlreadyExistsException.class, () -> authService.register("newuser@example.com", "testuser", "StrongP@ss1", "Test", "User"));
+        assertThrows(UserAlreadyExistsException.class,
+                () -> authService.register("newuser@example.com", "testuser", "StrongP@ss1", "Test", "User"));
     }
 
     @Test
     void register_WeakPassword() {
-        assertThrows(IllegalArgumentException.class, () -> authService.register("new@example.com", "newuser", "weak", "Test", "User"));
+        assertThrows(IllegalArgumentException.class,
+                () -> authService.register("new@example.com", "newuser", "weak", "Test", "User"));
     }
 
     @Test
     void register_InvalidEmail() {
-        assertThrows(IllegalArgumentException.class, () -> authService.register("invalid-email", "newuser", "StrongP@ss1", "Test", "User"));
+        assertThrows(IllegalArgumentException.class,
+                () -> authService.register("invalid-email", "newuser", "StrongP@ss1", "Test", "User"));
     }
 
     @Test
     void login_Success_WithEmail() {
         when(userRepository.findByEmail(any(Email.class))).thenReturn(Optional.of(activeUser));
         when(passwordHasher.matches("StrongP@ss1", "hashed_password")).thenReturn(true);
-        when(tokenProvider.generateToken(activeUser.getId())).thenReturn("token123");
+        when(tokenProvider.generateToken(eq(activeUser.getId()), any())).thenReturn("token123");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
         Session session = new Session();
         session.setId(UUID.randomUUID());
@@ -148,7 +156,7 @@ class AuthServiceTest {
     void login_Success_WithUsername() {
         when(userRepository.findByUsername(any(Username.class))).thenReturn(Optional.of(activeUser));
         when(passwordHasher.matches("StrongP@ss1", "hashed_password")).thenReturn(true);
-        when(tokenProvider.generateToken(activeUser.getId())).thenReturn("token123");
+        when(tokenProvider.generateToken(eq(activeUser.getId()), any())).thenReturn("token123");
         when(tokenProvider.getExpirationSeconds()).thenReturn(900L);
         Session session = new Session();
         session.setId(UUID.randomUUID());
@@ -175,6 +183,7 @@ class AuthServiceTest {
         verify(sessionRepository, never()).save(any());
         verify(refreshTokenRepository, never()).save(any());
         verify(tokenProvider, never()).generateToken(any());
+        verify(tokenProvider, never()).generateToken(any(), any());
     }
 
     @Test
@@ -221,8 +230,7 @@ class AuthServiceTest {
                 "new_access_token",
                 "new_refresh_token",
                 "Bearer",
-                900L
-        );
+                900L);
         when(tokenRotationService.rotateToken("some_raw_token")).thenReturn(expectedResponse);
 
         var response = authService.refresh("some_raw_token");
@@ -257,13 +265,14 @@ class AuthServiceTest {
     void logoutAll_Success() {
         Session session1 = new Session();
         session1.setId(UUID.randomUUID());
-        
+
         when(sessionRepository.findActiveByUserId(activeUser.getId())).thenReturn(java.util.List.of(session1));
 
         authService.logoutAll(activeUser.getId());
 
         verify(sessionRepository).save(argThat(s -> s.getRevokedAt() != null));
         verify(refreshTokenRepository).revokeBySessionId(session1.getId());
-        verify(securityEventRepository).save(argThat((SecurityEvent e) -> e.getEventType().equals("LOGOUT_ALL_SESSIONS")));
+        verify(securityEventRepository)
+                .save(argThat((SecurityEvent e) -> e.getEventType().equals("LOGOUT_ALL_SESSIONS")));
     }
 }

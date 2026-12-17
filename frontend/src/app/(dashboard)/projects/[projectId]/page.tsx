@@ -27,6 +27,8 @@ import { ProjectFiltersBar } from "@/components/projects/ProjectFiltersBar";
 import { SprintManagerPanel } from "@/components/projects/SprintManagerPanel";
 import { TaskDetailDrawer } from "@/components/projects/TaskDetailDrawer";
 import { WorkflowColumnsModal } from "@/components/projects/WorkflowColumnsModal";
+import { DoraMetricsDashboard } from "@/components/projects/DoraMetricsDashboard";
+import { ReleaseTimeline } from "@/components/projects/ReleaseTimeline";
 import {
   ProjectEditModal,
   RequirementEditModal,
@@ -117,6 +119,7 @@ function ProjectDetailContent() {
   const [showWorkflowModal, setShowWorkflowModal] = useState(false);
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
+  const [doraRefreshTick, setDoraRefreshTick] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -1547,6 +1550,17 @@ function ProjectDetailContent() {
         })}
       </div>
       </>
+      )}
+
+      {rawProjectId && (
+        <div className="space-y-4">
+          <DoraMetricsDashboard projectId={rawProjectId} refreshSignal={doraRefreshTick} />
+          <ReleaseTimeline
+            projectId={rawProjectId}
+            canManage={canUserCreateTasks}
+            onDataChanged={() => setDoraRefreshTick((n) => n + 1)}
+          />
+        </div>
       )}
 
       {/* Create Task Modal */}

@@ -11,6 +11,16 @@ spring:
   cloud:
     gateway:
       routes:
+        - id: identity-notifications-and-webhooks
+          uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/notifications/**,/api/v1/webhooks/outbound/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 25
+                redis-rate-limiter.burstCapacity: 60
+                key-resolver: "#{@userKeyResolver}"
         - id: webhook-route
           uri: ${SOURCE_CONTROL_SERVICE_URI:http://localhost:8082}
           predicates:
@@ -24,7 +34,7 @@ spring:
         - id: identity-service
           uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
           predicates:
-            - Path=/api/v1/auth/**,/.well-known/**,/api/v1/users/**,/api/v1/organizations/**,/api/v1/workspaces/**,/api/v1/invitations/**
+            - Path=/api/v1/auth/**,/.well-known/**,/api/v1/users/**,/api/v1/organizations/**,/api/v1/workspaces/**,/api/v1/invitations/**,/api/v1/api-keys/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -34,7 +44,7 @@ spring:
         - id: project-operations
           uri: ${PROJECT_SERVICE_URI:http://localhost:8085}
           predicates:
-            - Path=/api/v1/operations/circuit-breakers,/api/v1/operations/traceability/**
+            - Path=/api/v1/operations/circuit-breakers,/api/v1/operations/traceability/**,/api/v1/operations/audit-explorer/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -44,7 +54,7 @@ spring:
         - id: project-service
           uri: ${PROJECT_SERVICE_URI:http://localhost:8085}
           predicates:
-            - Path=/api/v1/projects/**,/api/v1/requirements/**,/api/v1/tasks/**,/api/v1/sprints/**,/api/v1/milestones/**
+            - Path=/api/v1/projects/**,/api/v1/requirements/**,/api/v1/tasks/**,/api/v1/sprints/**,/api/v1/milestones/**,/api/v1/deployments/**,/api/v1/incidents/**,/api/v1/search/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -107,6 +117,8 @@ management:
       show-details: always
 
 forgeai:
+  services:
+    identity-uri: ${IDENTITY_SERVICE_URI:http://localhost:8081}
   cors:
     allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS:}
   security:

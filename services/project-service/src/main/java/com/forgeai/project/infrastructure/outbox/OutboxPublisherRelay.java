@@ -23,8 +23,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
@@ -40,8 +40,7 @@ public class OutboxPublisherRelay {
     private final ObjectMapper objectMapper;
     private final ProjectMetrics projectMetrics;
     private final StructuredLogger structuredLogger;
-    @Autowired(required = false)
-    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${outbox.publisher.batch-size:50}")
     private int batchSize = 50;
@@ -52,7 +51,15 @@ public class OutboxPublisherRelay {
     public OutboxPublisherRelay(SpringDataOutboxEventRepository outboxEventRepository,
             EventPublisher eventPublisher,
             ObjectMapper objectMapper) {
-        this(outboxEventRepository, eventPublisher, objectMapper, null, null);
+        this(outboxEventRepository, eventPublisher, objectMapper, null, null, null, null);
+    }
+
+    public OutboxPublisherRelay(SpringDataOutboxEventRepository outboxEventRepository,
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            ProjectMetrics projectMetrics,
+            StructuredLogger structuredLogger) {
+        this(outboxEventRepository, eventPublisher, objectMapper, projectMetrics, structuredLogger, null, null);
     }
 
     @Autowired
@@ -60,12 +67,17 @@ public class OutboxPublisherRelay {
             EventPublisher eventPublisher,
             ObjectMapper objectMapper,
             @Autowired(required = false) ProjectMetrics projectMetrics,
-            @Autowired(required = false) StructuredLogger structuredLogger) {
+            @Autowired(required = false) StructuredLogger structuredLogger,
+            @Autowired(required = false) TransactionTemplate transactionTemplate,
+            @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.outboxEventRepository = outboxEventRepository;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.projectMetrics = projectMetrics;
         this.structuredLogger = structuredLogger;
+        this.transactionTemplate = transactionTemplate != null
+                ? transactionTemplate
+                : (transactionManager != null ? new TransactionTemplate(transactionManager) : null);
     }
 
     @Scheduled(fixedDelayString = "${outbox.poll.interval-ms:500}")
@@ -74,10 +86,9 @@ public class OutboxPublisherRelay {
     }
 
     public int processBatchInternal() {
-        if (transactionTemplate == null) {
-            return processBatchTransactional();
-        }
-        List<OutboxEventEntity> claimed = transactionTemplate.execute(status -> claimPendingBatch());
+        List<OutboxEventEntity> claimed = transactionTemplate != null
+                ? transactionTemplate.execute(status -> claimPendingBatch())
+                : claimPendingBatch();
         if (claimed == null || claimed.isEmpty()) {
             return 0;
         }
@@ -85,32 +96,6 @@ public class OutboxPublisherRelay {
             publishSingleEvent(eventEntity);
         }
         return claimed.size();
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public int processBatchTransactional() {
-        List<OutboxEventEntity> pendingEvents;
-        try {
-            pendingEvents = outboxEventRepository.findUnprocessedEventsForUpdate(batchSize, maxAttempts);
-        } catch (Exception e) {
-            pendingEvents = outboxEventRepository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
-        }
-
-        if (projectMetrics != null) {
-            projectMetrics.updatePendingOutboxCount(pendingEvents.size());
-        }
-
-        if (pendingEvents.isEmpty()) {
-            return 0;
-        }
-
-        log.debug("Outbox worker acquired {} locked events for publishing", pendingEvents.size());
-
-        for (OutboxEventEntity eventEntity : pendingEvents) {
-            publishSingleEvent(eventEntity);
-        }
-
-        return pendingEvents.size();
     }
 
     private List<OutboxEventEntity> claimPendingBatch() {

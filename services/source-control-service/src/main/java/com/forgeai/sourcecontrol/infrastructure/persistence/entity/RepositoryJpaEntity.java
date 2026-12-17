@@ -32,6 +32,10 @@ public class RepositoryJpaEntity {
     @Builder.Default
     private String scope = "ORGANIZATION";
 
+    @Column(name = "provider", nullable = false, length = 24)
+    @Builder.Default
+    private String provider = "GITHUB";
+
     @Column(name = "github_repo_id", nullable = false, unique = true)
     private Long githubRepoId;
 
