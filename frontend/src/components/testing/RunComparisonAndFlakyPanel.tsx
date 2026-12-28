@@ -316,8 +316,8 @@ export const RunComparisonAndFlakyPanel: React.FC<Props> = ({
                     <div className="min-w-0 space-y-0.5">
                       <div className="font-mono text-zinc-200 truncate">{item.testCaseName}</div>
                       <div className="text-[10px] text-zinc-400 font-mono">
-                        Flip rate: {(item.flipRate * 100).toFixed(0)}% ({item.flipCount} flips /{" "}
-                        {item.totalRunsEvaluated} runs)
+                        Flip rate: {Number.isFinite(Number(item.flipRate)) ? (Number(item.flipRate) * 100).toFixed(0) : "0"}% ({item.flipCount ?? 0} flips /{" "}
+                        {item.totalRunsEvaluated ?? 0} runs)
                       </div>
                       {item.quarantined && item.quarantineReason && (
                         <div className="text-[10px] text-amber-300 truncate">

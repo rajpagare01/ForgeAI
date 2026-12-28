@@ -59,12 +59,12 @@ public class RoleService {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RoleNotFoundException("Role not found"));
 
-        if (!role.getOrganizationId().equals(organizationId)) {
-            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
-        }
-
         if (role.isSystemDefined()) {
             throw new InvalidRoleScopeException("Cannot modify system-defined roles");
+        }
+
+        if (!organizationId.equals(role.getOrganizationId())) {
+            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
         }
 
         if (!role.getName().equals(name) && roleRepository.findByOrganizationIdAndName(organizationId, name).isPresent()) {
@@ -90,12 +90,12 @@ public class RoleService {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RoleNotFoundException("Role not found"));
 
-        if (!role.getOrganizationId().equals(organizationId)) {
-            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
-        }
-
         if (role.isSystemDefined()) {
             throw new InvalidRoleScopeException("Cannot delete system-defined roles");
+        }
+
+        if (!organizationId.equals(role.getOrganizationId())) {
+            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
         }
 
         // We must check if any memberships use this role
@@ -122,12 +122,12 @@ public class RoleService {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RoleNotFoundException("Role not found"));
 
-        if (!role.getOrganizationId().equals(organizationId)) {
-            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
-        }
-
         if (role.isSystemDefined()) {
             throw new InvalidRoleScopeException("Cannot modify permissions of system-defined roles");
+        }
+
+        if (!organizationId.equals(role.getOrganizationId())) {
+            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
         }
 
         Permission permission = permissionRepository.findByCode(permissionCode)
@@ -162,12 +162,12 @@ public class RoleService {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RoleNotFoundException("Role not found"));
 
-        if (!role.getOrganizationId().equals(organizationId)) {
-            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
-        }
-
         if (role.isSystemDefined()) {
             throw new InvalidRoleScopeException("Cannot modify permissions of system-defined roles");
+        }
+
+        if (!organizationId.equals(role.getOrganizationId())) {
+            throw new com.forgeai.identity.domain.exception.OrganizationAccessDeniedException("Role does not belong to this organization");
         }
 
         Permission permission = permissionRepository.findByCode(permissionCode)

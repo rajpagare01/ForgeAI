@@ -36,12 +36,18 @@ export function clearRefreshCookie(response: NextResponse): void {
   });
 }
 
-export function stripRefreshToken<T extends Record<string, any>>(payload: T): Omit<T, "refreshToken"> {
+export function stripRefreshToken<T extends Record<string, unknown>>(payload: T): Omit<T, "refreshToken"> {
   if (!payload || typeof payload !== "object") {
     return payload;
   }
-  const { refreshToken: _omitted, ...safe } = payload;
-  return safe;
+  const rest = { ...payload } as Record<string, unknown>;
+  delete rest.refreshToken;
+  if (rest.tokens && typeof rest.tokens === "object" && !Array.isArray(rest.tokens)) {
+    const safeTokens = { ...(rest.tokens as Record<string, unknown>) };
+    delete safeTokens.refreshToken;
+    rest.tokens = safeTokens;
+  }
+  return rest as Omit<T, "refreshToken">;
 }
 
 export function buildForwardedHeaders(req: NextRequest): Record<string, string> {

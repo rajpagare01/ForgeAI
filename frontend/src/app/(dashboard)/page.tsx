@@ -19,13 +19,14 @@ import {
   GitCommit,
   Layers,
   Activity,
-  Loader2,
   RefreshCw,
-  AlertTriangle,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorBanner } from "@/components/ui/error-banner";
+import { CardListSkeleton, Skeleton } from "@/components/ui/skeleton";
 
 interface InsightItem {
   pr: string;
@@ -33,6 +34,15 @@ interface InsightItem {
   risk: string;
   score: number;
   symbols: number;
+}
+
+interface ConnectedRepoSummary {
+  id: string;
+  fullName?: string;
+  name?: string;
+  defaultBranch?: string;
+  syncStatus?: string;
+  webhookInstalled?: boolean;
 }
 
 type SectionStatus = "loading" | "ready" | "error";
@@ -48,7 +58,7 @@ export default function OverviewDashboardPage() {
   const [projectsError, setProjectsError] = useState<string | null>(null);
 
   const [repoCount, setRepoCount] = useState<number>(0);
-  const [connectedRepos, setConnectedRepos] = useState<any[]>([]);
+  const [connectedRepos, setConnectedRepos] = useState<ConnectedRepoSummary[]>([]);
   const [reposStatus, setReposStatus] = useState<SectionStatus>("loading");
   const [reposError, setReposError] = useState<string | null>(null);
 
@@ -136,7 +146,7 @@ export default function OverviewDashboardPage() {
 
   const loadOverview = useCallback(
     (forceRefresh = false) => {
-      if (isTenantLoading || !activeWorkspace?.id) return () => { };
+      if (isTenantLoading || !activeWorkspace?.id) return () => {};
       let isMounted = true;
       const wsId = activeWorkspace.id;
       const seq = ++overviewSeqRef.current;
@@ -171,7 +181,7 @@ export default function OverviewDashboardPage() {
         },
         onRepositoriesReady: (items) => {
           setServiceHealth((prev) => ({ ...prev, sourceControl: true }));
-          setConnectedRepos(items);
+          setConnectedRepos(items as ConnectedRepoSummary[]);
           setRepoCount(items.length);
           setReposStatus("ready");
           setReposError(null);
@@ -197,7 +207,7 @@ export default function OverviewDashboardPage() {
         },
         onInsightsReady: ({ openPrCount, insights }) => {
           setPrCount(openPrCount);
-          setRecentInsights(insights);
+          setRecentInsights(insights as InsightItem[]);
           setInsightsStatus("ready");
           setInsightsError(null);
         },
@@ -227,10 +237,10 @@ export default function OverviewDashboardPage() {
     setProjectsStatus("loading");
     setProjectsError(null);
     try {
-      const res = await workspaceCache.getOrFetch<any[]>(
+      const res = await workspaceCache.getOrFetch<unknown[]>(
         getActiveScope(),
         "projects:list",
-        () => apiClient.get<any[]>(`/api/v1/projects?workspaceId=${wsId}`),
+        () => apiClient.get<unknown[]>(`/api/v1/projects?workspaceId=${wsId}`),
         { ttlMs: 15_000, forceRefresh: true }
       );
       if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
@@ -253,10 +263,10 @@ export default function OverviewDashboardPage() {
     setReposStatus("loading");
     setReposError(null);
     try {
-      const res = await workspaceCache.getOrFetch<any[]>(
+      const res = await workspaceCache.getOrFetch<ConnectedRepoSummary[]>(
         getActiveScope(),
         "repositories:list",
-        () => apiClient.get<any[]>(`/api/v1/repositories?workspaceId=${wsId}`),
+        () => apiClient.get<ConnectedRepoSummary[]>(`/api/v1/repositories?workspaceId=${wsId}`),
         { ttlMs: 15_000, forceRefresh: true }
       );
       if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
@@ -280,10 +290,10 @@ export default function OverviewDashboardPage() {
     setTestRunsStatus("loading");
     setTestRunsError(null);
     try {
-      const res = await workspaceCache.getOrFetch<any[]>(
+      const res = await workspaceCache.getOrFetch<unknown[]>(
         getActiveScope(),
         "test-runs:list",
-        () => apiClient.get<any[]>("/api/v1/test-runs"),
+        () => apiClient.get<unknown[]>("/api/v1/test-runs"),
         { ttlMs: 15_000, forceRefresh: true }
       );
       if (overviewSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) return;
@@ -306,7 +316,7 @@ export default function OverviewDashboardPage() {
   const metrics = [
     {
       title: "Governed Projects",
-      value: projectsStatus === "loading" && projectCount === 0 ? "…" : projectsStatus === "error" && projectCount === 0 ? "—" : projectCount.toString(),
+      value: projectCount,
       subtext: "Active in current tenant",
       status: projectsStatus,
       error: projectsError,
@@ -320,10 +330,11 @@ export default function OverviewDashboardPage() {
               ? "Synchronized"
               : "None initialized",
       icon: FolderGit2,
+      href: "/projects",
     },
     {
       title: "Connected Repositories",
-      value: reposStatus === "loading" && repoCount === 0 ? "…" : reposStatus === "error" && repoCount === 0 ? "—" : repoCount.toString(),
+      value: repoCount,
       subtext: "GitHub App webhooks active",
       status: reposStatus,
       error: reposError,
@@ -337,10 +348,11 @@ export default function OverviewDashboardPage() {
               ? "Real-time delivery"
               : "Pending setup",
       icon: Radio,
+      href: "/repositories",
     },
     {
       title: "Test Ingestions",
-      value: testRunsStatus === "loading" && testRunCount === 0 ? "…" : testRunsStatus === "error" && testRunCount === 0 ? "—" : testRunCount.toString(),
+      value: testRunCount,
       subtext: "Deterministic verification runs",
       status: testRunsStatus,
       error: testRunsError,
@@ -354,10 +366,11 @@ export default function OverviewDashboardPage() {
               ? "Suites ingested"
               : "Awaiting suites",
       icon: CheckCircle2,
+      href: "/test-runs",
     },
     {
       title: "Open Pull Requests",
-      value: insightsStatus === "loading" && prCount === 0 ? "…" : insightsStatus === "error" && prCount === 0 ? "—" : prCount.toString(),
+      value: prCount,
       subtext: "Blast radius monitored",
       status: insightsStatus,
       error: insightsError,
@@ -369,6 +382,7 @@ export default function OverviewDashboardPage() {
             ? "Feed unavailable"
             : "Live PR telemetry",
       icon: GitPullRequest,
+      href: "/ai-insights",
     },
   ];
 
@@ -385,42 +399,57 @@ export default function OverviewDashboardPage() {
   const allHealthy = !isProbing && healthyCount === systemChecks.length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Context Top Bar */}
-      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-5 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-white/[0.06]">
+      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-4 sm:p-5 hairline-highlight">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline" className="font-mono text-[11px] text-zinc-300 border-[#26262C]">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="font-mono text-[10px]">
                 TENANT: {currentOrg?.slug || activeWorkspace?.name || "PERSONAL"}
               </Badge>
-              <span className="text-xs text-zinc-400 flex items-center gap-1.5 font-medium">
+              <span className="text-[11px] text-zinc-300 flex items-center gap-1.5 font-medium">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                 Zero-Trust Policy Enforced
               </span>
             </div>
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+            <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-100">
               Welcome back, {user?.fullName || "Lead Architect"}
             </h1>
-            <p className="text-xs text-zinc-400 max-w-2xl">
-              Continuous delivery verification active for <strong>{currentOrg?.name || activeWorkspace?.name || "Workspace"}</strong>.
+            <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
+              Continuous delivery verification active for{" "}
+              <strong className="text-zinc-200">{currentOrg?.name || activeWorkspace?.name || "Workspace"}</strong>.
               Correlating requirements, engineering tasks, GitHub commits, test runs, and semantic blast radii.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link href="/projects">
-              <Button size="sm" className="h-8 gap-1.5 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium">
+              <Button size="sm" className="h-8 gap-1.5 text-xs">
                 <Plus className="h-3.5 w-3.5" />
                 New Project
               </Button>
             </Link>
             <Link href="/traceability">
-              <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs border-[#26262C] text-zinc-200">
+              <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
                 <Layers className="h-3.5 w-3.5" />
                 Traceability
               </Button>
             </Link>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => loadOverview(true)}
+              aria-label="Refresh overview metrics"
+              title="Refresh overview metrics"
+              className="h-8 w-8 border border-[#26262C]"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  projectsStatus === "loading" || reposStatus === "loading" ? "animate-spin" : ""
+                }`}
+              />
+            </Button>
           </div>
         </div>
       </div>
@@ -429,33 +458,49 @@ export default function OverviewDashboardPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {metrics.map((metric) => {
           const Icon = metric.icon;
+          const isLoadingCard = metric.status === "loading" && metric.value === 0;
           return (
-            <Card key={metric.title} className="p-4 border-[#1C1C21] bg-[#0E0E11] relative before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-white/[0.04]">
-              <div className="flex items-center justify-between pb-2">
-                <span className="text-xs font-medium text-zinc-400">{metric.title}</span>
-                <Icon className="h-3.5 w-3.5 text-zinc-500" />
+            <Card
+              key={metric.title}
+              className="p-4 border-[#1C1C21] bg-[#0E0E11] hairline-highlight flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between pb-2">
+                  <Link
+                    href={metric.href}
+                    className="text-xs font-medium text-zinc-300 hover:text-white transition-colors"
+                  >
+                    {metric.title}
+                  </Link>
+                  <Icon className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+                </div>
+                {isLoadingCard ? (
+                  <Skeleton className="h-7 w-14 my-0.5" />
+                ) : (
+                  <div className="text-2xl font-semibold text-zinc-100 font-mono tabular-nums tracking-tight">
+                    {metric.status === "error" && metric.value === 0 ? "—" : metric.value}
+                  </div>
+                )}
+                <p className="text-[11px] text-zinc-400 mt-1">{metric.subtext}</p>
               </div>
-              <div className="text-2xl font-semibold text-zinc-100 font-mono tabular-nums tracking-tight">
-                {metric.value}
-              </div>
-              <p className="text-[11px] text-zinc-500 mt-1">{metric.subtext}</p>
-              <div className="mt-2.5 pt-2 border-t border-[#1C1C21] flex items-center justify-between gap-2 text-[11px] text-zinc-400 font-mono">
-                <span className="flex items-center gap-1.5">
+              <div className="mt-2.5 pt-2 border-t border-[#1C1C21] flex items-center justify-between gap-2 text-[11px] text-zinc-300 font-mono">
+                <span className="flex items-center gap-1.5 truncate">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${metric.status === "error"
-                      ? "bg-rose-500"
-                      : metric.status === "loading"
-                        ? "bg-amber-400 animate-pulse"
-                        : "bg-emerald-500"
-                      }`}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      metric.status === "error"
+                        ? "bg-rose-400"
+                        : metric.status === "loading"
+                          ? "bg-amber-400 animate-pulse"
+                          : "bg-emerald-400"
+                    }`}
                   />
-                  {metric.indicator}
+                  <span className="truncate">{metric.indicator}</span>
                 </span>
                 {metric.status === "error" && (
                   <button
                     type="button"
-                    onClick={metric.onRetry}
-                    className="text-rose-400 hover:text-rose-300 underline cursor-pointer"
+                    onClick={() => void metric.onRetry()}
+                    className="text-rose-300 hover:text-rose-200 underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-400 rounded cursor-pointer shrink-0"
                   >
                     Retry
                   </button>
@@ -467,11 +512,11 @@ export default function OverviewDashboardPage() {
       </div>
 
       {/* Traceability Spine Callout */}
-      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-5 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-white/[0.06]">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-4 sm:p-5 hairline-highlight">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2">
-              <Badge variant="outline" className="font-mono text-[10px] text-zinc-300 border-[#26262C]">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="font-mono text-[10px]">
                 CONTINUOUS LINEAGE
               </Badge>
               <span className="text-xs text-zinc-400">Deterministic Requirement-to-Commit Traceability</span>
@@ -482,21 +527,22 @@ export default function OverviewDashboardPage() {
             <p className="text-xs text-zinc-400 leading-relaxed">
               Verify continuous lineage across requirements, tasks, GitHub pull requests, JUnit test executions, and Tree-sitter semantic AST risk assessments.
             </p>
-            {/* Inline Mini Lineage Chain */}
-            <div className="flex items-center gap-2 pt-1 font-mono text-[11px] text-zinc-400 flex-wrap">
-              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#1C1C21] text-zinc-300">REQ-SPEC</span>
-              <ArrowRight className="h-3 w-3 text-zinc-600" />
-              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#1C1C21] text-zinc-300">ENG-TASK</span>
-              <ArrowRight className="h-3 w-3 text-zinc-600" />
-              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#1C1C21] text-zinc-300">PR # / COMMIT</span>
-              <ArrowRight className="h-3 w-3 text-zinc-600" />
-              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#1C1C21] text-emerald-400">JUNIT PASSED</span>
+            <div className="flex items-center gap-1.5 pt-1 font-mono text-[10px] sm:text-[11px] text-zinc-300 flex-wrap">
+              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#26262C]">REQ-SPEC</span>
+              <ArrowRight className="h-3 w-3 text-zinc-500" />
+              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#26262C]">ENG-TASK</span>
+              <ArrowRight className="h-3 w-3 text-zinc-500" />
+              <span className="px-2 py-0.5 rounded bg-[#141418] border border-[#26262C]">PR # / COMMIT</span>
+              <ArrowRight className="h-3 w-3 text-zinc-500" />
+              <span className="px-2 py-0.5 rounded bg-emerald-950/35 border border-emerald-500/35 text-emerald-300">
+                JUNIT PASSED
+              </span>
             </div>
           </div>
 
           <div className="shrink-0">
             <Link href="/traceability">
-              <Button size="sm" className="h-8 gap-1.5 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium">
+              <Button variant="secondary" size="sm" className="h-8 gap-1.5 text-xs">
                 Open Traceability Matrix
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
@@ -505,22 +551,21 @@ export default function OverviewDashboardPage() {
         </div>
       </div>
 
-      {/* 2-Column: Recent AI Findings & Microservices Cluster */}
+      {/* 2-Column: Recent AI Findings & Connected Repositories */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Recent AI PR Blast Radius Findings */}
         <Card className="p-4 border-[#1C1C21] bg-[#0E0E11] space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C1C21]">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#1C1C21]">
             <div>
-              <CardTitle className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+              <CardTitle className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
                 <GitCommit className="h-3.5 w-3.5 text-zinc-400" />
                 Recent AST Blast Radius Stream
               </CardTitle>
-              <CardDescription className="text-[11px] text-zinc-500">
+              <CardDescription className="text-[11px] text-zinc-400 mt-0.5">
                 Automated semantic code risk assessments
               </CardDescription>
             </div>
             <Link href="/ai-insights">
-              <Button variant="ghost" size="sm" className="h-7 text-xs text-zinc-400 hover:text-zinc-100">
+              <Button variant="ghost" size="sm" className="h-7 text-xs">
                 View All
               </Button>
             </Link>
@@ -528,41 +573,41 @@ export default function OverviewDashboardPage() {
 
           <div className="space-y-2">
             {insightsStatus === "loading" && recentInsights.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-400 flex items-center justify-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Loading PR &amp; commit blast radius insights...
-              </div>
+              <CardListSkeleton count={3} />
             ) : insightsStatus === "error" && recentInsights.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-rose-900/40 bg-rose-950/10 text-xs text-rose-300 space-y-2">
-                <p className="flex items-center justify-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {insightsError || "Unable to load PR blast radius feed."}
-                </p>
-                <Button variant="outline" size="sm" onClick={retryInsightsSection} className="h-7 text-xs gap-1.5 border-rose-800/70">
-                  <RefreshCw className="h-3 w-3" />
-                  Retry
-                </Button>
-              </div>
+              <ErrorBanner
+                message={insightsError || "Unable to load PR blast radius feed."}
+                onRetry={retryInsightsSection}
+              />
             ) : recentInsights.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-500">
-                No commit or PR analyses ingested yet. Push a commit or inspect a pull request in AI Insights to view semantic impact.
-              </div>
+              <EmptyState
+                compact
+                icon={GitPullRequest}
+                title="No analyses ingested yet"
+                description="Inspect a pull request or push a commit in AI Insights to view semantic blast radius."
+                secondaryAction={
+                  <Link href="/ai-insights">
+                    <Button variant="outline" size="sm" className="h-7 text-xs">
+                      Open AI Insights
+                    </Button>
+                  </Link>
+                }
+              />
             ) : (
               recentInsights.map((item, idx) => (
-                <div
+                <Link
                   key={`${item.pr}-${idx}`}
-                  className="flex items-center justify-between p-2.5 rounded-md border border-[#1C1C21] bg-[#141418] hover:border-[#26262C] transition-colors"
+                  href="/ai-insights"
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-md border border-[#1C1C21] bg-[#141418] hover:border-[#32323C] transition-colors"
                 >
-                  <div className="space-y-0.5 truncate pr-3">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-zinc-200">
+                  <div className="space-y-0.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-zinc-100 shrink-0">
                         {item.pr}
                       </span>
-                      <span className="text-xs text-zinc-300 truncate">
-                        {item.title}
-                      </span>
+                      <span className="text-xs text-zinc-300 truncate">{item.title}</span>
                     </div>
-                    <span className="text-[11px] text-zinc-500 font-mono">
+                    <span className="text-[11px] text-zinc-400 font-mono">
                       Impacted files / symbols: {item.symbols}
                     </span>
                   </div>
@@ -574,42 +619,36 @@ export default function OverviewDashboardPage() {
                           ? "riskMedium"
                           : "riskHigh"
                     }
-                    className="font-mono text-[10px]"
+                    className="font-mono text-[10px] shrink-0"
                   >
                     {item.risk} ({item.score}%)
                   </Badge>
-                </div>
+                </Link>
               ))
             )}
           </div>
         </Card>
 
-        {/* Connected Repositories & Sync Health */}
         <Card className="p-4 border-[#1C1C21] bg-[#0E0E11] space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C1C21]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#1C1C21]">
             <div>
-              <CardTitle className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+              <CardTitle className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
                 <Activity className="h-3.5 w-3.5 text-zinc-400" />
-                Connected Repositories & Sync Health
+                Connected Repositories &amp; Sync Health
               </CardTitle>
-              <CardDescription className="text-[11px] text-zinc-500">
-                Workspace repository indexing, webhook sync status, and AI readiness
+              <CardDescription className="text-[11px] text-zinc-400 mt-0.5">
+                Workspace indexing, webhook sync status, and AI readiness
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
               <Badge
-                variant="outline"
-                className={`font-mono tabular-nums text-[10px] ${isProbing
-                  ? "text-zinc-400 border-zinc-800"
-                  : allHealthy
-                    ? "text-emerald-400 border-emerald-800"
-                    : "text-amber-400 border-amber-800"
-                  }`}
+                variant={isProbing ? "outline" : allHealthy ? "success" : "warning"}
+                className="font-mono tabular-nums text-[10px]"
               >
                 {isProbing ? "CHECKING" : allHealthy ? "PLATFORM READY" : `${healthyCount}/${systemChecks.length} ACTIVE`}
               </Badge>
               <Link href="/repositories">
-                <Button variant="ghost" size="sm" className="h-7 text-xs text-zinc-400 hover:text-zinc-100">
+                <Button variant="ghost" size="sm" className="h-7 text-xs">
                   Manage
                 </Button>
               </Link>
@@ -618,58 +657,54 @@ export default function OverviewDashboardPage() {
 
           <div className="space-y-1.5">
             {reposStatus === "loading" && connectedRepos.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-400 flex items-center justify-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Loading workspace repositories...
-              </div>
+              <CardListSkeleton count={3} />
             ) : reposStatus === "error" && connectedRepos.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-rose-900/40 bg-rose-950/10 text-xs text-rose-300 space-y-2">
-                <p className="flex items-center justify-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {reposError || "Unable to load connected repositories."}
-                </p>
-                <Button variant="outline" size="sm" onClick={retryRepositoriesSection} className="h-7 text-xs gap-1.5 border-rose-800/70">
-                  <RefreshCw className="h-3 w-3" />
-                  Retry
-                </Button>
-              </div>
+              <ErrorBanner
+                message={reposError || "Unable to load connected repositories."}
+                onRetry={() => void retryRepositoriesSection()}
+              />
             ) : connectedRepos.length === 0 ? (
-              <div className="p-6 text-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-500 space-y-2">
-                <p>No GitHub repositories connected to this workspace yet.</p>
-                <Link href="/repositories" className="inline-block">
-                  <Button variant="outline" size="sm" className="h-7 text-xs border-[#26262C] text-zinc-200">
-                    Connect Repository
-                  </Button>
-                </Link>
-              </div>
+              <EmptyState
+                compact
+                icon={FolderGit2}
+                title="No repositories connected"
+                description="Connect a GitHub repository to enable webhook delivery, commit scanning, and PR analysis."
+                secondaryAction={
+                  <Link href="/repositories">
+                    <Button variant="outline" size="sm" className="h-7 text-xs">
+                      Connect Repository
+                    </Button>
+                  </Link>
+                }
+              />
             ) : (
-              connectedRepos.slice(0, 6).map((repo: any) => {
-                const syncState = String(repo.syncStatus || (repo.webhookInstalled !== false ? "SYNCED" : "PENDING")).toUpperCase();
+              connectedRepos.slice(0, 6).map((repo) => {
+                const syncState = String(
+                  repo.syncStatus || (repo.webhookInstalled !== false ? "SYNCED" : "PENDING")
+                ).toUpperCase();
                 const isSynced = syncState === "SYNCED";
                 return (
                   <div
                     key={repo.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-md border border-[#1C1C21] bg-[#141418] text-xs"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-md border border-[#1C1C21] bg-[#141418] text-xs"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="font-medium text-zinc-200 flex items-center gap-2 truncate">
+                      <div className="font-medium text-zinc-100 flex items-center gap-2 min-w-0">
                         <span className="truncate font-mono">{repo.fullName || repo.name}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#09090B] border border-[#26262C] text-zinc-400 shrink-0">
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#09090B] border border-[#26262C] text-zinc-300 shrink-0">
                           {repo.defaultBranch || "main"}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-                        <Link href={`/ai-insights?repoId=${repo.id}`} className="text-zinc-400 hover:text-zinc-200 transition-colors">
-                          Open AI Insights &rarr;
-                        </Link>
-                      </div>
+                      <Link
+                        href={`/ai-insights?repoId=${repo.id}`}
+                        className="inline-block text-[11px] text-zinc-400 hover:text-zinc-100 transition-colors"
+                      >
+                        Open AI Insights &rarr;
+                      </Link>
                     </div>
                     <Badge
-                      variant="outline"
-                      className={`shrink-0 font-mono text-[10px] ${isSynced
-                        ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
-                        : "border-amber-900 text-amber-400 bg-amber-950/20"
-                        }`}
+                      variant={isSynced ? "success" : "warning"}
+                      className="shrink-0 font-mono text-[10px]"
                     >
                       {syncState}
                     </Badge>

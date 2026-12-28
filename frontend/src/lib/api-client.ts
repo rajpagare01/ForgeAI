@@ -249,7 +249,13 @@ class ApiClient {
         });
 
         if (!response.ok) {
-          throw new Error(`Token refresh rejected with HTTP ${response.status}`);
+          if (response.status === 401 || response.status === 403) {
+            console.warn(`[ApiClient] Refresh token rejected with HTTP ${response.status}`);
+            this.clearTokensAndRedirect();
+            return null;
+          }
+          console.warn(`[ApiClient] Transient token refresh error HTTP ${response.status}; keeping session intact.`);
+          return null;
         }
 
         const data = await response.json();
@@ -265,8 +271,7 @@ class ApiClient {
 
         return newAccessToken || null;
       } catch (err) {
-        console.warn("[ApiClient] Refresh token rotation rejected:", err);
-        this.clearTokensAndRedirect();
+        console.warn("[ApiClient] Refresh token request failed (network/transient):", err);
         return null;
       } finally {
         this.refreshPromise = null;
@@ -300,8 +305,9 @@ class ApiClient {
       if (pathname.startsWith("/login") || pathname.startsWith("/auth/github/callback")) {
         return;
       }
+      const returnTo = `${pathname}${window.location.search || ""}`;
       window.location.href = `/login?expired=true&redirect=${encodeURIComponent(
-        pathname
+        returnTo
       )}`;
     }
   }
@@ -335,7 +341,9 @@ class ApiClient {
         headers.set("Authorization", `Bearer ${newToken}`);
         return this.requestRaw(endpoint, { ...options, headers, _retry: true });
       }
-      throw new Error("Session expired. Please log in again.");
+      const sessionErr: ApiError = new Error("Session expired. Please log in again.") as ApiError;
+      sessionErr.status = 401;
+      throw sessionErr;
     }
 
     if (!response.ok) {

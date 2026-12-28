@@ -48,32 +48,59 @@ export function AnalysisDrilldownPanel({
   const [patchData, setPatchData] = useState<AiPatchProposalDetail | null>(null);
   const [effectivenessData, setEffectivenessData] = useState<AiRemediationEffectivenessDetail | null>(null);
 
+  const reqSeqRef = React.useRef(0);
+
+  React.useEffect(() => {
+    reqSeqRef.current += 1;
+    setActiveTab(null);
+    setError(null);
+    setIsLoading(false);
+    setSecurityData(null);
+    setReliabilityData(null);
+    setActionsData(null);
+    setTestImpactData(null);
+    setMergeReadinessData(null);
+  }, [analysisId]);
+
+  React.useEffect(() => {
+    setPatchData(null);
+    setEffectivenessData(null);
+  }, [selectedActionId]);
+
   const loadDrilldown = async (tab: DrilldownTab) => {
+    const seq = ++reqSeqRef.current;
     setActiveTab(tab);
     setError(null);
     setIsLoading(true);
     try {
       if (tab === "security" && analysisId) {
-        setSecurityData(await apiClient.getAiAnalysisSecurity<AiSecurityAnalysisDetail>(analysisId));
+        const res = await apiClient.getAiAnalysisSecurity<AiSecurityAnalysisDetail>(analysisId);
+        if (seq === reqSeqRef.current) setSecurityData(res);
       } else if (tab === "reliability" && analysisId) {
-        setReliabilityData(await apiClient.getAiAnalysisReliability<AiReliabilityAnalysisDetail>(analysisId));
+        const res = await apiClient.getAiAnalysisReliability<AiReliabilityAnalysisDetail>(analysisId);
+        if (seq === reqSeqRef.current) setReliabilityData(res);
       } else if (tab === "actions" && analysisId) {
-        setActionsData(await apiClient.getAiAnalysisActions<AiEngineeringActionRecord[]>(analysisId));
+        const res = await apiClient.getAiAnalysisActions<AiEngineeringActionRecord[]>(analysisId);
+        if (seq === reqSeqRef.current) setActionsData(Array.isArray(res) ? res : []);
       } else if (tab === "testImpact" && analysisId) {
-        setTestImpactData(await apiClient.getAiTestImpact<AiTestImpactDetail>(analysisId));
+        const res = await apiClient.getAiTestImpact<AiTestImpactDetail>(analysisId);
+        if (seq === reqSeqRef.current) setTestImpactData(res);
       } else if (tab === "mergeReadiness" && analysisId) {
-        setMergeReadinessData(await apiClient.getAiMergeReadiness<AiMergeReadinessDetail>(analysisId));
+        const res = await apiClient.getAiMergeReadiness<AiMergeReadinessDetail>(analysisId);
+        if (seq === reqSeqRef.current) setMergeReadinessData(res);
       } else if (tab === "patch" && selectedActionId) {
-        setPatchData(await apiClient.getAiActionPatch<AiPatchProposalDetail>(selectedActionId));
+        const res = await apiClient.getAiActionPatch<AiPatchProposalDetail>(selectedActionId);
+        if (seq === reqSeqRef.current) setPatchData(res);
       } else if (tab === "effectiveness" && selectedActionId) {
-        setEffectivenessData(
-          await apiClient.getAiActionEffectiveness<AiRemediationEffectivenessDetail>(selectedActionId)
-        );
+        const res = await apiClient.getAiActionEffectiveness<AiRemediationEffectivenessDetail>(selectedActionId);
+        if (seq === reqSeqRef.current) setEffectivenessData(res);
       }
     } catch (err) {
-      setError(formatUserError(err, `Failed to load ${tab} details from AI service.`));
+      if (seq === reqSeqRef.current) {
+        setError(formatUserError(err, `Failed to load ${tab} details from AI service.`));
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === reqSeqRef.current) setIsLoading(false);
     }
   };
 

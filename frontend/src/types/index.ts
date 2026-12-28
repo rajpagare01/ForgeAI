@@ -1275,12 +1275,18 @@ export interface AiPushSyncResponse {
   status: string;
   repository_id: string;
   commit_sha: string;
+  files_processed: number;
+  files_deactivated?: number;
+  chunks_indexed: number;
+  cache_hits: number;
+  edges_indexed: number;
+  commit_report_id?: string | null;
+  commit_status?: string | null;
+  secrets_detected?: number;
+  alert_sent?: boolean;
+  alert_status?: string | null;
+  system_design_doc_id?: string | null;
   job_id?: string | null;
-  files_queued?: number;
-  security_findings_count?: number;
-  risk_score?: number;
-  report_id?: string | null;
-  generated_docs_count?: number;
   [key: string]: unknown;
 }
 

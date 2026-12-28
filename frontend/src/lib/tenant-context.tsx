@@ -6,6 +6,14 @@ import { apiClient } from "./api-client";
 import { useAuth } from "./auth-context";
 import { workspaceCache } from "./workspace-cache";
 
+interface RawOrganizationDto {
+  id: string;
+  name: string;
+  slug: string;
+  role?: string;
+  projectsCount?: number;
+}
+
 export interface TenantContextType {
   // Workspace abstraction
   activeWorkspace: Workspace | null;
@@ -34,9 +42,15 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [currentOrgId, setCurrentOrgId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const userIdRef = useRef<string | null>(user?.id ?? null);
-  userIdRef.current = user?.id ?? null;
+  const fetchSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    userIdRef.current = user?.id ?? null;
+  }, [user?.id]);
 
   const fetchWorkspacesAndOrgs = useCallback(async (): Promise<{ workspaces: Workspace[]; orgs: Organization[] }> => {
+    const seq = ++fetchSeqRef.current;
+
     if (!apiClient.getAccessToken()) {
       workspaceCache.clearAll();
       setWorkspaces([]);
@@ -50,11 +64,14 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       setIsLoading(true);
 
-      // Fetch workspaces and organizations in parallel instead of serially
       const [wsSettled, orgSettled] = await Promise.allSettled([
         apiClient.get<Workspace[]>("/api/v1/workspaces"),
-        apiClient.get<any[]>("/api/v1/organizations"),
+        apiClient.get<RawOrganizationDto[]>("/api/v1/organizations"),
       ]);
+
+      if (seq !== fetchSeqRef.current) {
+        return { workspaces: [], orgs: [] };
+      }
 
       let loadedWorkspaces: Workspace[] = [];
       if (wsSettled.status === "fulfilled" && Array.isArray(wsSettled.value) && wsSettled.value.length > 0) {
@@ -62,6 +79,9 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else {
         try {
           const personalWs = await apiClient.getMyPersonalWorkspace<Workspace>();
+          if (seq !== fetchSeqRef.current) {
+            return { workspaces: [], orgs: [] };
+          }
           if (personalWs && personalWs.id) {
             loadedWorkspaces = [personalWs];
           }
@@ -70,17 +90,30 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           loadedWorkspaces = [];
         }
       }
+
+      if (seq !== fetchSeqRef.current) {
+        return { workspaces: [], orgs: [] };
+      }
       setWorkspaces(loadedWorkspaces);
 
       let loadedOrgs: Organization[] = [];
       if (orgSettled.status === "fulfilled" && Array.isArray(orgSettled.value)) {
+        const toOrgRole = (raw?: string): Organization["role"] => {
+          const upper = (raw || "").toUpperCase();
+          if (upper === "MAINTAINER") return "MAINTAINER";
+          if (upper === "DEVELOPER") return "DEVELOPER";
+          if (upper === "VIEWER") return "VIEWER";
+          return "ADMIN";
+        };
         loadedOrgs = orgSettled.value.map((item) => ({
           id: item.id,
           name: item.name,
           slug: item.slug,
-          role: item.role || "ADMIN",
+          role: toOrgRole(item.role),
           projectsCount: item.projectsCount ?? 0,
         }));
+      } else if (orgSettled.status === "rejected") {
+        console.warn("Could not load organizations list:", orgSettled.reason);
       }
       setOrganizations(loadedOrgs);
 
@@ -106,46 +139,47 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setCurrentOrgId(null);
           apiClient.setActiveOrgId(null);
         }
+      } else if (loadedOrgs.length > 0) {
+        const org = loadedOrgs[0];
+        const syntheticOrgWs: Workspace = {
+          id: org.id,
+          type: "ORGANIZATION",
+          name: org.name,
+          organizationId: org.id,
+          ownerUserId: userIdRef.current || "",
+        };
+        setActiveWorkspace(syntheticOrgWs);
+        apiClient.setActiveWorkspaceId(org.id);
+        apiClient.setActiveWorkspaceType("ORGANIZATION");
+        setCurrentOrgId(org.id);
+        apiClient.setActiveOrgId(org.id);
       } else {
-        if (loadedOrgs.length > 0) {
-          const org = loadedOrgs[0];
-          const syntheticOrgWs: Workspace = {
-            id: org.id,
-            type: "ORGANIZATION",
-            name: org.name,
-            organizationId: org.id,
-            ownerUserId: userIdRef.current || "",
-          };
-          setActiveWorkspace(syntheticOrgWs);
-          apiClient.setActiveWorkspaceId(org.id);
-          apiClient.setActiveWorkspaceType("ORGANIZATION");
-          setCurrentOrgId(org.id);
-          apiClient.setActiveOrgId(org.id);
-        } else {
-          setActiveWorkspace(null);
-          apiClient.setActiveWorkspaceId(null);
-          setCurrentOrgId(null);
-          apiClient.setActiveOrgId(null);
-        }
+        setActiveWorkspace(null);
+        apiClient.setActiveWorkspaceId(null);
+        setCurrentOrgId(null);
+        apiClient.setActiveOrgId(null);
       }
       return { workspaces: loadedWorkspaces, orgs: loadedOrgs };
     } catch (err) {
       console.warn("Error initializing tenant context:", err);
       return { workspaces: [], orgs: [] };
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [user?.id]);
+  }, []);
 
   useEffect(() => {
-    fetchWorkspacesAndOrgs();
-  }, [isAuthenticated, fetchWorkspacesAndOrgs]);
+    void fetchWorkspacesAndOrgs();
+  }, [isAuthenticated, user?.id, fetchWorkspacesAndOrgs]);
 
   const switchWorkspace = useCallback(
     (workspaceId: string) => {
       const target = workspaces.find((w) => w.id === workspaceId);
       if (!target) return;
 
+      fetchSeqRef.current += 1;
       workspaceCache.clearAll();
       setActiveWorkspace(target);
       apiClient.setActiveWorkspaceId(target.id);
@@ -168,8 +202,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       switchWorkspace(personal.id);
       return;
     }
+    const seq = ++fetchSeqRef.current;
     try {
       const resolved = await apiClient.getMyPersonalWorkspace<Workspace>();
+      if (seq !== fetchSeqRef.current) return;
       if (resolved && resolved.id) {
         workspaceCache.clearAll();
         setWorkspaces((prev) =>
@@ -188,6 +224,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const switchOrganization = useCallback(
     (orgId: string, overrideWorkspaces?: Workspace[], overrideOrgs?: Organization[]) => {
+      const seq = ++fetchSeqRef.current;
       workspaceCache.clearAll();
       const wsSource = overrideWorkspaces || workspaces;
       const orgSource = overrideOrgs || organizations;
@@ -216,7 +253,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         void apiClient
           .resolveOrganizationWorkspace<Workspace>(orgId)
           .then((resolvedWs) => {
-            if (!resolvedWs?.id) return;
+            if (seq !== fetchSeqRef.current || !resolvedWs?.id) return;
             setWorkspaces((prev) =>
               prev.some((w) => w.id === resolvedWs.id) ? prev : [...prev, resolvedWs]
             );
@@ -242,32 +279,26 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .replace(/^-|-$/g, "");
       if (slug.length < 3) slug = `${slug}-org`;
 
-      try {
-        const created = await apiClient.post<any>("/api/v1/organizations", {
-          name,
-          slug,
-          description: description || "Managed engineering workspace",
-        });
+      const created = await apiClient.post<RawOrganizationDto>("/api/v1/organizations", {
+        name,
+        slug,
+        description: description || "Managed engineering workspace",
+      });
 
-        const newOrg: Organization = {
-          id: created.id,
-          name: created.name,
-          slug: created.slug,
-          role: "ADMIN",
-          projectsCount: 0,
-        };
+      const newOrg: Organization = {
+        id: created.id,
+        name: created.name,
+        slug: created.slug,
+        role: "ADMIN",
+        projectsCount: 0,
+      };
 
-        // Refresh workspaces so the newly created organization workspace is present
-        const { workspaces: loadedWs, orgs: loadedOrgs } = await fetchWorkspacesAndOrgs();
-        const mergedOrgs = loadedOrgs.some((o) => o.id === newOrg.id)
-          ? loadedOrgs
-          : [...loadedOrgs, newOrg];
-        setOrganizations(mergedOrgs);
-        switchOrganization(newOrg.id, loadedWs, mergedOrgs);
-      } catch (err) {
-        console.error("Failed to create organization via API:", err);
-        throw err;
-      }
+      const { workspaces: loadedWs, orgs: loadedOrgs } = await fetchWorkspacesAndOrgs();
+      const mergedOrgs = loadedOrgs.some((o) => o.id === newOrg.id)
+        ? loadedOrgs
+        : [...loadedOrgs, newOrg];
+      setOrganizations(mergedOrgs);
+      switchOrganization(newOrg.id, loadedWs, mergedOrgs);
     },
     [fetchWorkspacesAndOrgs, switchOrganization]
   );

@@ -86,7 +86,11 @@ public class SourceControlOperationsController {
     }
 
     @GetMapping("/github/stats")
-    public ResponseEntity<Map<String, Object>> getGitHubStats() {
+    public ResponseEntity<Map<String, Object>> getGitHubStats(
+            @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         Map<String, Object> stats = new HashMap<>();
         stats.put("activeInstallations", metrics.getActiveInstallations());
         stats.put("quarantinedInstallations", metrics.getQuarantinedInstallations());
@@ -193,12 +197,10 @@ public class SourceControlOperationsController {
             if (resolvedUserId == null) {
                 resolvedUserId = TenantContext.getUserId();
             }
-            if (resolvedUserId != null && (workspaceRepository == null || workspaceRepository.findById(workspaceId)
-                    .map(ws -> "PERSONAL".equalsIgnoreCase(ws.getType()) && ws.getOwnerUserId() != null)
-                    .orElse(false))) {
+            if (resolvedUserId != null && workspaceRepository != null) {
                 UUID ownerMatchUser = resolvedUserId;
-                authorized = workspaceRepository == null || workspaceRepository.findById(workspaceId)
-                        .map(ws -> ownerMatchUser.equals(ws.getOwnerUserId()))
+                authorized = workspaceRepository.findById(workspaceId)
+                        .map(ws -> "PERSONAL".equalsIgnoreCase(ws.getType()) && ownerMatchUser.equals(ws.getOwnerUserId()))
                         .orElse(false);
             }
         }
@@ -378,9 +380,9 @@ public class SourceControlOperationsController {
         }
 
         boolean authorized = isAuthorizedOperatorOrAdmin(rolesHeader, permissionsHeader);
-        if (!authorized && organizationId == null && workspaceId != null && TenantContext.getUserId() != null) {
+        if (!authorized && organizationId == null && workspaceId != null && TenantContext.getUserId() != null && workspaceRepository != null) {
             UUID callerUserId = TenantContext.getUserId();
-            authorized = workspaceRepository == null || workspaceRepository.findById(workspaceId)
+            authorized = workspaceRepository.findById(workspaceId)
                     .map(ws -> "PERSONAL".equalsIgnoreCase(ws.getType()) && callerUserId.equals(ws.getOwnerUserId()))
                     .orElse(false);
         }

@@ -96,9 +96,9 @@ public class WorkflowRunIngestionService {
             throw new IllegalArgumentException("workflowRunId must be a non-zero GitHub workflow_run id");
         }
 
-        UUID effectiveWsId = request.getWorkspaceId() != null ? request.getWorkspaceId() : request.getOrganizationId();
-        String effectiveScope = request.getScope() != null ? request.getScope()
-                : (request.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL");
+        UUID effectiveWsId = request.getOrganizationId() != null ? request.getOrganizationId() : request.getWorkspaceId();
+        String effectiveScope = request.getOrganizationId() != null ? "ORGANIZATION"
+                : (request.getScope() != null ? request.getScope() : "PERSONAL");
 
         if (testingMetrics != null) {
             testingMetrics.recordWorkflowRunReceived();

@@ -130,18 +130,30 @@ class TenantPurgeService:
         analysis_repo = stores.get("analysis_repo")
         if analysis_repo is not None and hasattr(analysis_repo, "analyses"):
             before = len(analysis_repo.analyses)
-            analysis_repo.analyses = {
-                k: v for k, v in analysis_repo.analyses.items()
-                if getattr(v, "organization_id", None) != organization_id
-            }
+            if isinstance(analysis_repo.analyses, dict):
+                analysis_repo.analyses = {
+                    k: v for k, v in analysis_repo.analyses.items()
+                    if getattr(v, "organization_id", None) != organization_id
+                }
+            else:
+                analysis_repo.analyses = [
+                    v for v in analysis_repo.analyses
+                    if getattr(v, "organization_id", None) != organization_id
+                ]
             deleted["analyses"] = before - len(analysis_repo.analyses)
         doc_repo = stores.get("doc_repo")
         if doc_repo is not None and hasattr(doc_repo, "documents"):
             before = len(doc_repo.documents)
-            doc_repo.documents = {
-                k: v for k, v in doc_repo.documents.items()
-                if getattr(v, "organization_id", None) != organization_id
-            }
+            if isinstance(doc_repo.documents, dict):
+                doc_repo.documents = {
+                    k: v for k, v in doc_repo.documents.items()
+                    if getattr(v, "organization_id", None) != organization_id
+                }
+            else:
+                doc_repo.documents = [
+                    v for v in doc_repo.documents
+                    if getattr(v, "organization_id", None) != organization_id
+                ]
             deleted["generated_documents"] = before - len(doc_repo.documents)
         self._in_memory_purged.add(organization_id)
         return {

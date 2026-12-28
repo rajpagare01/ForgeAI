@@ -39,7 +39,7 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Environment environment;
 
-    @Value("${IDENTITY_SERVICE_URI:http://identity-service:8081}")
+    @Value("${forgeai.services.identity-uri:${IDENTITY_SERVICE_URI:http://localhost:8081}}")
     private String identityServiceUri;
 
     private String internalSecret;
@@ -322,7 +322,7 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                                                         workspaceId, wsType, userId);
                                                 return cacheWorkspaceDecision(valueOps, cacheKey, "DENY", java.time.Duration.ofMinutes(1), Boolean.FALSE);
                                             }
-                                            if (ownerObj != null && !userId.equals(ownerObj.toString())) {
+                                            if (ownerObj == null || !userId.equals(ownerObj.toString())) {
                                                 log.warn("Workspace {} owner {} does not match authenticated user {}",
                                                         workspaceId, ownerObj, userId);
                                                 return cacheWorkspaceDecision(valueOps, cacheKey, "DENY", java.time.Duration.ofMinutes(1), Boolean.FALSE);
@@ -388,25 +388,29 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
                         if (root.isObject()) {
                             String memberUserId = root.path("userId").asText(null);
                             String memberRole = root.path("role").asText(null);
-                            String status = root.path("status").asText("ACTIVE");
-                            if ((memberUserId == null || memberUserId.equalsIgnoreCase(userId)) && "ACTIVE".equalsIgnoreCase(status)) {
-                                String roleToCache = memberRole != null ? memberRole : "MEMBER";
-                                return redisOperations.opsForValue()
-                                        .set(cacheKey, roleToCache, Duration.ofMinutes(5))
-                                        .onErrorResume(e -> Mono.just(true))
-                                        .thenReturn(roleToCache);
+                            String status = root.path("status").asText(null);
+                            if (memberUserId != null && memberUserId.equalsIgnoreCase(userId) && "ACTIVE".equalsIgnoreCase(status)) {
+                                String roleToCache = memberRole != null && !memberRole.isBlank() ? memberRole : "MEMBER";
+                                return redisOperations != null
+                                        ? redisOperations.opsForValue()
+                                            .set(cacheKey, roleToCache, Duration.ofMinutes(5))
+                                            .onErrorResume(e -> Mono.just(true))
+                                            .thenReturn(roleToCache)
+                                        : Mono.just(roleToCache);
                             }
                         } else if (root.isArray()) {
                             for (JsonNode node : root) {
                                 String memberUserId = node.path("userId").asText(null);
                                 String memberRole = node.path("role").asText(null);
-                                String status = node.path("status").asText("ACTIVE");
+                                String status = node.path("status").asText(null);
                                 if (memberUserId != null && memberUserId.equalsIgnoreCase(userId) && "ACTIVE".equalsIgnoreCase(status)) {
-                                    String roleToCache = memberRole != null ? memberRole : "MEMBER";
-                                    return redisOperations.opsForValue()
-                                            .set(cacheKey, roleToCache, Duration.ofMinutes(5))
-                                            .onErrorResume(e -> Mono.just(true))
-                                            .thenReturn(roleToCache);
+                                    String roleToCache = memberRole != null && !memberRole.isBlank() ? memberRole : "MEMBER";
+                                    return redisOperations != null
+                                            ? redisOperations.opsForValue()
+                                                .set(cacheKey, roleToCache, Duration.ofMinutes(5))
+                                                .onErrorResume(e -> Mono.just(true))
+                                                .thenReturn(roleToCache)
+                                            : Mono.just(roleToCache);
                                 }
                             }
                         }

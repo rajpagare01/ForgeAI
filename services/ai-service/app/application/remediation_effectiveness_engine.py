@@ -100,9 +100,10 @@ class RemediationEffectivenessEngine:
             and tests_passed
         )
 
+        delta_str = f"{-risk_delta:+.1f}" if risk_delta != 0 else "0.0"
         summary = (
             f"Remediation effectiveness evaluated: {'SUCCESS' if is_effective else 'PARTIAL/FAILED'}. "
-            f"Risk score changed from {before_risk_score:.1f} to {after_risk_score:.1f} (delta: -{risk_delta:.1f}). "
+            f"Risk score changed from {before_risk_score:.1f} to {after_risk_score:.1f} (delta: {delta_str}). "
             f"Findings fixed: {len(findings_fixed)}, persisted: {len(findings_persisted)}, "
             f"new: {len(new_findings_introduced)}. Merge readiness: {merge_readiness_delta}."
         )

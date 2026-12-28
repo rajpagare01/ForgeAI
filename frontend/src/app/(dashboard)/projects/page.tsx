@@ -72,6 +72,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { PageSkeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/utils";
 
 const KANBAN_COLUMNS: { id: TaskStatus; label: string; dotColor: string }[] = [
@@ -242,9 +243,19 @@ function ProjectsPageContent() {
   const [selectedSyncRepoId, setSelectedSyncRepoId] = useState("");
   const [isSyncingGit, setIsSyncingGit] = useState(false);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openLinkSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   const showNotification = (msg: string) => {
     setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(null), 5000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setSuccessToast(null), 5000);
   };
 
   // Clear active state & bump sequence numbers BEFORE triggering workspace-scoped fetches
@@ -914,16 +925,25 @@ function ProjectsPageContent() {
 
   // Open Link Code Dialog
   const openLinkDialog = async (task: Task) => {
+    const seq = ++openLinkSeqRef.current;
     setLinkTask(task);
     setIsLoadingLinks(true);
     setLinkExternalRef("");
     try {
       const links = await apiClient.get<CodeLinkItem[]>(`/api/v1/tasks/${task.id}/links`);
-      setTaskLinks(Array.isArray(links) ? links : []);
-    } catch (e) {
-      setTaskLinks([]);
+      if (seq === openLinkSeqRef.current) {
+        setTaskLinks(Array.isArray(links) ? links : []);
+      }
+    } catch (err) {
+      if (seq === openLinkSeqRef.current) {
+        console.warn("Failed to load task code links:", err);
+        setTaskLinks([]);
+        setError(formatUserError(err, "Unable to load existing code links for this task."));
+      }
     } finally {
-      setIsLoadingLinks(false);
+      if (seq === openLinkSeqRef.current) {
+        setIsLoadingLinks(false);
+      }
     }
   };
 
@@ -3293,8 +3313,7 @@ function ProjectsPageContent() {
           if (selectedProject?.id === id) {
             setSelectedProject((prev) => (prev ? { ...prev, ...updated } : prev));
           }
-          setSuccessToast(`✓ Updated project ${updated.name}`);
-          setTimeout(() => setSuccessToast(null), 4000);
+          showNotification(`✓ Updated project ${updated.name}`);
         }}
         onArchive={async (id) => {
           await apiClient.deleteProject(id);
@@ -3303,8 +3322,7 @@ function ProjectsPageContent() {
             closeProjectWorkspace();
           }
           workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id });
-          setSuccessToast("✓ Archived project");
-          setTimeout(() => setSuccessToast(null), 4000);
+          showNotification("✓ Archived project");
         }}
       />
 
@@ -3318,8 +3336,7 @@ function ProjectsPageContent() {
             ...prev,
             items: prev.items.map((r: any) => (r.id === reqId ? { ...r, ...updated } : r)),
           }));
-          setSuccessToast("✓ Updated specification");
-          setTimeout(() => setSuccessToast(null), 4000);
+          showNotification("✓ Updated specification");
         }}
         onDelete={async (reqId) => {
           await apiClient.deleteRequirement(reqId);
@@ -3327,8 +3344,7 @@ function ProjectsPageContent() {
             ...prev,
             items: prev.items.filter((r: any) => r.id !== reqId),
           }));
-          setSuccessToast("✓ Archived specification");
-          setTimeout(() => setSuccessToast(null), 4000);
+          showNotification("✓ Archived specification");
         }}
       />
     </div>
@@ -3337,7 +3353,7 @@ function ProjectsPageContent() {
 
 export default function ProjectsPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-zinc-500 text-xs">Loading projects & workspaces...</div>}>
+    <Suspense fallback={<PageSkeleton />}>
       <ProjectsPageContent />
     </Suspense>
   );

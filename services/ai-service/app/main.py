@@ -49,6 +49,14 @@ async def lifespan(app: FastAPI):
         ai_router.index_worker = worker
     except Exception as e:
         logger.error(f"Startup initialization failed: {e}", exc_info=True)
+        try:
+            await http_client_manager.close()
+        except Exception:
+            logger.warning("Failed to close HTTP client during startup rollback", exc_info=True)
+        try:
+            await db_pool.close()
+        except Exception:
+            logger.warning("Failed to close database pool during startup rollback", exc_info=True)
         raise RuntimeError(f"AI Service startup failed: {e}") from e
 
     yield

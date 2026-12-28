@@ -19,6 +19,7 @@ function AcceptInvitationContent() {
   const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
   const { refreshOrganizations, refreshWorkspaces, switchOrganization } = useTenant();
 
+  const tokenId = React.useId();
   const [token, setToken] = useState(initialToken);
   const [submitting, setSubmitting] = useState(false);
   const [acceptedMembership, setAcceptedMembership] = useState<OrganizationMembershipRecord | null>(null);
@@ -121,8 +122,9 @@ function AcceptInvitationContent() {
         ) : (
           <form onSubmit={handleAccept} className="space-y-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Invitation Token</label>
+              <label htmlFor={tokenId} className="text-xs font-medium text-zinc-200">Invitation Token</label>
               <Input
+                id={tokenId}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="Paste invitation token..."

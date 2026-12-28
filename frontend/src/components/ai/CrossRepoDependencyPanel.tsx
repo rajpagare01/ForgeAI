@@ -279,9 +279,9 @@ export function CrossRepoDependencyPanel({
               <div className="space-y-3 text-xs">
                 <div className="grid grid-cols-3 gap-2">
                   <div className="p-2.5 rounded border border-[#1C1C21] bg-[#09090B]">
-                    <div className="text-[10px] text-zinc-500">Distributed Risk</div>
+                    <div className="text-[10px] text-zinc-400">Distributed Risk</div>
                     <div className="font-mono font-semibold text-zinc-100 mt-0.5">
-                      {impact.distributed_risk_level} ({impact.distributed_risk_score.toFixed(1)})
+                      {impact.distributed_risk_level || "UNKNOWN"} ({Number.isFinite(Number(impact.distributed_risk_score)) ? Number(impact.distributed_risk_score).toFixed(1) : "0.0"})
                     </div>
                   </div>
                   <div className="p-2.5 rounded border border-[#1C1C21] bg-[#09090B]">

@@ -107,9 +107,12 @@ public class TestRunEventStreamService {
         }
         for (SseEmitter emitter : emitters) {
             try {
-                emitter.send(SseEmitter.event().name(event.eventType()).data(event));
+                synchronized (emitter) {
+                    emitter.send(SseEmitter.event().name(event.eventType()).data(event));
+                }
             } catch (Exception ex) {
                 removeEmitter(event.testRunId(), emitter);
+                safeCompleteWithError(emitter, ex);
             }
         }
     }
@@ -119,12 +122,23 @@ public class TestRunEventStreamService {
         subscribersByRun.forEach((runId, emitters) -> {
             for (SseEmitter emitter : emitters) {
                 try {
-                    emitter.send(SseEmitter.event().comment("keepalive"));
+                    synchronized (emitter) {
+                        emitter.send(SseEmitter.event().comment("keepalive"));
+                    }
                 } catch (Exception ex) {
                     removeEmitter(runId, emitter);
+                    safeCompleteWithError(emitter, ex);
                 }
             }
         });
+    }
+
+    private void safeCompleteWithError(SseEmitter emitter, Exception ex) {
+        try {
+            emitter.completeWithError(ex);
+        } catch (Exception ignored) {
+            // emitter may already be closed
+        }
     }
 
     private void removeEmitter(UUID runId, SseEmitter emitter) {

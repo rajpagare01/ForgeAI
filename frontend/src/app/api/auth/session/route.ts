@@ -30,13 +30,31 @@ export async function GET(req: NextRequest) {
       return res;
     }
 
-    const tokens = await refreshRes.json().catch(() => ({}));
-    const accessToken: string | null = typeof tokens?.accessToken === "string" ? tokens.accessToken : null;
+    const tokens = (await refreshRes.json().catch(() => ({}))) as {
+      accessToken?: string;
+      refreshToken?: string;
+      expiresIn?: number;
+      tokens?: { accessToken?: string; refreshToken?: string; expiresIn?: number };
+    };
+    const accessToken =
+      typeof tokens?.accessToken === "string"
+        ? tokens.accessToken
+        : typeof tokens?.tokens?.accessToken === "string"
+          ? tokens.tokens.accessToken
+          : null;
+    const rotatedRefresh =
+      typeof tokens?.refreshToken === "string"
+        ? tokens.refreshToken
+        : typeof tokens?.tokens?.refreshToken === "string"
+          ? tokens.tokens.refreshToken
+          : null;
+
     if (!accessToken) {
       return NextResponse.json({ authenticated: false, accessToken: null, user: null }, { status: 200 });
     }
 
     let user: unknown = null;
+    let userFetchStatus: number | null = null;
     try {
       const userRes = await fetch(`${gateway}/api/v1/users/me`, {
         headers: {
@@ -45,27 +63,32 @@ export async function GET(req: NextRequest) {
         },
         cache: "no-store",
       });
+      userFetchStatus = userRes.status;
       if (userRes.ok) {
         user = await userRes.json();
       }
-    } catch {
-      // Non-fatal: client auth provider will retry or clear cleanly
+    } catch (err) {
+      console.warn("[Auth BFF] /users/me lookup failed during session hydration:", err);
     }
 
+    const userRejected = userFetchStatus === 401 || userFetchStatus === 403;
     const res = NextResponse.json(
       {
-        authenticated: Boolean(user),
-        accessToken,
-        expiresIn: tokens?.expiresIn ?? 900,
+        authenticated: Boolean(user) || (!userRejected && Boolean(accessToken)),
+        accessToken: userRejected ? null : accessToken,
+        expiresIn: tokens?.expiresIn ?? tokens?.tokens?.expiresIn ?? 900,
         user,
       },
       { status: 200 }
     );
-    if (typeof tokens?.refreshToken === "string" && tokens.refreshToken.length > 0) {
-      attachRefreshCookie(res, tokens.refreshToken);
+    if (userRejected) {
+      clearRefreshCookie(res);
+    } else if (rotatedRefresh && rotatedRefresh.length > 0) {
+      attachRefreshCookie(res, rotatedRefresh);
     }
     return res;
-  } catch {
+  } catch (err) {
+    console.warn("[Auth BFF] session bootstrap unreachable:", err);
     return NextResponse.json({ authenticated: false, accessToken: null, user: null }, { status: 200 });
   }
 }

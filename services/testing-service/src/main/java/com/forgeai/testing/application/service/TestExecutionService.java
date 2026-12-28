@@ -40,16 +40,21 @@ public class TestExecutionService {
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = buildRestTemplate();
+
+    private static RestTemplate buildRestTemplate() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(10000);
+        return new RestTemplate(factory);
+    }
 
     @Value("${forgeai.testing.runner.webhook-url:}")
     private String runnerWebhookUrl;
 
-    @Value("${forgeai.testing.runner.webhook-secret:forgeai-runner-secret}")
+    @Value("${forgeai.testing.runner.webhook-secret:}")
     private String runnerWebhookSecret;
-
-    @Value("${forgeai.testing.runner.internal-secret:forgeai-dev-internal-secret}")
-    private String internalSecret;
 
     public record TriggerDispatchCommand(
             @NotNull(message = "Repository ID is required")
@@ -114,9 +119,8 @@ public class TestExecutionService {
             String jsonBody = objectMapper.writeValueAsString(payloadMap);
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("X-ForgeAI-Signature-256", "sha256=" + hmacSha256(runnerWebhookSecret, jsonBody));
-            if (internalSecret != null && !internalSecret.isBlank()) {
-                headers.set("X-ForgeAI-Internal", internalSecret);
+            if (runnerWebhookSecret != null && !runnerWebhookSecret.isBlank()) {
+                headers.set("X-ForgeAI-Signature-256", "sha256=" + hmacSha256(runnerWebhookSecret, jsonBody));
             }
             restTemplate.postForEntity(runnerWebhookUrl.trim(), new HttpEntity<>(jsonBody, headers), String.class);
         } catch (Exception ex) {

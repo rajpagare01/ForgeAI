@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import { TenantProvider } from "@/lib/tenant-context";
+import { ToastProvider } from "@/components/ui/toast";
 
 export const metadata: Metadata = {
   title: "ForgeAI - Autonomous Enterprise Engineering Governance",
@@ -18,7 +19,9 @@ export default function RootLayout({
       <body className="min-h-screen bg-[#09090B] text-zinc-100 font-sans antialiased selection:bg-zinc-800 selection:text-zinc-100">
         <AuthProvider>
           <TenantProvider>
-            {children}
+            <ToastProvider>
+              {children}
+            </ToastProvider>
           </TenantProvider>
         </AuthProvider>
       </body>

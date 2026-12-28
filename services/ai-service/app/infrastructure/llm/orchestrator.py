@@ -36,11 +36,12 @@ class FailoverLLMOrchestrator(LLMProvider):
     async def generate_text(
         self, prompt: str, system_instruction: Optional[str] = None, **kwargs
     ) -> ProviderResponse:
-        is_production = settings.ENVIRONMENT == "production"
+        env_lower = (settings.ENVIRONMENT or "").strip().lower()
+        is_production = env_lower in ("prod", "production")
         is_test_mode = (
             not is_production
             and (
-                settings.ENVIRONMENT == "test"
+                env_lower == "test"
                 or settings.ALLOW_TEST_FALLBACK
                 or bool(settings.GEMINI_API_KEY and any(settings.GEMINI_API_KEY.startswith(p) for p in ("mock", "test")))
                 or "pytest" in sys.modules

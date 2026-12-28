@@ -342,25 +342,33 @@ public class GitHubInstallationDiscoveryService {
                     "Authenticated user identity is required to associate a GitHub installation.");
         }
         if ("PERSONAL".equalsIgnoreCase(scope) || "User".equalsIgnoreCase(details.accountType())) {
-                Optional<IdentityServiceClient.UserGitHubProfile> profileOpt = identityServiceClient.getUserGitHubProfile(callerUserId);
-                if (profileOpt.isPresent() && profileOpt.get().connected()) {
-                    IdentityServiceClient.UserGitHubProfile profile = profileOpt.get();
-                    boolean idMatches = profile.githubUserId() != null && profile.githubUserId().equals(details.accountId());
-                    boolean loginMatches = profile.githubLogin() != null && profile.githubLogin().equalsIgnoreCase(details.accountLogin());
-
-                    if (!idMatches && !loginMatches) {
-                        log.warn("[Security] Installation ownership verification failed! Caller GitHub account '{}/{}' != Installation account '{}/{}'",
-                                profile.githubLogin(), profile.githubUserId(), details.accountLogin(), details.accountId());
-                        if (metrics != null) {
-                            metrics.recordInstallationOwnershipRejection();
-                            metrics.recordInstallationFailure();
-                        }
-                        throw new GitHubAccessDeniedException(
-                                "Installation " + installationId + " belongs to GitHub account '" + details.accountLogin() +
-                                        "', which does not match your authenticated GitHub account.");
-                    }
+            Optional<IdentityServiceClient.UserGitHubProfile> profileOpt = identityServiceClient.getUserGitHubProfile(callerUserId);
+            if (profileOpt.isEmpty() || !profileOpt.get().connected()) {
+                log.warn("[Security] Installation ownership verification failed closed: caller {} has no connected GitHub identity or identity-service unreachable", callerUserId);
+                if (metrics != null) {
+                    metrics.recordInstallationOwnershipRejection();
+                    metrics.recordInstallationFailure();
                 }
+                throw new GitHubAccessDeniedException(
+                        "Cannot verify ownership of GitHub installation " + installationId
+                                + ". Please ensure your GitHub account is connected and try again.");
             }
+            IdentityServiceClient.UserGitHubProfile profile = profileOpt.get();
+            boolean idMatches = profile.githubUserId() != null && profile.githubUserId().equals(details.accountId());
+            boolean loginMatches = profile.githubLogin() != null && profile.githubLogin().equalsIgnoreCase(details.accountLogin());
+
+            if (!idMatches && !loginMatches) {
+                log.warn("[Security] Installation ownership verification failed! Caller GitHub account '{}/{}' != Installation account '{}/{}'",
+                        profile.githubLogin(), profile.githubUserId(), details.accountLogin(), details.accountId());
+                if (metrics != null) {
+                    metrics.recordInstallationOwnershipRejection();
+                    metrics.recordInstallationFailure();
+                }
+                throw new GitHubAccessDeniedException(
+                        "Installation " + installationId + " belongs to GitHub account '" + details.accountLogin() +
+                                "', which does not match your authenticated GitHub account.");
+            }
+        }
 
         // 3. Multi-Tenant Collision Check & Cross-User Anti-Hijacking
         Optional<GitHubInstallation> existingClaimOpt = installationRepository.findByInstallationId(installationId);
@@ -385,8 +393,8 @@ public class GitHubInstallationDiscoveryService {
                             "Installation " + installationId + " is already claimed by another user.");
                 }
 
-                // Verify no cross-organization hijack for active installations bound to a different organization
-                if (existing.getOrganizationId() != null && targetOrg != null && !targetOrg.equals(existing.getOrganizationId())) {
+                // Verify no cross-organization or org->personal hijack for active installations
+                if (existing.getOrganizationId() != null && !existing.getOrganizationId().equals(targetOrg)) {
                     log.warn("[Security] Cross-org installation hijack attempt blocked! Existing org={}, Target org={}",
                             existing.getOrganizationId(), targetOrg);
                     if (metrics != null) {

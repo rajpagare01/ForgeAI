@@ -452,11 +452,12 @@ class AsyncpgGraphEdgeRepository(GraphEdgeRepository):
 
     async def get_by_repository(self, org_id: UUID, repo_id: UUID) -> List[GraphEdge]:
         query = """
-            SELECT id, organization_id, workspace_id, repository_id, source_symbol,
+            SELECT id, organization_id, repository_id, source_symbol,
                    target_symbol, edge_type, valid_at_sha, is_current, created_at
             FROM graph_edges
             WHERE organization_id = $1 AND repository_id = $2 AND is_current = TRUE
-            ORDER BY created_at DESC;
+            ORDER BY created_at DESC
+            LIMIT 5000;
         """
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(query, org_id, repo_id)
@@ -464,7 +465,6 @@ class AsyncpgGraphEdgeRepository(GraphEdgeRepository):
             GraphEdge(
                 id=r["id"],
                 organization_id=r["organization_id"],
-                workspace_id=r["workspace_id"],
                 repository_id=r["repository_id"],
                 source_symbol=r["source_symbol"],
                 target_symbol=r["target_symbol"],
@@ -1065,13 +1065,21 @@ class AsyncpgIndexJobRepository(IndexJobRepository):
                 await conn.execute(query, job_id, status, last_error)
 
     async def recover_stale_jobs(self) -> int:
-        query = """
+        fail_query = """
+            UPDATE ai_indexing_jobs
+            SET status = 'FAILED',
+                last_error = COALESCE(last_error, 'Exceeded maximum retry attempts after worker recovery'),
+                updated_at = NOW()
+            WHERE status = 'PROCESSING' AND attempt_count >= max_attempts;
+        """
+        requeue_query = """
             UPDATE ai_indexing_jobs
             SET status = 'QUEUED', updated_at = NOW()
-            WHERE status = 'PROCESSING';
+            WHERE status = 'PROCESSING' AND attempt_count < max_attempts;
         """
         async with self.pool.acquire() as conn:
-            result = await conn.execute(query)
+            await conn.execute(fail_query)
+            result = await conn.execute(requeue_query)
             try:
                 return int(result.split()[-1])
             except Exception:
@@ -1492,7 +1500,7 @@ class AsyncpgSecurityAssessmentRepository(SecurityAssessmentRepository):
         self, org_id: UUID, repo_id: UUID, pr_number: int
     ) -> Optional[SecurityAssessment]:
         assessment_query = """
-            SELECT security_status, evidence_status, security_risk_score,
+            SELECT analysis_id, security_status, evidence_status, security_risk_score,
                    critical_count, high_count, medium_count, low_count, summary, metadata
             FROM security_assessments
             WHERE organization_id = $1 AND repository_id = $2 AND pr_number = $3
@@ -1505,13 +1513,14 @@ class AsyncpgSecurityAssessmentRepository(SecurityAssessmentRepository):
                    remediation, is_blocker, metadata, created_at
             FROM security_findings
             WHERE organization_id = $1 AND repository_id = $2 AND pr_number = $3
+              AND analysis_id = $4
             ORDER BY created_at DESC;
         """
         async with self.pool.acquire() as conn:
             a_row = await conn.fetchrow(assessment_query, org_id, repo_id, pr_number)
             if not a_row:
                 return None
-            f_rows = await conn.fetch(findings_query, org_id, repo_id, pr_number)
+            f_rows = await conn.fetch(findings_query, org_id, repo_id, pr_number, a_row["analysis_id"])
 
         findings = [
             SecurityFinding(
@@ -1705,7 +1714,7 @@ class AsyncpgReliabilityAssessmentRepository(ReliabilityAssessmentRepository):
         self, org_id: UUID, repo_id: UUID, pr_number: int
     ) -> Optional[ReliabilityAssessment]:
         assessment_query = """
-            SELECT reliability_status, evidence_status, reliability_risk_score,
+            SELECT analysis_id, reliability_status, evidence_status, reliability_risk_score,
                    critical_count, high_count, medium_count, low_count, summary, metadata
             FROM reliability_assessments
             WHERE organization_id = $1 AND repository_id = $2 AND pr_number = $3
@@ -1718,13 +1727,14 @@ class AsyncpgReliabilityAssessmentRepository(ReliabilityAssessmentRepository):
                    remediation, is_blocker, metadata, created_at
             FROM reliability_findings
             WHERE organization_id = $1 AND repository_id = $2 AND pr_number = $3
+              AND analysis_id = $4
             ORDER BY created_at DESC;
         """
         async with self.pool.acquire() as conn:
             a_row = await conn.fetchrow(assessment_query, org_id, repo_id, pr_number)
             if not a_row:
                 return None
-            f_rows = await conn.fetch(findings_query, org_id, repo_id, pr_number)
+            f_rows = await conn.fetch(findings_query, org_id, repo_id, pr_number, a_row["analysis_id"])
 
         findings = [
             ReliabilityFinding(

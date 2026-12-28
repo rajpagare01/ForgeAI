@@ -197,9 +197,11 @@ public class OutboxPublisherRelay {
                 projectMetrics.recordOutboxSuccess(latency);
             }
             if (structuredLogger != null) {
+                Map<String, Object> logMeta = new java.util.HashMap<>();
+                logMeta.put("eventId", eventEntity.getId() != null ? eventEntity.getId().toString() : "unknown");
+                logMeta.put("eventType", eventEntity.getEventType() != null ? eventEntity.getEventType() : "UNKNOWN");
                 structuredLogger.logEvent("INFO", "outbox.event.published", "publishSingleEvent", "SUCCESS",
-                        latency, null, "Published outbox event id=" + eventEntity.getId(),
-                        Map.of("eventId", eventEntity.getId().toString(), "eventType", eventEntity.getEventType()));
+                        latency, null, "Published outbox event id=" + eventEntity.getId(), logMeta);
             }
 
             log.debug("Successfully published outbox event: id={}, type={}",
@@ -207,10 +209,11 @@ public class OutboxPublisherRelay {
         } catch (Exception ex) {
             long latency = System.currentTimeMillis() - start;
             int currentAttempts = eventEntity.getAttemptCount() + 1;
+            int effectiveMax = eventEntity.getMaxAttempts() > 0 ? eventEntity.getMaxAttempts() : maxAttempts;
             eventEntity.setAttemptCount(currentAttempts);
             eventEntity.setLastError(ex.getMessage());
 
-            if (currentAttempts >= maxAttempts) {
+            if (currentAttempts >= effectiveMax) {
                 eventEntity.setStatus("DEAD_LETTER");
                 eventEntity.setDeadLetterAt(Instant.now());
                 eventEntity.setNextRetryAt(null);

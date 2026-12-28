@@ -48,18 +48,46 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
   const [loadingTaskTrace, setLoadingTaskTrace] = useState<boolean>(false);
   const [taskTraceError, setTaskTraceError] = useState<string | null>(null);
 
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const taskTraceSeqRef = React.useRef(0);
+
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    const seq = ++taskTraceSeqRef.current;
     if (isOpen && node?.task?.id) {
       setLoadingTaskTrace(true);
       setTaskTraceError(null);
       apiClient.getTaskTraceability<TaskTraceabilityResponse>(node.task.id)
         .then((data) => {
-          setTaskTrace(data);
-          setLoadingTaskTrace(false);
+          if (seq === taskTraceSeqRef.current) {
+            setTaskTrace(data);
+            setLoadingTaskTrace(false);
+          }
         })
         .catch((err) => {
-          setTaskTraceError(err.message || "Failed to fetch task traceability");
-          setLoadingTaskTrace(false);
+          if (seq === taskTraceSeqRef.current) {
+            setTaskTraceError(err?.message || "Failed to fetch task traceability");
+            setLoadingTaskTrace(false);
+          }
         });
     } else {
       setTaskTrace(null);
@@ -72,12 +100,17 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
 
   const hasPr = node.sourceControl.prNumber > 0;
   const hasTests = node.verification.totalTests > 0;
-  const hasCommit = node.sourceControl.commitSha && node.sourceControl.commitSha !== "N/A";
+  const hasCommit = Boolean(node.sourceControl.commitSha && node.sourceControl.commitSha !== "N/A");
 
-  const handleCopyTrace = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedTrace(true);
-    setTimeout(() => setCopiedTrace(false), 2000);
+  const handleCopyTrace = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTrace(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedTrace(false), 2000);
+    } catch (err) {
+      console.warn("Clipboard write failed:", err);
+    }
   };
 
   const verificationConsoleLog = hasTests
@@ -90,15 +123,16 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
     : "No test execution runs or JUnit results registered for this requirement spine.";
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true" aria-label={`Traceability details for ${node.requirement.key}`}>
       {/* Backdrop */}
       <div
+        aria-hidden="true"
         className="fixed inset-0 bg-black/80 backdrop-blur-xs transition-opacity"
         onClick={onClose}
       />
 
       {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 flex max-w-full pl-10">
+      <div className="fixed inset-y-0 right-0 flex max-w-full sm:pl-10">
         <div className="relative w-screen max-w-2xl bg-[#0E0E11] border-l border-[#1C1C21] shadow-2xl flex flex-col">
           {/* Header */}
           <div className="p-4 border-b border-[#1C1C21] bg-[#09090B]">
@@ -128,8 +162,9 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label="Close traceability inspector"
                 onClick={onClose}
-                className="h-7 w-7 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                className="h-7 w-7 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800"
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -336,22 +371,22 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
                       {node.verification.passedTests}
                     </div>
                   </div>
-                    <div className="p-3 rounded-lg border border-[#1C1C21] bg-[#141418] text-center">
-                      <div className="text-xs text-zinc-400">Failures / Errors</div>
-                      <div
-                        className={`text-lg font-bold font-mono mt-0.5 ${node.verification.totalTests - node.verification.passedTests > 0
-                          ? "text-rose-400"
-                          : "text-zinc-400"
-                          }`}
-                      >
-                        {node.verification.totalTests - node.verification.passedTests}
-                      </div>
+                  <div className="p-3 rounded-lg border border-[#1C1C21] bg-[#141418] text-center">
+                    <div className="text-xs text-zinc-400">Failures / Errors</div>
+                    <div
+                      className={`text-lg font-bold font-mono mt-0.5 ${node.verification.totalTests - node.verification.passedTests > 0
+                        ? "text-rose-400"
+                        : "text-zinc-400"
+                        }`}
+                    >
+                      {node.verification.totalTests - node.verification.passedTests}
                     </div>
                   </div>
-
-                  <RequirementTestsPanel requirementKey={node.requirement.key} defaultExpanded />
                 </div>
-              )}
+
+                <RequirementTestsPanel requirementKey={node.requirement.key} defaultExpanded />
+              </div>
+            )}
 
             {/* Tab 3: PR & Commit Lineage */}
             {activeTab === "git" && (
@@ -575,7 +610,7 @@ export const TraceabilityInspectionSheet: React.FC<TraceabilityInspectionSheetPr
                           <div className="space-y-1">
                             {taskTrace.commits.slice(0, 3).map((c, i) => (
                               <div key={i} className="text-[11px] font-mono text-zinc-300 truncate">
-                                {c.commitSha.substring(0, 8)} - {c.message}
+                                {(c.commitSha || "unknown").substring(0, 8)} - {c.message}
                               </div>
                             ))}
                           </div>

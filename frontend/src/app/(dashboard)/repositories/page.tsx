@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { InstallationSyncDrawer } from "@/components/repositories/InstallationSyncDrawer";
 import { RepoFilePreviewDrawer } from "@/components/repositories/RepoFilePreviewDrawer";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 const GitHubIcon: React.FC<{ className?: string }> = ({ className = "h-4 w-4" }) => (
   <svg className={`${className} fill-current`} viewBox="0 0 24 24">
@@ -120,6 +121,7 @@ export default function RepositoriesPage() {
   const [previewRepo, setPreviewRepo] = useState<Repository | null>(null);
   const [syncingCommitsRepoId, setSyncingCommitsRepoId] = useState<string | null>(null);
   const [syncingPrsRepoId, setSyncingPrsRepoId] = useState<string | null>(null);
+  const [pendingDisconnectRepo, setPendingDisconnectRepo] = useState<{ id: string; fullName: string } | null>(null);
 
   const workspaceDisplayName = isPersonalWorkspace
     ? "Personal Workspace"
@@ -394,9 +396,12 @@ export default function RepositoriesPage() {
     }
   };
 
+  const openConnectSeqRef = useRef(0);
+
   // Open multi-select repository import dialog (reuses already discovered repos when present)
   const handleOpenConnectModal = async (forceReloadAvailable: unknown = false) => {
     const shouldReloadAvailable = forceReloadAvailable === true;
+    const seq = ++openConnectSeqRef.current;
     setShowConnectModal(true);
     setSelectedRepoNames([]);
     setError(null);
@@ -407,12 +412,19 @@ export default function RepositoriesPage() {
         const repos = await apiClient.get<AvailableRepository[]>(
           `/api/v1/repositories/available?workspaceId=${activeWorkspace.id}`
         );
-        setAvailableRepos(Array.isArray(repos) ? repos : []);
-      } catch (e: any) {
-        console.warn("Failed to fetch available repositories from GitHub:", e);
-        setAvailableRepos([]);
+        if (seq === openConnectSeqRef.current) {
+          setAvailableRepos(Array.isArray(repos) ? repos : []);
+        }
+      } catch (e: unknown) {
+        if (seq === openConnectSeqRef.current) {
+          console.warn("Failed to fetch available repositories from GitHub:", e);
+          setAvailableRepos([]);
+          setError(formatUserError(e, "Failed to discover available GitHub repositories."));
+        }
       } finally {
-        setIsLoadingAvailable(false);
+        if (seq === openConnectSeqRef.current) {
+          setIsLoadingAvailable(false);
+        }
       }
     }
   };
@@ -519,6 +531,7 @@ export default function RepositoriesPage() {
       workspaceCache.invalidateScope({ workspaceId: activeWorkspace.id });
       await fetchData({ preserveAlerts: true, forceRefresh: true });
       setSuccess(`Repository '${fullName}' disconnected successfully.`);
+      setPendingDisconnectRepo(null);
     } catch (err: any) {
       console.error("Disconnect repository failed:", err);
       setError(formatUserError(err, `Failed to disconnect repository '${fullName}'.`));
@@ -1037,10 +1050,10 @@ export default function RepositoriesPage() {
                       <Badge
                         variant="outline"
                         className={`font-mono text-[10px] ${visibility.state === "PRIVATE"
-                            ? "border-amber-900 text-amber-400 bg-amber-950/20"
-                            : visibility.state === "PUBLIC"
-                              ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
-                              : "border-[#26262C] text-zinc-400 bg-[#141418]"
+                          ? "border-amber-900 text-amber-400 bg-amber-950/20"
+                          : visibility.state === "PUBLIC"
+                            ? "border-emerald-900 text-emerald-400 bg-emerald-950/20"
+                            : "border-[#26262C] text-zinc-400 bg-[#141418]"
                           }`}
                       >
                         {visibility.label}
@@ -1074,7 +1087,8 @@ export default function RepositoriesPage() {
                           size="sm"
                           onClick={() => void handleSyncCommits(repo)}
                           disabled={syncingCommitsRepoId === repo.id}
-                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          aria-label={`Sync commits for ${repo.fullName}`}
+                          className="text-zinc-300 hover:text-white hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
                           title="Sync repository commits"
                         >
                           <GitCommit className={`h-3 w-3 ${syncingCommitsRepoId === repo.id ? "animate-pulse" : ""}`} />
@@ -1085,7 +1099,8 @@ export default function RepositoriesPage() {
                           size="sm"
                           onClick={() => void handleSyncPullRequests(repo)}
                           disabled={syncingPrsRepoId === repo.id}
-                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          aria-label={`Sync pull requests for ${repo.fullName}`}
+                          className="text-zinc-300 hover:text-white hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
                           title="Sync pull requests"
                         >
                           <GitPullRequest className={`h-3 w-3 ${syncingPrsRepoId === repo.id ? "animate-pulse" : ""}`} />
@@ -1095,7 +1110,8 @@ export default function RepositoriesPage() {
                           variant="ghost"
                           size="sm"
                           onClick={() => setPreviewRepo(repo)}
-                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          aria-label={`Preview files for ${repo.fullName}`}
+                          className="text-zinc-300 hover:text-white hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
                           title="Preview repository file contents"
                         >
                           <FileCode className="h-3 w-3" />
@@ -1106,7 +1122,8 @@ export default function RepositoriesPage() {
                           size="sm"
                           onClick={() => handleSyncRepository(repo.id, repo.fullName)}
                           disabled={syncingRepoId === repo.id || disconnectingRepoId === repo.id}
-                          className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
+                          aria-label={`Re-sync ${repo.fullName}`}
+                          className="text-zinc-300 hover:text-white hover:bg-zinc-800 text-xs gap-1 h-7 px-2"
                           title="Re-synchronize repository commits, pull requests, and webhooks"
                         >
                           <RefreshCw className={`h-3 w-3 ${syncingRepoId === repo.id ? "animate-spin" : ""}`} />
@@ -1115,9 +1132,10 @@ export default function RepositoriesPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleDisconnectRepository(repo.id, repo.fullName)}
+                          onClick={() => setPendingDisconnectRepo({ id: repo.id, fullName: repo.fullName })}
                           disabled={disconnectingRepoId === repo.id || syncingRepoId === repo.id}
-                          className="text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20 text-xs gap-1 h-7 px-2"
+                          aria-label={`Disconnect ${repo.fullName}`}
+                          className="text-zinc-300 hover:text-rose-300 hover:bg-rose-950/30 text-xs gap-1 h-7 px-2"
                           title="Disconnect repository from workspace"
                         >
                           {disconnectingRepoId === repo.id ? (
@@ -1205,10 +1223,10 @@ export default function RepositoriesPage() {
                         <Badge
                           variant="outline"
                           className={`font-mono text-[9px] ${availVisibility.state === "PRIVATE"
-                              ? "text-amber-400 border-amber-900 bg-amber-950/20"
-                              : availVisibility.state === "PUBLIC"
-                                ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                                : "text-zinc-400 border-[#26262C]"
+                            ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                            : availVisibility.state === "PUBLIC"
+                              ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                              : "text-zinc-400 border-[#26262C]"
                             }`}
                         >
                           {availVisibility.label}
@@ -1241,7 +1259,7 @@ export default function RepositoriesPage() {
                           size="sm"
                           onClick={() => {
                             const match = repositories.find((r) => r.fullName.toLowerCase() === repo.fullName.toLowerCase());
-                            if (match) handleDisconnectRepository(match.id, match.fullName);
+                            if (match) setPendingDisconnectRepo({ id: match.id, fullName: match.fullName });
                           }}
                           disabled={disconnectingRepoId !== null}
                           className="text-[11px] h-6 px-2 text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20"
@@ -1355,12 +1373,22 @@ export default function RepositoriesPage() {
                   return (
                     <div
                       key={repo.id}
+                      role="checkbox"
+                      aria-checked={!isConnected && isChecked}
+                      aria-disabled={isConnected}
+                      tabIndex={isConnected ? -1 : 0}
                       onClick={() => !isConnected && toggleRepoSelection(repo.fullName)}
-                      className={`flex items-center justify-between p-2 rounded-md border transition-all ${isConnected
-                          ? "border-transparent bg-[#141418]/50"
-                          : isChecked
-                            ? "border-zinc-500 bg-[#141418] cursor-pointer"
-                            : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C] cursor-pointer"
+                      onKeyDown={(e) => {
+                        if (!isConnected && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          toggleRepoSelection(repo.fullName);
+                        }
+                      }}
+                      className={`flex items-center justify-between p-2 rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${isConnected
+                        ? "border-transparent bg-[#141418]/50"
+                        : isChecked
+                          ? "border-zinc-500 bg-[#141418] cursor-pointer"
+                          : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#26262C] cursor-pointer"
                         }`}
                     >
                       <div className="flex items-center gap-2">
@@ -1379,10 +1407,10 @@ export default function RepositoriesPage() {
                             <Badge
                               variant="outline"
                               className={`font-mono text-[9px] py-0 px-1.5 ${modalVisibility.state === "PRIVATE"
-                                  ? "text-amber-400 border-amber-900 bg-amber-950/20"
-                                  : modalVisibility.state === "PUBLIC"
-                                    ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                                    : "text-zinc-400 border-[#26262C]"
+                                ? "text-amber-400 border-amber-900 bg-amber-950/20"
+                                : modalVisibility.state === "PUBLIC"
+                                  ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                                  : "text-zinc-400 border-[#26262C]"
                                 }`}
                             >
                               {modalVisibility.label}
@@ -1406,7 +1434,7 @@ export default function RepositoriesPage() {
                             onClick={(e) => {
                               e.stopPropagation();
                               const match = repositories.find((r) => r.fullName.toLowerCase() === repo.fullName.toLowerCase());
-                              if (match) handleDisconnectRepository(match.id, match.fullName);
+                              if (match) setPendingDisconnectRepo({ id: match.id, fullName: match.fullName });
                             }}
                             disabled={disconnectingRepoId !== null}
                             className="text-[10px] h-6 px-1.5 text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20"
@@ -1504,6 +1532,26 @@ export default function RepositoriesPage() {
         repository={previewRepo}
         workspaceId={activeWorkspace?.id || ""}
         onClose={() => setPreviewRepo(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDisconnectRepo)}
+        onOpenChange={(open) => {
+          if (!open && !disconnectingRepoId) setPendingDisconnectRepo(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDisconnectRepo) return;
+          await handleDisconnectRepository(pendingDisconnectRepo.id, pendingDisconnectRepo.fullName);
+        }}
+        title="Disconnect repository?"
+        description={
+          pendingDisconnectRepo
+            ? `Disconnect "${pendingDisconnectRepo.fullName}" from ${workspaceDisplayName}? Existing synced history and traceability links will be removed from this workspace view, though your GitHub repository will not be affected.`
+            : ""
+        }
+        confirmLabel="Disconnect repository"
+        variant="destructive"
+        isPending={Boolean(disconnectingRepoId)}
       />
     </div>
   );

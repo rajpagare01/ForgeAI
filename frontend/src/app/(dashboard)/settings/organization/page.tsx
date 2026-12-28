@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTenant } from "@/lib/tenant-context";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient, formatUserError } from "@/lib/api-client";
@@ -41,6 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 type OrgTab = "members" | "invitations" | "teams" | "roles" | "danger";
 
@@ -126,6 +127,10 @@ export default function OrganizationSettingsPage() {
   const [isTransferring, setIsTransferring] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [pendingRevokeInvite, setPendingRevokeInvite] = useState<{ id: string; email: string } | null>(null);
+  const [isRevokingInvite, setIsRevokingInvite] = useState(false);
+  const [pendingDeleteTeam, setPendingDeleteTeam] = useState<{ id: string; name: string } | null>(null);
+  const [isDeletingTeam, setIsDeletingTeam] = useState(false);
 
   const showToast = (msg: string) => {
     setNotice(msg);
@@ -141,8 +146,27 @@ export default function OrganizationSettingsPage() {
   const isOwner = myRoleUpper === "OWNER";
   const isAdminOrOwner = isOwner || myRoleUpper === "ADMIN";
 
+  const orgLoadSeqRef = useRef(0);
+  const teamLoadSeqRef = useRef(0);
+
+  // Immediately clear org-scoped state when switching organizations
+  useEffect(() => {
+    orgLoadSeqRef.current += 1;
+    teamLoadSeqRef.current += 1;
+    setMembers([]);
+    setMyMembership(null);
+    setInvitations([]);
+    setTeams([]);
+    setSelectedTeamId("");
+    setSelectedTeamDetail(null);
+    setTeamMembers([]);
+    setRoles([]);
+    setError(null);
+  }, [orgId]);
+
   const loadOrgData = useCallback(async () => {
     if (!orgId) return;
+    const seq = ++orgLoadSeqRef.current;
     setIsLoading(true);
     setError(null);
 
@@ -154,8 +178,13 @@ export default function OrganizationSettingsPage() {
       apiClient.listOrganizationRoles<RoleRecord[]>(orgId),
     ]);
 
+    if (seq !== orgLoadSeqRef.current) return;
+
+    const failedFeeds: string[] = [];
     if (membersRes.status === "fulfilled" && Array.isArray(membersRes.value)) {
       setMembers(membersRes.value);
+    } else {
+      failedFeeds.push("members");
     }
     if (meRes.status === "fulfilled" && meRes.value) {
       setMyMembership(meRes.value);
@@ -164,6 +193,7 @@ export default function OrganizationSettingsPage() {
       setInvitations(invitesRes.value);
     } else {
       setInvitations([]);
+      failedFeeds.push("invitations");
     }
     if (teamsRes.status === "fulfilled" && Array.isArray(teamsRes.value)) {
       setTeams(teamsRes.value);
@@ -173,6 +203,7 @@ export default function OrganizationSettingsPage() {
     } else {
       setTeams([]);
       setSelectedTeamId("");
+      failedFeeds.push("teams");
     }
     if (rolesRes.status === "fulfilled" && Array.isArray(rolesRes.value)) {
       setRoles(rolesRes.value);
@@ -182,6 +213,12 @@ export default function OrganizationSettingsPage() {
         setInviteRoleId((prev) => prev || assignableDefault.id);
         setTeamAddRoleId((prev) => prev || assignableDefault.id);
       }
+    } else {
+      failedFeeds.push("roles");
+    }
+
+    if (failedFeeds.length > 0) {
+      setError(`Unable to load organization ${failedFeeds.join(", ")}. Please retry.`);
     }
 
     setIsLoading(false);
@@ -200,20 +237,26 @@ export default function OrganizationSettingsPage() {
         setTeamMembers([]);
         return;
       }
+      const seq = ++teamLoadSeqRef.current;
       setIsLoadingTeam(true);
       try {
         const [teamInfo, memberList] = await Promise.all([
           apiClient.getOrganizationTeam<Team>(orgId, teamId),
           apiClient.listTeamMembers<TeamMembershipRecord[]>(orgId, teamId),
         ]);
+        if (seq !== teamLoadSeqRef.current) return;
         setSelectedTeamDetail(teamInfo);
         setEditTeamName(teamInfo.name || "");
         setEditTeamDesc(teamInfo.description || "");
         setTeamMembers(Array.isArray(memberList) ? memberList : []);
       } catch (err) {
-        setError(formatUserError(err, "Failed to inspect selected team."));
+        if (seq === teamLoadSeqRef.current) {
+          setError(formatUserError(err, "Failed to inspect selected team."));
+        }
       } finally {
-        setIsLoadingTeam(false);
+        if (seq === teamLoadSeqRef.current) {
+          setIsLoadingTeam(false);
+        }
       }
     },
     [orgId]
@@ -324,12 +367,16 @@ export default function OrganizationSettingsPage() {
   const handleRevokeInvitation = async (invitationId: string) => {
     if (!orgId) return;
     setError(null);
+    setIsRevokingInvite(true);
     try {
       await apiClient.revokeOrganizationInvitation(orgId, invitationId);
+      setPendingRevokeInvite(null);
       showToast("Invitation revoked.");
       await loadOrgData();
     } catch (err) {
       setError(formatUserError(err, "Failed to revoke invitation."));
+    } finally {
+      setIsRevokingInvite(false);
     }
   };
 
@@ -376,13 +423,17 @@ export default function OrganizationSettingsPage() {
   const handleDeleteTeam = async (teamId: string) => {
     if (!orgId) return;
     setError(null);
+    setIsDeletingTeam(true);
     try {
       await apiClient.deleteOrganizationTeam(orgId, teamId);
+      setPendingDeleteTeam(null);
       showToast("Team deleted.");
       if (selectedTeamId === teamId) setSelectedTeamId("");
       await loadOrgData();
     } catch (err) {
       setError(formatUserError(err, "Failed to delete team."));
+    } finally {
+      setIsDeletingTeam(false);
     }
   };
 
@@ -851,8 +902,11 @@ export default function OrganizationSettingsPage() {
                             {inv.status}
                           </Badge>
                         </div>
-                        <div className="text-[11px] font-mono text-zinc-500">
-                          Expires {new Date(inv.expiresAt).toLocaleString()}
+                        <div className="text-[11px] font-mono text-zinc-400">
+                          Expires{" "}
+                          {inv.expiresAt && Number.isFinite(Date.parse(inv.expiresAt))
+                            ? new Date(inv.expiresAt).toLocaleString()
+                            : "Unknown"}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -860,7 +914,7 @@ export default function OrganizationSettingsPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => void handleRevokeInvitation(inv.id)}
+                            onClick={() => setPendingRevokeInvite({ id: inv.id, email: inv.email })}
                             className="h-7 text-xs border-rose-900/60 text-rose-300 hover:bg-rose-950/30"
                           >
                             Revoke
@@ -921,25 +975,27 @@ export default function OrganizationSettingsPage() {
                   {teams.map((t) => (
                     <div
                       key={t.id}
-                      className={`flex items-center justify-between p-2.5 rounded-md border cursor-pointer transition-colors ${
+                      className={`flex items-center justify-between gap-2 rounded-md border transition-colors ${
                         selectedTeamId === t.id
                           ? "border-zinc-500 bg-[#141418]"
                           : "border-[#1C1C21] bg-[#09090B] hover:border-[#26262C]"
                       }`}
-                      onClick={() => setSelectedTeamId(t.id)}
                     >
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTeamId(t.id)}
+                        className="flex-1 min-w-0 p-2.5 text-left rounded-l-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer"
+                      >
                         <div className="text-xs font-semibold text-zinc-100 truncate">{t.name}</div>
-                        <div className="text-[11px] text-zinc-500 truncate">{t.description || "No description"}</div>
-                      </div>
+                        <div className="text-[11px] text-zinc-400 truncate">{t.description || "No description"}</div>
+                      </button>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteTeam(t.id);
-                        }}
-                        className="h-7 px-2 text-zinc-500 hover:text-rose-400"
+                        onClick={() => setPendingDeleteTeam({ id: t.id, name: t.name })}
+                        className="h-7 px-2 mr-1.5 text-zinc-400 hover:text-rose-300 shrink-0"
+                        aria-label={`Delete team ${t.name}`}
                         title="Delete team"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1383,6 +1439,46 @@ export default function OrganizationSettingsPage() {
           </Button>
         </DialogFooter>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeInvite)}
+        onOpenChange={(open) => {
+          if (!open && !isRevokingInvite) setPendingRevokeInvite(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingRevokeInvite) return;
+          await handleRevokeInvitation(pendingRevokeInvite.id);
+        }}
+        title="Revoke invitation?"
+        description={
+          pendingRevokeInvite
+            ? `Revoke the pending invitation for ${pendingRevokeInvite.email}? The invite link will stop working immediately.`
+            : ""
+        }
+        confirmLabel="Revoke invitation"
+        variant="destructive"
+        isPending={isRevokingInvite}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteTeam)}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingTeam) setPendingDeleteTeam(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDeleteTeam) return;
+          await handleDeleteTeam(pendingDeleteTeam.id);
+        }}
+        title="Delete team?"
+        description={
+          pendingDeleteTeam
+            ? `Delete team "${pendingDeleteTeam.name}"? Team membership assignments will be removed, though organization members will remain in the organization.`
+            : ""
+        }
+        confirmLabel="Delete team"
+        variant="destructive"
+        isPending={isDeletingTeam}
+      />
     </div>
   );
 }

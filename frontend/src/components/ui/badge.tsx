@@ -3,30 +3,20 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-mono font-medium leading-none border transition-colors focus:outline-none",
+  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-mono font-medium leading-none border transition-colors",
   {
     variants: {
       variant: {
-        default:
-          "border-[#26262C] bg-[#141418] text-zinc-300",
-        secondary:
-          "border-[#1C1C21] bg-[#0E0E11] text-zinc-400",
-        success:
-          "border-emerald-500/25 bg-emerald-950/20 text-emerald-400",
-        warning:
-          "border-amber-500/25 bg-amber-950/20 text-amber-400",
-        destructive:
-          "border-rose-500/25 bg-rose-950/20 text-rose-400",
-        violet:
-          "border-violet-500/25 bg-violet-950/20 text-violet-400",
-        outline:
-          "border-[#26262C] bg-transparent text-zinc-400",
-        riskLow:
-          "border-emerald-500/25 bg-emerald-950/20 text-emerald-400",
-        riskMedium:
-          "border-amber-500/25 bg-amber-950/20 text-amber-300",
-        riskHigh:
-          "border-rose-500/30 bg-rose-950/30 text-rose-300 font-semibold",
+        default: "border-[#2a2a32] bg-[#141418] text-zinc-200",
+        secondary: "border-[#22222a] bg-[#101014] text-zinc-300",
+        success: "border-emerald-500/35 bg-emerald-950/35 text-emerald-300",
+        warning: "border-amber-500/35 bg-amber-950/35 text-amber-200",
+        destructive: "border-rose-500/35 bg-rose-950/35 text-rose-200",
+        violet: "border-violet-500/35 bg-violet-950/35 text-violet-200",
+        outline: "border-[#2c2c35] bg-transparent text-zinc-300",
+        riskLow: "border-emerald-500/35 bg-emerald-950/35 text-emerald-300",
+        riskMedium: "border-amber-500/35 bg-amber-950/35 text-amber-200",
+        riskHigh: "border-rose-500/40 bg-rose-950/40 text-rose-200 font-semibold",
       },
     },
     defaultVariants: {
@@ -36,13 +26,11 @@ const badgeVariants = cva(
 );
 
 export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-  VariantProps<typeof badgeVariants> { }
+  extends React.HTMLAttributes<HTMLSpanElement>,
+    VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
-  );
+  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export { Badge, badgeVariants };

@@ -44,7 +44,7 @@ spring:
         - id: project-operations
           uri: ${PROJECT_SERVICE_URI:http://localhost:8085}
           predicates:
-            - Path=/api/v1/operations/circuit-breakers,/api/v1/operations/traceability/**,/api/v1/operations/audit-explorer/**
+            - Path=/api/v1/operations/circuit-breakers,/api/v1/operations/traceability/**,/api/v1/operations/audit-explorer/**,/api/v1/operations/audit-events
           filters:
             - name: RequestRateLimiter
               args:

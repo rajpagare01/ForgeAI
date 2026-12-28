@@ -201,13 +201,13 @@ public class OutboxPublisherRelay {
             }
 
             if (structuredLogger != null) {
+                Map<String, Object> logMeta = new java.util.HashMap<>();
+                logMeta.put("eventId", entity.getId() != null ? entity.getId().toString() : "unknown");
+                logMeta.put("eventType", entity.getEventType() != null ? entity.getEventType() : "UNKNOWN");
+                logMeta.put("aggregateType", entity.getAggregateType() != null ? entity.getAggregateType() : "UNKNOWN");
+                logMeta.put("aggregateId", entity.getAggregateId() != null ? entity.getAggregateId() : "unknown");
                 structuredLogger.logEvent("INFO", "outbox.event.published", "publish", "SUCCESS", latency, null,
-                        "Published identity outbox event " + entity.getId(),
-                        Map.of(
-                                "eventId", entity.getId().toString(),
-                                "eventType", entity.getEventType(),
-                                "aggregateType", entity.getAggregateType(),
-                                "aggregateId", entity.getAggregateId()));
+                        "Published identity outbox event " + entity.getId(), logMeta);
             }
 
             log.debug("Outbox event successfully published: id={}, type={}", entity.getId(), entity.getEventType());

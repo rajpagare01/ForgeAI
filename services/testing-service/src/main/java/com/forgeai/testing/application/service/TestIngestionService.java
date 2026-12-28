@@ -56,11 +56,11 @@ public class TestIngestionService {
 
     @Transactional
     public int ingestBatch(UUID workspaceId, UUID organizationId, String scope, UUID runId, List<RecordTestResultItem> items) {
-        UUID effectiveWsId = workspaceId != null ? workspaceId : organizationId;
+        UUID effectiveWsId = organizationId != null ? organizationId : workspaceId;
         if (effectiveWsId == null) {
             throw new IllegalArgumentException("Workspace ID or Organization ID must be provided via tenant context");
         }
-        String effectiveScope = scope != null ? scope : (organizationId != null ? "ORGANIZATION" : "PERSONAL");
+        String effectiveScope = organizationId != null ? "ORGANIZATION" : (scope != null ? scope : "PERSONAL");
 
         if (items == null || items.isEmpty()) {
             return 0;

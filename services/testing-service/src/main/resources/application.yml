@@ -86,8 +86,8 @@ forgeai:
       cron: "0 15 2 * * *"
     runner:
       webhook-url: ${FORGEAI_TEST_RUNNER_URL:}
-      webhook-secret: ${FORGEAI_TEST_RUNNER_SECRET:forgeai-runner-secret}
-      internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
+      webhook-secret: ${FORGEAI_TEST_RUNNER_SECRET:}
+      internal-secret: ${FORGEAI_INTERNAL_SECRET:}
   security:
     enforce-internal-marker: ${ENFORCE_INTERNAL_MARKER:true}
     internal-secret: ${FORGEAI_INTERNAL_SECRET:}
@@ -99,3 +99,6 @@ spring:
 forgeai:
   security:
     internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}
+  testing:
+    runner:
+      internal-secret: ${FORGEAI_INTERNAL_SECRET:forgeai-dev-internal-secret}

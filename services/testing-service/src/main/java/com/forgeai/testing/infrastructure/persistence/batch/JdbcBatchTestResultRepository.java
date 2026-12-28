@@ -48,8 +48,8 @@ public class JdbcBatchTestResultRepository {
                 (ps, r) -> {
                     ps.setObject(1, r.getId());
                     ps.setObject(2, r.getOrganizationId());
-                    ps.setObject(3, r.getWorkspaceId() != null ? r.getWorkspaceId() : r.getOrganizationId());
-                    ps.setString(4, r.getScope() != null ? r.getScope() : (r.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"));
+                    ps.setObject(3, r.getOrganizationId() != null ? r.getOrganizationId() : r.getWorkspaceId());
+                    ps.setString(4, r.getOrganizationId() != null ? "ORGANIZATION" : (r.getScope() != null ? r.getScope() : "PERSONAL"));
                     ps.setObject(5, r.getTestRunId());
                     ps.setObject(6, r.getTestCaseId());
                     ps.setString(7, r.getStatus().name());

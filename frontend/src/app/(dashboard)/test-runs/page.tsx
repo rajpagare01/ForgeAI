@@ -204,9 +204,30 @@ export default function TestRunsPage() {
   const [resultFlakyOnly, setResultFlakyOnly] = useState<boolean>(false);
   const [liveStreamConnected, setLiveStreamConnected] = useState<boolean>(false);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inspectorSeqRef = useRef(0);
+  const inspectorFiltersRef = useRef({ status: "", q: "", flakyOnly: false });
+
+  useEffect(() => {
+    inspectorFiltersRef.current = {
+      status: resultStatusFilter,
+      q: resultQuery,
+      flakyOnly: resultFlakyOnly,
+    };
+  }, [resultStatusFilter, resultQuery, resultFlakyOnly]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const showNotification = (msg: string) => {
     setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(null), 5000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setSuccessToast(null), 5000);
   };
 
   // Immediately clear stale workspace/user test runs, repo metadata, and inspector selection on workspace switch
@@ -378,52 +399,87 @@ export default function TestRunsPage() {
 
   // Open Inspector Modal
   const loadInspectorResults = useCallback(async (runId: string, status?: string, q?: string, flakyOnly?: boolean) => {
+    const seq = ++inspectorSeqRef.current;
     setLoadingResults(true);
+    setError(null);
     try {
       const page = await apiClient.getTestResultsFiltered<TestCaseResult>(runId, {
         status: status || undefined,
         q: q || undefined,
         flakyOnly: flakyOnly || undefined,
       });
-      setTestResults(page.items);
+      if (seq === inspectorSeqRef.current) {
+        setTestResults(Array.isArray(page.items) ? page.items : []);
+      }
     } catch (err) {
-      console.warn("Could not fetch test results for run:", err);
-      setTestResults([]);
+      if (seq === inspectorSeqRef.current) {
+        console.warn("Could not fetch test results for run:", err);
+        setTestResults([]);
+        setError(formatUserError(err, "Could not load test case results for this run."));
+      }
     } finally {
-      setLoadingResults(false);
+      if (seq === inspectorSeqRef.current) {
+        setLoadingResults(false);
+      }
     }
   }, []);
 
-  const openInspector = async (run: TestRun) => {
+  const openInspector = (run: TestRun) => {
     setSelectedRun(run);
     setDiagnosisResult(null);
     setOpenedPrUrl(null);
     setResultStatusFilter("");
     setResultQuery("");
     setResultFlakyOnly(false);
-    await loadInspectorResults(run.id);
   };
 
-  useEffect(() => {
-    if (!selectedRun) return;
-    loadInspectorResults(selectedRun.id, resultStatusFilter, resultQuery, resultFlakyOnly);
-  }, [selectedRun?.id, resultStatusFilter, resultQuery, resultFlakyOnly, loadInspectorResults, selectedRun]);
+  const selectedRunId = selectedRun?.id ?? null;
+  const selectedRunStatus = selectedRun?.status ?? null;
 
-  // Live SSE Stream for active RUNNING / QUEUED inspected run with CRLF support & reconnect
   useEffect(() => {
-    if (!selectedRun || (selectedRun.status !== "RUNNING" && selectedRun.status !== "QUEUED")) {
+    if (!selectedRunId) return;
+    void loadInspectorResults(selectedRunId, resultStatusFilter, resultQuery, resultFlakyOnly);
+  }, [selectedRunId, resultStatusFilter, resultQuery, resultFlakyOnly, loadInspectorResults]);
+
+  // Live SSE Stream for active RUNNING / QUEUED inspected run (does NOT reconnect on filter typing)
+  useEffect(() => {
+    if (!selectedRunId || (selectedRunStatus !== "RUNNING" && selectedRunStatus !== "QUEUED")) {
       setLiveStreamConnected(false);
       return;
     }
     const controller = new AbortController();
     let backoffMs = 1000;
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const waitBackoff = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (cancelled || controller.signal.aborted) {
+          resolve();
+          return;
+        }
+        const onAbort = () => {
+          if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+          }
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+      });
 
     const connectSse = async () => {
       while (!cancelled && !controller.signal.aborted) {
         try {
-          const url = `${apiClient.getBaseUrl()}/api/v1/test-runs/${selectedRun.id}/events/stream`;
-          const headers = apiClient.getStreamHeaders(`/api/v1/test-runs/${selectedRun.id}/events/stream`);
+          const streamPath = `/api/v1/test-runs/${selectedRunId}/events/stream`;
+          const url = `${apiClient.getBaseUrl()}${streamPath}`;
+          const headers = apiClient.getStreamHeaders(streamPath);
           const res = await fetch(url, { headers, signal: controller.signal });
           if (res.status === 401 || res.status === 403 || res.status === 404) {
             setLiveStreamConnected(false);
@@ -448,8 +504,9 @@ export default function TestRunsPage() {
               const eventLine = frame.split(/\r?\n/).find((l) => l.startsWith("event:"));
               const eventName = eventLine ? eventLine.slice(6).trim() : "";
               if (eventName && eventName !== "CONNECTED") {
-                await loadInspectorResults(selectedRun.id, resultStatusFilter, resultQuery, resultFlakyOnly);
-                fetchRuns(true);
+                const { status, q, flakyOnly } = inspectorFiltersRef.current;
+                await loadInspectorResults(selectedRunId, status, q, flakyOnly);
+                void fetchRuns(true);
               }
             }
           }
@@ -458,18 +515,19 @@ export default function TestRunsPage() {
           setLiveStreamConnected(false);
         }
         if (cancelled || controller.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, backoffMs));
+        await waitBackoff(backoffMs);
         backoffMs = Math.min(30_000, backoffMs * 2);
       }
     };
 
-    connectSse();
+    void connectSse();
     return () => {
       cancelled = true;
       controller.abort();
+      if (retryTimer) clearTimeout(retryTimer);
       setLiveStreamConnected(false);
     };
-  }, [selectedRun, resultStatusFilter, resultQuery, resultFlakyOnly, loadInspectorResults, fetchRuns]);
+  }, [selectedRunId, selectedRunStatus, loadInspectorResults, fetchRuns]);
 
   // Sync GitHub Actions CI
   const handleSyncWorkflowRuns = async () => {
@@ -1139,7 +1197,7 @@ export default function TestRunsPage() {
                     {run.prNumber ? `PR #${run.prNumber}` : run.branch}
                   </TableCell>
                   <TableCell className="font-mono text-xs text-zinc-400">
-                    {run.commitSha.substring(0, 7)}
+                    {(run.commitSha || "unknown").substring(0, 7)}
                   </TableCell>
                   <TableCell>
                     <Badge
@@ -1190,7 +1248,7 @@ export default function TestRunsPage() {
                 <DialogTitle>Verification Run {formatTestRunDisplayNumber(activeSelectedRun)}</DialogTitle>
                 <DialogDescription>
                   Status: {activeSelectedRun.status}
-                  {activeSelectedRun.conclusion ? ` (${activeSelectedRun.conclusion})` : ""} · Run UUID {activeSelectedRun.id.substring(0, 8)}
+                  {activeSelectedRun.conclusion ? ` (${activeSelectedRun.conclusion})` : ""} · Run UUID {(activeSelectedRun.id || "").substring(0, 8)}
                 </DialogDescription>
               </div>
               <DialogClose onClose={() => setSelectedRun(null)} />
@@ -1204,8 +1262,8 @@ export default function TestRunsPage() {
                 <span className="text-zinc-200 font-mono">{activeSelectedRun.repositoryFullName}</span>
               </div>
               <div>
-                <span className="text-zinc-500">Commit: </span>
-                <span className="text-zinc-200 font-mono">{activeSelectedRun.commitSha.substring(0, 8)}</span>
+                <span className="text-zinc-400">Commit: </span>
+                <span className="text-zinc-100 font-mono">{(activeSelectedRun.commitSha || "unknown").substring(0, 8)}</span>
               </div>
               <div>
                 <span className="text-zinc-500">Duration: </span>
@@ -1605,9 +1663,14 @@ export default function TestRunsPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    navigator.clipboard.writeText(generatedSuite.test_code);
-                    setCopiedCode(true);
-                    setTimeout(() => setCopiedCode(false), 2000);
+                    void navigator.clipboard
+                      .writeText(generatedSuite.test_code)
+                      .then(() => {
+                        setCopiedCode(true);
+                        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                        copyTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
+                      })
+                      .catch((err) => console.warn("Clipboard write failed:", err));
                   }}
                   className="text-xs h-7 gap-1 border-[#26262C]"
                 >
@@ -1708,14 +1771,14 @@ export default function TestRunsPage() {
                         </Badge>
                       )}
                       <span className="text-[10px] font-mono text-zinc-400">
-                        {(verifiedResults.duration_ms / 1000).toFixed(2)}s
+                        {(Number(verifiedResults.duration_ms ?? 0) / 1000).toFixed(2)}s
                       </span>
                     </div>
                   </div>
 
                   {/* Test case rows */}
                   <div className="space-y-2">
-                    {verifiedResults.results.map((r, rIdx) => (
+                    {(Array.isArray(verifiedResults.results) ? verifiedResults.results : []).map((r, rIdx) => (
                       <div
                         key={rIdx}
                         className={`p-3 rounded border text-xs space-y-2 ${r.status === "PASSED"

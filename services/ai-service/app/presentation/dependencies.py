@@ -1,11 +1,13 @@
 import hmac
 import logging
+import threading
 from typing import Optional
 from uuid import UUID, uuid4
 import jwt
 from jwt import PyJWKClient
 from fastapi import Request, HTTPException, Depends
 from app.core.config import settings
+from app.core.http_client import http_client_manager
 from app.infrastructure.resilience.redis_rate_limiter import RedisAiRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -14,14 +16,20 @@ logger = logging.getLogger(__name__)
 ai_rate_limiter = RedisAiRateLimiter()
 _jwk_client: Optional[PyJWKClient] = None
 _jwk_client_uri: Optional[str] = None
+_jwk_client_lock = threading.Lock()
+
+
+def is_production_env() -> bool:
+    return (settings.ENVIRONMENT or "").strip().lower() in ("prod", "production")
 
 
 def _get_jwk_client() -> PyJWKClient:
     global _jwk_client, _jwk_client_uri
-    if _jwk_client is None or _jwk_client_uri != settings.JWK_SET_URI:
-        _jwk_client = PyJWKClient(settings.JWK_SET_URI)
-        _jwk_client_uri = settings.JWK_SET_URI
-    return _jwk_client
+    with _jwk_client_lock:
+        if _jwk_client is None or _jwk_client_uri != settings.JWK_SET_URI:
+            _jwk_client = PyJWKClient(settings.JWK_SET_URI, timeout=5)
+            _jwk_client_uri = settings.JWK_SET_URI
+        return _jwk_client
 
 
 def _has_valid_internal_attestation(request: Request) -> bool:
@@ -60,9 +68,28 @@ def get_tenant_org_id(request: Request) -> UUID:
     or a Bearer / query token.
     Raises HTTP 400 Bad Request if missing or invalid UUID, 401/403 on unauthorized SSE fallback.
     """
-    header_org = request.headers.get(settings.ORG_HEADER_NAME)
-    header_ws = request.headers.get("X-Workspace-Id")
-    header_val = header_org or header_ws
+    header_org = (request.headers.get(settings.ORG_HEADER_NAME) or "").strip() or None
+    header_org_alt = (request.headers.get("X-Organization-Id") or "").strip() or None
+    if header_org and header_org_alt and header_org != header_org_alt:
+        raise HTTPException(
+            status_code=403,
+            detail="Conflicting tenant headers 'X-Org-Id' and 'X-Organization-Id'.",
+        )
+    header_org = header_org or header_org_alt
+    header_ws = (request.headers.get("X-Workspace-Id") or "").strip() or None
+    scope = (request.headers.get("X-Workspace-Scope") or "").strip().upper() or None
+
+    if scope == "PERSONAL":
+        if header_org and header_ws and header_org != header_ws:
+            raise HTTPException(
+                status_code=403,
+                detail="Conflicting X-Org-Id header received for PERSONAL workspace scope.",
+            )
+        header_val = header_ws or header_org
+    elif scope == "ORGANIZATION":
+        header_val = header_org or header_ws
+    else:
+        header_val = header_org or header_ws
 
     path = request.url.path.rstrip("/")
     is_sse_stream = path.endswith("/events/stream")
@@ -188,15 +215,15 @@ async def resolve_org_quota_limits(org_id: UUID) -> tuple[int, int]:
         pass
 
     try:
-        import httpx
         headers = {}
         if settings.FORGEAI_INTERNAL_SECRET:
             headers[settings.INTERNAL_MARKER_HEADER] = settings.FORGEAI_INTERNAL_SECRET
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            resp = await client.get(
-                f"{settings.IDENTITY_SERVICE_URL.rstrip('/')}/internal/organizations/{org_id}/quotas",
-                headers=headers,
-            )
+        client = http_client_manager.get_client()
+        resp = await client.get(
+            f"{settings.IDENTITY_SERVICE_URL.rstrip('/')}/internal/organizations/{org_id}/quotas",
+            headers=headers,
+            timeout=2.0,
+        )
         if resp.status_code == 200:
             data = resp.json()
             rpm = int(data.get("aiRpmLimit", default_rpm))

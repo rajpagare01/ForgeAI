@@ -15,8 +15,14 @@ function GitHubCallbackContent() {
   const [status, setStatus] = useState<"processing" | "success" | "error">("processing");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [stepMessage, setStepMessage] = useState<string>("Verifying GitHub authorization...");
-  const [retryTrigger, setRetryTrigger] = useState(0);
   const hasExecuted = useRef(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const handleRetry = async () => {
     setStatus("processing");
@@ -53,14 +59,14 @@ function GitHubCallbackContent() {
     const error = searchParams.get("error");
     const errorDescription = searchParams.get("error_description");
 
-    const existingToken = typeof window !== "undefined" ? localStorage.getItem("forgeai_access_token") : null;
+    const existingToken = apiClient.getAccessToken();
     if (existingToken && !code && !state && !error) {
       setStatus("success");
       setStepMessage("Active session verified! Redirecting to workspace...");
-      const redirectTimer = setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         window.location.href = "/";
       }, 400);
-      return () => clearTimeout(redirectTimer);
+      return;
     }
 
     if (error) {
@@ -75,23 +81,28 @@ function GitHubCallbackContent() {
       return;
     }
 
-    const hasExistingSession = Boolean(
-      isAuthenticated ||
-      (typeof window !== "undefined" && localStorage.getItem("forgeai_access_token"))
-    );
+    const hasExistingSession = Boolean(isAuthenticated || apiClient.getAccessToken());
 
     const exchange = async () => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
       try {
         setStepMessage("Exchanging GitHub authorization credentials...");
         const callbackUri = `${window.location.origin}/auth/github/callback`;
 
         const oauthAction = typeof window !== "undefined" ? sessionStorage.getItem("forgeai_github_oauth_action") : null;
+        const storedRedirect =
+          typeof window !== "undefined" ? sessionStorage.getItem("forgeai_post_login_redirect") : null;
         const isExplicitLink = oauthAction === "link";
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("forgeai_github_oauth_action");
+          sessionStorage.removeItem("forgeai_post_login_redirect");
+        }
 
-        let targetRoute = "/";
+        let targetRoute = storedRedirect && storedRedirect.startsWith("/") && !storedRedirect.startsWith("//")
+          ? storedRedirect
+          : "/";
         const exchangePromise = (async () => {
           if (isExplicitLink && hasExistingSession) {
-            // Account linking flow for logged-in user
             setStepMessage("Linking GitHub identity to ForgeAI workspace...");
             await linkGitHubAccount(code, state, callbackUri);
             setStepMessage("GitHub account successfully linked! Redirecting to repositories...");
@@ -99,15 +110,13 @@ function GitHubCallbackContent() {
             return;
           }
 
-          // Sign in / Registration flow
           setStepMessage("Establishing secure ForgeAI session & personal workspace...");
           await loginWithGitHub(code, state, callbackUri);
           setStepMessage("Identity verified! Redirecting to workspace...");
-          targetRoute = "/";
         })();
 
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
             () =>
               reject(
                 new Error(
@@ -115,26 +124,28 @@ function GitHubCallbackContent() {
                 )
               ),
             90000
-          )
-        );
+          );
+        });
 
         await Promise.race([exchangePromise, timeoutPromise]);
 
         setStatus("success");
         router.push(targetRoute);
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           if (typeof window !== "undefined" && window.location.pathname.includes("/callback")) {
             window.location.href = targetRoute;
           }
         }, 1200);
-      } catch (err: any) {
+      } catch (err: unknown) {
         setStatus("error");
         setErrorMessage(formatUserError(err, "Failed to authenticate with GitHub. Please try again."));
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     };
 
-    exchange();
-  }, [searchParams, router, loginWithGitHub, linkGitHubAccount, isAuthenticated, isLoading, retryTrigger]);
+    void exchange();
+  }, [searchParams, router, loginWithGitHub, linkGitHubAccount, isAuthenticated, isLoading]);
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-[#09090B]">

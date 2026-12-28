@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useTenant } from "@/lib/tenant-context";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, formatUserError } from "@/lib/api-client";
 import { subscribeGatewayHealth } from "@/lib/gateway-health";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
+import { useToast } from "@/components/ui/toast";
 import {
   Search,
   LogOut,
@@ -19,10 +20,12 @@ import {
   ChevronRight,
   User as UserIcon,
   Users,
+  Menu,
+  Command,
 } from "lucide-react";
 
 const GitHubIcon: React.FC<{ className?: string }> = ({ className = "h-3.5 w-3.5" }) => (
-  <svg className={`${className} fill-current`} viewBox="0 0 24 24">
+  <svg className={`${className} fill-current`} viewBox="0 0 24 24" aria-hidden="true">
     <path
       fillRule="evenodd"
       clipRule="evenodd"
@@ -31,11 +34,20 @@ const GitHubIcon: React.FC<{ className?: string }> = ({ className = "h-3.5 w-3.5
   </svg>
 );
 
-export const TopNav: React.FC = () => {
+interface TopNavProps {
+  onOpenMobileMenu?: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebarCollapse?: () => void;
+}
+
+export const TopNav: React.FC<TopNavProps> = ({
+  onOpenMobileMenu,
+}) => {
   const router = useRouter();
   const pathname = usePathname();
   const { user, logout, githubStatus, disconnectGitHubAccount, fetchGitHubStatus } = useAuth();
   const { isPersonalWorkspace, currentOrg, activeWorkspace } = useTenant();
+  const toast = useToast();
   const [gatewayOnline, setGatewayOnline] = useState<boolean | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -47,8 +59,13 @@ export const TopNav: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isInput =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
       if (e.key === "/" && !isInput) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -61,9 +78,10 @@ export const TopNav: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!userMenuOpen) return;
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+      if (userMenuRef.current && !userMenuRef.current.contains(target)) {
         setUserMenuOpen(false);
       }
     };
@@ -96,17 +114,19 @@ export const TopNav: React.FC = () => {
         `/api/v1/auth/github/start?redirectUri=${encodeURIComponent(callbackUri)}`
       );
       if (res?.authorizationUrl) {
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("forgeai_github_oauth_action", "link");
-        }
+        sessionStorage.setItem("forgeai_github_oauth_action", "link");
         window.location.href = res.authorizationUrl;
       } else {
-        setActionError("Unable to start GitHub linking session.");
+        const msg = "Unable to start GitHub linking session.";
+        setActionError(msg);
+        toast.error(msg);
         setConnecting(false);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setConnecting(false);
-      setActionError(err?.message || "Failed to start GitHub linking.");
+      const msg = formatUserError(err, "Failed to start GitHub linking.");
+      setActionError(msg);
+      toast.error(msg);
     }
   };
 
@@ -117,17 +137,19 @@ export const TopNav: React.FC = () => {
       await disconnectGitHubAccount();
       await fetchGitHubStatus();
       setUserMenuOpen(false);
-    } catch (err: any) {
-      setActionError(err?.message || "Failed to disconnect GitHub account.");
+      toast.success("GitHub account disconnected.");
+    } catch (err: unknown) {
+      const msg = formatUserError(err, "Failed to disconnect GitHub account.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setDisconnecting(false);
     }
   };
 
-  const isGitHubLinked = !!githubStatus?.linked && !!githubStatus?.identity;
+  const isGitHubLinked = Boolean(githubStatus?.linked && githubStatus?.identity);
   const githubIdentity = githubStatus?.identity;
 
-  // Resolve current section title for dynamic breadcrumb
   const sectionTitle = (() => {
     if (pathname === "/") return "Overview";
     if (pathname.startsWith("/projects")) return "Projects & Issues";
@@ -135,11 +157,11 @@ export const TopNav: React.FC = () => {
     if (pathname.startsWith("/test-runs")) return "Test Runs";
     if (pathname.startsWith("/ai-insights")) return "PR & Code Intelligence";
     if (pathname.startsWith("/traceability")) return "Traceability Graph";
-  if (pathname.startsWith("/operations")) return "Operations & Outbox";
-  if (pathname.startsWith("/settings/organization")) return "Team & Organization";
-  if (pathname.startsWith("/settings/profile")) return "Profile & Account";
-  if (pathname.startsWith("/settings/security")) return "Security & IAM";
-  return "Dashboard";
+    if (pathname.startsWith("/operations")) return "Operations & Outbox";
+    if (pathname.startsWith("/settings/organization")) return "Team & Organization";
+    if (pathname.startsWith("/settings/profile")) return "Profile & Account";
+    if (pathname.startsWith("/settings/security")) return "Security & IAM";
+    return "Dashboard";
   })();
 
   const workspaceLabel = isPersonalWorkspace
@@ -147,19 +169,29 @@ export const TopNav: React.FC = () => {
     : currentOrg?.name || "Organization";
 
   return (
-    <header className="sticky top-0 z-30 flex h-12 w-full items-center justify-between border-b border-[#1C1C21] bg-[#09090B]/85 px-6 backdrop-blur-md">
-      {/* Left: Dynamic Breadcrumb Bar */}
-      <div className="flex items-center gap-2 text-xs">
-        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-[#26262C] bg-[#141418] text-zinc-400">
+    <header className="sticky top-0 z-30 flex h-12 w-full items-center justify-between gap-2 border-b border-[#1C1C21] bg-[#09090B]/90 px-3 sm:px-6 backdrop-blur-md">
+      {/* Left: Mobile drawer button + Dynamic Breadcrumb Bar */}
+      <div className="flex items-center gap-2 text-xs min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Open navigation menu"
+            className="lg:hidden flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#26262C] bg-[#0E0E11] text-zinc-300 hover:bg-[#141418] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        )}
+        <span className="hidden sm:inline-flex font-mono text-[11px] px-1.5 py-0.5 rounded border border-[#26262C] bg-[#141418] text-zinc-300 max-w-[140px] truncate">
           {workspaceLabel}
         </span>
-        <ChevronRight className="h-3.5 w-3.5 text-zinc-600" />
-        <span className="font-medium text-zinc-200">{sectionTitle}</span>
+        <ChevronRight className="hidden sm:block h-3.5 w-3.5 text-zinc-500 shrink-0" />
+        <span className="font-medium text-zinc-100 truncate">{sectionTitle}</span>
       </div>
 
-      {/* Center & Right: Search, Gateway Pill, GitHub Chip, Notifications, User */}
-      <div className="flex items-center gap-3">
-        {/* Compact Search Bar with '/' shortcut hint */}
+      {/* Right: Search, Command Palette (mobile), Gateway Pill, GitHub Chip, Notifications, User */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Desktop Search Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -167,41 +199,59 @@ export const TopNav: React.FC = () => {
               router.push(`/projects?q=${encodeURIComponent(searchQuery.trim())}`);
             }
           }}
-          className="relative hidden sm:block w-60"
+          className="relative hidden md:block w-52 xl:w-64"
         >
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500 pointer-events-none" />
+          <Search
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
             ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search tasks, PRs, SHAs..."
-            className="h-7 w-full rounded-md border border-[#26262C] bg-[#0E0E11] pl-8 pr-7 text-xs text-zinc-200 placeholder-zinc-500 focus:border-zinc-500 focus:outline-none transition-colors"
+            className="h-7 w-full rounded-md border border-[#26262C] bg-[#0E0E11] pl-8 pr-7 text-xs text-zinc-100 placeholder-zinc-400/70 focus:border-zinc-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 transition-colors"
             aria-label="Search tasks, PRs, requirements"
           />
-          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-zinc-500 border border-zinc-800 rounded px-1 bg-[#09090B]">
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-zinc-400 border border-zinc-700 rounded px-1 bg-[#09090B]">
             /
           </kbd>
         </form>
 
+        {/* Compact Search Trigger on Mobile */}
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event("forgeai:open-command-palette"))}
+          aria-label="Open command search"
+          className="md:hidden flex h-8 w-8 items-center justify-center rounded-md border border-[#26262C] bg-[#0E0E11] text-zinc-300 hover:bg-[#141418] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer"
+        >
+          <Command className="h-3.5 w-3.5" />
+        </button>
+
         {/* Gateway Health Pill */}
-        <div className="hidden md:flex h-7 items-center gap-1.5 px-2.5 rounded-md border border-[#1C1C21] bg-[#0E0E11] font-mono text-[11px]">
+        <div
+          className="hidden xl:flex h-7 items-center gap-1.5 px-2.5 rounded-md border border-[#1C1C21] bg-[#0E0E11] font-mono text-[11px]"
+          title="API Gateway connectivity status"
+        >
           <span
-            className={`inline-block h-1.5 w-1.5 rounded-full ${gatewayOnline === true
-              ? "bg-emerald-400"
-              : gatewayOnline === false
-                ? "bg-rose-400"
-                : "bg-amber-400"
-              }`}
+            className={`inline-block h-1.5 w-1.5 rounded-full ${
+              gatewayOnline === true
+                ? "bg-emerald-400"
+                : gatewayOnline === false
+                  ? "bg-rose-400"
+                  : "bg-amber-400 animate-pulse"
+            }`}
           />
-          <span className="text-zinc-500">Gateway:</span>
+          <span className="text-zinc-400">Gateway:</span>
           <span
-            className={`${gatewayOnline === true
-              ? "text-emerald-400 font-medium"
-              : gatewayOnline === false
-                ? "text-rose-400 font-medium"
-                : "text-amber-400 font-medium"
-              }`}
+            className={
+              gatewayOnline === true
+                ? "text-emerald-300 font-medium"
+                : gatewayOnline === false
+                  ? "text-rose-300 font-medium"
+                  : "text-amber-300 font-medium"
+            }
           >
             {gatewayOnline === true ? "ONLINE" : gatewayOnline === false ? "OFFLINE" : "CHECKING"}
           </span>
@@ -210,7 +260,7 @@ export const TopNav: React.FC = () => {
         {/* GitHub Connection Chip */}
         {isGitHubLinked ? (
           <div
-            className="hidden sm:flex h-7 items-center gap-1.5 px-2 rounded-md border border-[#26262C] bg-[#0E0E11] text-[11px] text-zinc-300"
+            className="hidden sm:flex h-7 items-center gap-1.5 px-2 rounded-md border border-[#26262C] bg-[#0E0E11] text-[11px] text-zinc-200"
             title={`Connected GitHub Account: @${githubIdentity?.githubLogin}`}
           >
             {githubIdentity?.avatarUrl ? (
@@ -220,19 +270,20 @@ export const TopNav: React.FC = () => {
                 className="h-3.5 w-3.5 rounded-full border border-zinc-700 object-cover"
               />
             ) : (
-              <GitHubIcon className="h-3.5 w-3.5 text-zinc-400" />
+              <GitHubIcon className="h-3.5 w-3.5 text-zinc-300" />
             )}
-            <span className="font-mono text-zinc-300">@{githubIdentity?.githubLogin}</span>
+            <span className="font-mono text-zinc-200">@{githubIdentity?.githubLogin}</span>
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
           </div>
         ) : (
           <button
-            onClick={handleConnectGitHub}
+            type="button"
+            onClick={() => void handleConnectGitHub()}
             disabled={connecting}
-            className="hidden sm:flex h-7 items-center gap-1.5 px-2 rounded-md border border-zinc-700 bg-[#141418] hover:bg-[#1C1C22] text-[11px] font-medium text-zinc-300 transition-colors cursor-pointer"
+            className="hidden sm:flex h-7 items-center gap-1.5 px-2 rounded-md border border-zinc-700 bg-[#141418] hover:bg-[#1C1C22] text-[11px] font-medium text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:opacity-60 cursor-pointer"
             title="Connect your GitHub account"
           >
-            <GitHubIcon className="h-3.5 w-3.5 text-zinc-400" />
+            <GitHubIcon className="h-3.5 w-3.5 text-zinc-300" />
             <span>{connecting ? "Connecting..." : "Connect GitHub"}</span>
           </button>
         )}
@@ -243,11 +294,15 @@ export const TopNav: React.FC = () => {
         {/* User Profile Menu */}
         <div ref={userMenuRef} className="relative">
           <button
+            type="button"
+            aria-label="Open account menu"
+            aria-expanded={userMenuOpen}
+            aria-haspopup="menu"
             onClick={() => {
-              setUserMenuOpen(!userMenuOpen);
+              setUserMenuOpen((prev) => !prev);
               setActionError(null);
             }}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-[#26262C] bg-[#0E0E11] px-1.5 hover:bg-[#141418] transition-colors cursor-pointer"
+            className="flex h-8 sm:h-7 items-center gap-1.5 rounded-md border border-[#26262C] bg-[#0E0E11] px-1.5 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 transition-colors cursor-pointer"
           >
             {isGitHubLinked && githubIdentity?.avatarUrl ? (
               <img
@@ -256,134 +311,148 @@ export const TopNav: React.FC = () => {
                 className="h-4 w-4 rounded-full border border-zinc-700 object-cover"
               />
             ) : (
-              <div className="flex h-4 w-4 items-center justify-center rounded bg-zinc-800 text-[10px] font-semibold text-zinc-200">
+              <div className="flex h-4 w-4 items-center justify-center rounded bg-zinc-800 text-[10px] font-semibold text-zinc-100">
                 {user?.fullName?.charAt(0) || user?.email?.charAt(0)?.toUpperCase() || "U"}
               </div>
             )}
-            <span className="hidden lg:inline text-[11px] font-medium text-zinc-300 max-w-[90px] truncate">
+            <span className="hidden lg:inline text-[11px] font-medium text-zinc-200 max-w-[96px] truncate">
               {user?.fullName || (user?.email ? user.email.split("@")[0] : "User")}
             </span>
           </button>
 
           {userMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-64 rounded-lg border border-[#26262C] bg-[#0E0E11] p-2 shadow-2xl z-50">
-                {/* Header Profile Details */}
-                <div className="px-2.5 py-1.5 border-b border-[#1C1C21]">
-                  <p className="text-xs font-semibold text-zinc-100">{user?.fullName}</p>
-                  <p className="text-[11px] text-zinc-400 truncate font-mono">{user?.email}</p>
-                </div>
-
-                {/* GitHub Identity Card */}
-                <div className="px-2.5 py-2 border-b border-[#1C1C21]">
-                  <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="font-medium text-zinc-300 flex items-center gap-1.5 text-[11px]">
-                      <GitHubIcon className="h-3 w-3 text-zinc-400" />
-                      GitHub Account
-                    </span>
-                    {isGitHubLinked && (
-                      <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-mono">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Linked
-                      </span>
-                    )}
-                  </div>
-
-                  {isGitHubLinked ? (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] bg-[#141418] p-1.5 rounded-md border border-[#1C1C21]">
-                        <div className="flex items-center gap-1.5 truncate">
-                          {githubIdentity?.avatarUrl && (
-                            <img
-                              src={githubIdentity.avatarUrl}
-                              alt={githubIdentity.githubLogin}
-                              className="h-4 w-4 rounded-full object-cover shrink-0"
-                            />
-                          )}
-                          <span className="font-mono text-zinc-200 truncate text-[11px]">
-                            @{githubIdentity?.githubLogin}
-                          </span>
-                        </div>
-                        {githubIdentity?.profileUrl && (
-                          <a
-                            href={githubIdentity.profileUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-400 hover:text-zinc-100 p-0.5"
-                            title="Open GitHub Profile"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-
-                      <button
-                        onClick={handleDisconnectGitHub}
-                        disabled={disconnecting}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#26262C] hover:border-rose-500/30 bg-[#141418] hover:bg-rose-950/20 py-1 text-[11px] font-medium text-zinc-300 hover:text-rose-400 transition-colors disabled:opacity-60 cursor-pointer"
-                      >
-                        <Unlink className="h-3 w-3 text-zinc-400" />
-                        {disconnecting ? "Disconnecting..." : "Disconnect GitHub"}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] text-zinc-400">
-                        Link your GitHub account to sync repositories and inspect PRs.
-                      </p>
-                      <button
-                        onClick={handleConnectGitHub}
-                        disabled={connecting}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-100 hover:bg-white py-1 text-[11px] font-medium text-zinc-950 transition-colors disabled:opacity-60 cursor-pointer"
-                      >
-                        <GitHubIcon className="h-3 w-3 text-zinc-950" />
-                        {connecting ? "Connecting..." : "Connect GitHub"}
-                      </button>
-                    </div>
-                  )}
-
-                  {actionError && (
-                    <div className="mt-1.5 flex items-start gap-1.5 p-1.5 rounded-md bg-rose-950/40 border border-rose-500/30 text-[10px] text-rose-300">
-                      <AlertCircle className="h-3 w-3 text-rose-400 shrink-0 mt-0.5" />
-                      <span>{actionError}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Security Settings & Sign Out */}
-                <div className="pt-1 space-y-0.5">
-                  <Link
-                    href="/settings/profile"
-                    onClick={() => setUserMenuOpen(false)}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
-                  >
-                    <UserIcon className="h-3.5 w-3.5 text-zinc-400" />
-                    Profile &amp; Account
-                  </Link>
-                  <Link
-                    href="/settings/organization"
-                    onClick={() => setUserMenuOpen(false)}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
-                  >
-                    <Users className="h-3.5 w-3.5 text-zinc-400" />
-                    Team &amp; Organization
-                  </Link>
-                  <Link
-                    href="/settings/security"
-                    onClick={() => setUserMenuOpen(false)}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-[#141418] transition-colors font-medium"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
-                    Security, MFA &amp; API Keys
-                  </Link>
-                  <button
-                    onClick={logout}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors font-medium cursor-pointer"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    Sign Out
-                  </button>
-                </div>
+            <div
+              role="menu"
+              className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-1.5rem)] rounded-lg border border-[#26262C] bg-[#0E0E11] p-2 shadow-2xl z-50"
+            >
+              {/* Header Profile Details */}
+              <div className="px-2.5 py-1.5 border-b border-[#1C1C21]">
+                <p className="text-xs font-semibold text-zinc-100 truncate">{user?.fullName}</p>
+                <p className="text-[11px] text-zinc-400 truncate font-mono">{user?.email}</p>
               </div>
+
+              {/* GitHub Identity Card */}
+              <div className="px-2.5 py-2 border-b border-[#1C1C21]">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-zinc-200 flex items-center gap-1.5 text-[11px]">
+                    <GitHubIcon className="h-3 w-3 text-zinc-300" />
+                    GitHub Account
+                  </span>
+                  {isGitHubLinked && (
+                    <span className="flex items-center gap-1 text-[10px] text-emerald-300 font-mono">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Linked
+                    </span>
+                  )}
+                </div>
+
+                {isGitHubLinked ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] bg-[#141418] p-1.5 rounded-md border border-[#1C1C21]">
+                      <div className="flex items-center gap-1.5 truncate">
+                        {githubIdentity?.avatarUrl && (
+                          <img
+                            src={githubIdentity.avatarUrl}
+                            alt={githubIdentity.githubLogin}
+                            className="h-4 w-4 rounded-full object-cover shrink-0"
+                          />
+                        )}
+                        <span className="font-mono text-zinc-200 truncate text-[11px]">
+                          @{githubIdentity?.githubLogin}
+                        </span>
+                      </div>
+                      {githubIdentity?.profileUrl && (
+                        <a
+                          href={githubIdentity.profileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-zinc-400 hover:text-zinc-100 p-0.5 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
+                          aria-label="Open GitHub Profile"
+                          title="Open GitHub Profile"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectGitHub()}
+                      disabled={disconnecting}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#26262C] hover:border-rose-500/40 bg-[#141418] hover:bg-rose-950/30 py-1 text-[11px] font-medium text-zinc-200 hover:text-rose-200 transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      {disconnecting ? "Disconnecting..." : "Disconnect GitHub"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-zinc-400">
+                      Link your GitHub account to sync repositories and inspect PRs.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleConnectGitHub()}
+                      disabled={connecting}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-100 hover:bg-white py-1 text-[11px] font-medium text-zinc-950 transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <GitHubIcon className="h-3 w-3 text-zinc-950" />
+                      {connecting ? "Connecting..." : "Connect GitHub"}
+                    </button>
+                  </div>
+                )}
+
+                {actionError && (
+                  <div
+                    role="alert"
+                    className="mt-1.5 flex items-start gap-1.5 p-1.5 rounded-md bg-rose-950/40 border border-rose-500/35 text-[10px] text-rose-200"
+                  >
+                    <AlertCircle className="h-3 w-3 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{actionError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Account Links & Sign Out */}
+              <div className="pt-1 space-y-0.5">
+                <Link
+                  href="/settings/profile"
+                  role="menuitem"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 transition-colors font-medium"
+                >
+                  <UserIcon className="h-3.5 w-3.5 text-zinc-400" />
+                  Profile &amp; Account
+                </Link>
+                <Link
+                  href="/settings/organization"
+                  role="menuitem"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 transition-colors font-medium"
+                >
+                  <Users className="h-3.5 w-3.5 text-zinc-400" />
+                  Team &amp; Organization
+                </Link>
+                <Link
+                  href="/settings/security"
+                  role="menuitem"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-[#141418] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 transition-colors font-medium"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
+                  Security, MFA &amp; API Keys
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={logout}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-rose-300 hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-400 transition-colors font-medium cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

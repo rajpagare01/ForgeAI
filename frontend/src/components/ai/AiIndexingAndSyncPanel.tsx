@@ -49,8 +49,16 @@ export function AiIndexingAndSyncPanel({
   const [isPolling, setIsPolling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const filePathId = React.useId();
+  const commitShaId = React.useId();
+  const fileContentId = React.useId();
+
   useEffect(() => {
     setCommitSha(defaultCommitSha || "HEAD");
+    setActiveJobId("");
+    setJobStatus(null);
+    setPushSyncResult(null);
+    setError(null);
   }, [defaultCommitSha, repositoryId]);
 
   useEffect(() => {
@@ -174,28 +182,40 @@ export function AiIndexingAndSyncPanel({
 
         <form onSubmit={handleEnqueueIndex} className="space-y-2.5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <Input
-              value={filePath}
-              onChange={(e) => setFilePath(e.target.value)}
-              placeholder="File path (e.g. src/auth/jwt.ts)"
-              className="h-8 text-xs font-mono sm:col-span-2"
-              required
-            />
-            <Input
-              value={commitSha}
-              onChange={(e) => setCommitSha(e.target.value)}
-              placeholder="Commit SHA"
-              className="h-8 text-xs font-mono"
-            />
+            <div className="sm:col-span-2 space-y-1">
+              <label htmlFor={filePathId} className="sr-only">Target file path</label>
+              <Input
+                id={filePathId}
+                value={filePath}
+                onChange={(e) => setFilePath(e.target.value)}
+                placeholder="File path (e.g. src/auth/jwt.ts)"
+                className="h-8 text-xs font-mono"
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor={commitShaId} className="sr-only">Commit SHA</label>
+              <Input
+                id={commitShaId}
+                value={commitSha}
+                onChange={(e) => setCommitSha(e.target.value)}
+                placeholder="Commit SHA"
+                className="h-8 text-xs font-mono"
+              />
+            </div>
           </div>
 
-          <textarea
-            value={fileContent}
-            onChange={(e) => setFileContent(e.target.value)}
-            rows={3}
-            placeholder="Optional source snippet to index / scan..."
-            className="w-full rounded-md border border-[#26262C] bg-[#09090B] p-2 text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-400"
-          />
+          <div>
+            <label htmlFor={fileContentId} className="sr-only">Optional source snippet</label>
+            <textarea
+              id={fileContentId}
+              value={fileContent}
+              onChange={(e) => setFileContent(e.target.value)}
+              rows={3}
+              placeholder="Optional source snippet to index / scan..."
+              className="w-full rounded-md border border-[#2a2a33] bg-[#09090B] p-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/60"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
@@ -261,10 +281,18 @@ export function AiIndexingAndSyncPanel({
               Push Sync Complete: <code className="font-mono">{pushSyncResult.status}</code>
             </div>
             <div className="font-mono text-[11px] text-emerald-300/90 flex flex-wrap gap-3">
-              <span>Commit: {pushSyncResult.commit_sha.slice(0, 7)}</span>
-              {pushSyncResult.files_queued !== undefined && <span>Files queued: {pushSyncResult.files_queued}</span>}
-              {pushSyncResult.security_findings_count !== undefined && (
-                <span>Security findings: {pushSyncResult.security_findings_count}</span>
+              <span>Commit: {(pushSyncResult.commit_sha || "").slice(0, 7)}</span>
+              {typeof pushSyncResult.files_processed === "number" && (
+                <span>Files processed: {pushSyncResult.files_processed}</span>
+              )}
+              {typeof pushSyncResult.chunks_indexed === "number" && (
+                <span>Chunks indexed: {pushSyncResult.chunks_indexed}</span>
+              )}
+              {typeof pushSyncResult.edges_indexed === "number" && (
+                <span>Edges indexed: {pushSyncResult.edges_indexed}</span>
+              )}
+              {typeof pushSyncResult.secrets_detected === "number" && (
+                <span>Secrets detected: {pushSyncResult.secrets_detected}</span>
               )}
             </div>
           </div>

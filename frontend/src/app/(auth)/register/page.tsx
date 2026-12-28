@@ -18,6 +18,10 @@ function resolveSafeRedirect(raw: string | null): string {
 }
 
 function RegisterFormContent() {
+  const fullNameId = React.useId();
+  const orgNameId = React.useId();
+  const emailId = React.useId();
+  const passwordId = React.useId();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = resolveSafeRedirect(searchParams.get("redirect"));
@@ -145,11 +149,13 @@ function RegisterFormContent() {
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">
+            <label htmlFor={fullNameId} className="text-xs font-medium text-zinc-200">
               Full Name
             </label>
             <Input
+              id={fullNameId}
               type="text"
+              autoComplete="name"
               placeholder="e.g. Jane Doe"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
@@ -159,11 +165,13 @@ function RegisterFormContent() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">
+            <label htmlFor={orgNameId} className="text-xs font-medium text-zinc-200">
               Company / Organization Name
             </label>
             <Input
+              id={orgNameId}
               type="text"
+              autoComplete="organization"
               placeholder="e.g. Acme Corp"
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
@@ -173,11 +181,13 @@ function RegisterFormContent() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">
+            <label htmlFor={emailId} className="text-xs font-medium text-zinc-200">
               Work Email
             </label>
             <Input
+              id={emailId}
               type="email"
+              autoComplete="email"
               placeholder="name@company.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -187,11 +197,13 @@ function RegisterFormContent() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">
+            <label htmlFor={passwordId} className="text-xs font-medium text-zinc-200">
               Password
             </label>
             <Input
+              id={passwordId}
               type="password"
+              autoComplete="new-password"
               placeholder="••••••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

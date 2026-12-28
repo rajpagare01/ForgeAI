@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Search,
@@ -13,9 +13,11 @@ import {
   AlertTriangle,
   X,
   ArrowRight,
+  RefreshCw,
 } from "lucide-react";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, formatUserError } from "@/lib/api-client";
 import { GlobalSearchHit } from "@/lib/enterprise-helpers";
+import { CardListSkeleton } from "@/components/ui/skeleton";
 
 interface GlobalSearchApiResponse {
   query: string;
@@ -58,8 +60,10 @@ export const CommandPalette: React.FC = () => {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [data, setData] = useState<GlobalSearchApiResponse | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -81,9 +85,9 @@ export const CommandPalette: React.FC = () => {
   }, [open]);
 
   useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
+    if (!open) return;
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 20);
+    return () => clearTimeout(focusTimer);
   }, [open]);
 
   useEffect(() => {
@@ -91,62 +95,75 @@ export const CommandPalette: React.FC = () => {
     const trimmed = query.trim();
     if (!trimmed) {
       setData(null);
+      setSearchError(null);
+      setLoading(false);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
+      setSearchError(null);
       try {
         const params = new URLSearchParams({ q: trimmed, limit: "20" });
         if (typeFilter) params.set("types", typeFilter);
-        const res = await apiClient.get<GlobalSearchApiResponse>(`/api/v1/search?${params.toString()}`);
-        if (!cancelled) {
+        const res = await apiClient.get<GlobalSearchApiResponse>(`/api/v1/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
           setData(res);
           setSelectedIndex(0);
         }
-      } catch {
-        if (!cancelled) {
-          setData({ query: trimmed, totalCount: 0, results: [], countsByType: {}, degradedServices: [] });
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          console.warn("Global search failed:", err);
+          setSearchError(formatUserError(err, "Search service is currently unavailable."));
+          setData(null);
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 220);
 
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
-  }, [open, query, typeFilter]);
+  }, [open, query, typeFilter, retryTick]);
+
+  const handleNavigate = useCallback(
+    (hit: GlobalSearchHit) => {
+      setOpen(false);
+      router.push(hit.href || "/");
+    },
+    [router]
+  );
 
   if (!open) return null;
 
-  const hits = data?.results || [];
-
-  const handleNavigate = (hit: GlobalSearchHit) => {
-    setOpen(false);
-    router.push(hit.href || "/");
-  };
+  const hits = Array.isArray(data?.results) ? data.results : [];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 backdrop-blur-xs pt-20 px-4"
-      onClick={() => setOpen(false)}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-20 px-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Global Command Palette Search"
     >
       <div
-        className="w-full max-w-2xl rounded-lg border border-[#26262C] bg-[#0E0E11] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+        onClick={() => setOpen(false)}
+      />
+      <div className="relative z-10 w-full max-w-2xl rounded-lg border border-[#26262C] bg-[#0E0E11] shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2.5 border-b border-[#1C1C21] px-3.5 py-2.5">
-          <Search className="h-4 w-4 text-zinc-400 shrink-0" />
+          <Search className="h-4 w-4 text-zinc-400 shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search across ForgeAI"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown" && hits.length > 0) {
                 e.preventDefault();
@@ -159,13 +176,13 @@ export const CommandPalette: React.FC = () => {
                 handleNavigate(hits[selectedIndex]);
               }
             }}
-            placeholder="Search across projects, tasks, requirements, repositories, test runs, and semantic code..."
-            className="flex-1 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none"
+            placeholder="Search projects, tasks, requirements, repositories, test runs, or code..."
+            className="flex-1 bg-transparent text-xs text-zinc-100 placeholder-zinc-400/70 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="rounded p-1 text-zinc-500 hover:bg-[#141418] hover:text-zinc-200 cursor-pointer"
+            className="rounded p-1 text-zinc-400 hover:bg-[#141418] hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 cursor-pointer"
             aria-label="Close search palette"
           >
             <X className="h-3.5 w-3.5" />
@@ -178,10 +195,10 @@ export const CommandPalette: React.FC = () => {
               key={opt.label}
               type="button"
               onClick={() => setTypeFilter(opt.key)}
-              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 cursor-pointer ${
                 typeFilter === opt.key
                   ? "bg-zinc-100 text-zinc-950"
-                  : "bg-[#141418] text-zinc-400 hover:text-zinc-200"
+                  : "bg-[#141418] text-zinc-300 hover:text-white"
               }`}
             >
               {opt.label}
@@ -190,7 +207,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         {data?.degradedServices && data.degradedServices.length > 0 && (
-          <div className="flex items-center gap-2 bg-amber-950/30 border-b border-amber-500/30 px-3.5 py-1.5 text-[11px] text-amber-300">
+          <div className="flex items-center gap-2 bg-amber-950/30 border-b border-amber-500/30 px-3.5 py-1.5 text-[11px] text-amber-200">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>Partial results — degraded downstream services: {data.degradedServices.join(", ")}</span>
           </div>
@@ -198,13 +215,26 @@ export const CommandPalette: React.FC = () => {
 
         <div className="max-h-96 overflow-y-auto divide-y divide-[#1C1C21]">
           {!query.trim() ? (
-            <div className="p-8 text-center text-xs text-zinc-500">
-              Type a keyword, task key, commit SHA, or symbol name to fan out search across ForgeAI services.
+            <div className="p-8 text-center text-xs text-zinc-400">
+              Type a keyword, task key, commit SHA, or symbol name to search across ForgeAI services.
             </div>
           ) : loading ? (
-            <div className="p-8 text-center text-xs text-zinc-400 font-mono">Searching services...</div>
+            <div className="p-3">
+              <CardListSkeleton count={3} />
+            </div>
+          ) : searchError ? (
+            <div role="alert" className="p-6 text-center space-y-2.5 text-xs text-rose-200">
+              <p>{searchError}</p>
+              <button
+                type="button"
+                onClick={() => setRetryTick((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-950/30 px-2.5 py-1 text-[11px] text-rose-100 hover:bg-rose-900/40 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry Search
+              </button>
+            </div>
           ) : hits.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-500">
+            <div className="p-8 text-center text-xs text-zinc-400">
               No matching records found for &ldquo;{query.trim()}&rdquo;.
             </div>
           ) : (
@@ -213,7 +243,7 @@ export const CommandPalette: React.FC = () => {
                 key={`${hit.type}-${hit.id}-${idx}`}
                 type="button"
                 onClick={() => handleNavigate(hit)}
-                className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-zinc-400 cursor-pointer ${
                   idx === selectedIndex ? "bg-[#17171D]" : "hover:bg-[#141418]"
                 }`}
               >
@@ -225,7 +255,7 @@ export const CommandPalette: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <span className="truncate text-xs font-medium text-zinc-100">{hit.title}</span>
                       {hit.keyOrRef && (
-                        <span className="rounded border border-[#26262C] bg-[#09090B] px-1.5 py-0.2 font-mono text-[10px] text-zinc-400">
+                        <span className="rounded border border-[#26262C] bg-[#09090B] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 shrink-0">
                           {hit.keyOrRef}
                         </span>
                       )}
@@ -233,7 +263,7 @@ export const CommandPalette: React.FC = () => {
                     <p className="truncate text-[11px] text-zinc-400">{hit.subtitle}</p>
                   </div>
                 </div>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
               </button>
             ))
           )}

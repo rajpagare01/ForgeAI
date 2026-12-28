@@ -38,8 +38,11 @@ export function InstallationSyncDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const loadSeqRef = React.useRef(0);
+
   const loadState = useCallback(async () => {
     if (!open || !workspaceId) return;
+    const seq = ++loadSeqRef.current;
     setIsLoading(true);
     setError(null);
     const [curRes, discRes] = await Promise.allSettled([
@@ -47,22 +50,36 @@ export function InstallationSyncDrawer({
       apiClient.discoverInstallations<InstallationDiscovery>(workspaceId),
     ]);
 
-    if (curRes.status === "fulfilled") {
-      setCurrentInstall(curRes.value);
-    } else {
-      setCurrentInstall(null);
+    if (seq !== loadSeqRef.current) return;
+
+    const resolvedCurrent = curRes.status === "fulfilled" ? curRes.value : null;
+    if (curRes.status === "rejected") {
+      console.warn("Could not fetch current GitHub installation:", curRes.reason);
     }
 
     if (discRes.status === "fulfilled") {
       setDiscovery(discRes.value);
-      if (!currentInstall && discRes.value?.currentInstallation) {
-        setCurrentInstall(discRes.value.currentInstallation);
-      }
+      setCurrentInstall(resolvedCurrent || discRes.value?.currentInstallation || null);
     } else {
+      setCurrentInstall(resolvedCurrent);
       setError(formatUserError(discRes.reason, "Could not query GitHub installations."));
     }
     setIsLoading(false);
   }, [open, workspaceId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
 
   useEffect(() => {
     if (open) {
@@ -129,8 +146,18 @@ export function InstallationSyncDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">
-      <div className="w-full max-w-xl bg-[#0E0E11] border-l border-[#26262C] h-full flex flex-col shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="GitHub App Installation and Sync"
+    >
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+        onClick={onClose}
+      />
+      <div className="relative z-10 w-full max-w-xl bg-[#0E0E11] border-l border-[#26262C] h-full flex flex-col shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1C1C21]">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-zinc-300" />

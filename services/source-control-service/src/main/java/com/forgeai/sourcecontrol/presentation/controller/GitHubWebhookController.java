@@ -63,19 +63,16 @@ public class GitHubWebhookController {
         } catch (Exception e) {
             long latency = System.currentTimeMillis() - start;
             Throwable root = e;
-            boolean isConstraintViolation = false;
+            boolean isUniqueViolation = false;
             while (root != null) {
-                if (root instanceof org.springframework.dao.DataIntegrityViolationException
-                        || root.getClass().getName().contains("ConstraintViolation")
-                        || root.getClass().getName().contains("DataIntegrity")
-                        || root.getClass().getName().contains("PSQLException")) {
-                    isConstraintViolation = true;
+                if (root instanceof java.sql.SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+                    isUniqueViolation = true;
                     break;
                 }
                 root = root.getCause();
             }
 
-            if (isConstraintViolation) {
+            if (isUniqueViolation) {
                 metrics.recordWebhookDuplicate();
                 structuredLogger.logEvent("INFO", "github.webhook.accepted", "handleWebhook", "IDEMPOTENT_IGNORED",
                         latency, null, "Concurrent duplicate delivery detected for " + deliveryId,

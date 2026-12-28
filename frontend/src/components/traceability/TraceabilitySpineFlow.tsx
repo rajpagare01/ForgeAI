@@ -42,9 +42,10 @@ function convertChainToNode(chain: TraceabilitySpineChain): TraceabilityNode {
   const ai = chain.aiAnalyses && chain.aiAnalyses.length > 0 ? chain.aiAnalyses[0] : null;
 
   // Determine verification stats truthfully from backend run status/conclusion + test cases
+  const testCases = Array.isArray(chain.testCases) ? chain.testCases : [];
   let testStatus: TruthfulTestRunStatus = "UNVERIFIED";
-  let passedTests = chain.testCases.filter((tc) => tc.latestStatus === "PASSED").length;
-  let totalTests = chain.testCases.length;
+  let passedTests = testCases.filter((tc) => tc.latestStatus === "PASSED").length;
+  let totalTests = testCases.length;
 
   if (testRun) {
     totalTests = testRun.totalTests || totalTests;
@@ -105,7 +106,7 @@ function convertChainToNode(chain: TraceabilitySpineChain): TraceabilityNode {
     aiBlastRadius: {
       riskLevel,
       score,
-      affectedSymbolsCount: ai?.mergeReadiness ? 4 : (chain.testCases.length > 0 ? 3 : 0),
+      affectedSymbolsCount: ai?.mergeReadiness ? 4 : (testCases.length > 0 ? 3 : 0),
       flaggedRisks,
     },
   };
@@ -116,19 +117,29 @@ export const TraceabilitySpineFlow: React.FC<TraceabilitySpineFlowProps> = ({
   isLoading = false,
   onSync,
 }) => {
-  const nodes = chains.map(convertChainToNode);
+  const nodes = React.useMemo(
+    () => (Array.isArray(chains) ? chains.map(convertChainToNode) : []),
+    [chains]
+  );
 
   const [selectedNode, setSelectedNode] = useState<TraceabilityNode | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState<boolean>(false);
   const [filterRisk, setFilterRisk] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  // Select initial node when data arrives
+  // Keep selected node synchronized with incoming chains
   React.useEffect(() => {
-    if (nodes.length > 0 && !selectedNode) {
-      setSelectedNode(nodes[0]);
+    if (nodes.length === 0) {
+      setSelectedNode(null);
+      return;
     }
-  }, [nodes, selectedNode]);
+    setSelectedNode((prev) => {
+      if (prev && nodes.some((n) => n.requirement.key === prev.requirement.key)) {
+        return prev;
+      }
+      return nodes[0];
+    });
+  }, [nodes]);
 
   const filteredData = nodes.filter((node) => {
     if (filterRisk !== "ALL" && node.aiBlastRadius.riskLevel !== filterRisk) {
@@ -251,11 +262,21 @@ export const TraceabilitySpineFlow: React.FC<TraceabilitySpineFlowProps> = ({
             return (
               <div
                 key={node.requirement.key}
+                role="button"
+                tabIndex={0}
                 onClick={() => {
                   setSelectedNode(node);
                   setIsSheetOpen(true);
                 }}
-                className={`relative grid grid-cols-5 gap-3 p-3 rounded-md border transition-colors cursor-pointer ${isSelected
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedNode(node);
+                    setIsSheetOpen(true);
+                  }
+                }}
+                aria-label={`Inspect traceability chain ${node.requirement.key} ${node.requirement.title}`}
+                className={`relative grid grid-cols-5 gap-3 p-3 rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${isSelected
                   ? "border-zinc-500 bg-[#141418] ring-1 ring-zinc-500/50"
                   : "border-[#1C1C21] bg-[#0E0E11] hover:border-[#2E2E36] hover:bg-[#121216]"
                   }`}
@@ -455,8 +476,11 @@ export const TraceabilitySpineFlow: React.FC<TraceabilitySpineFlowProps> = ({
                 <p className="text-xs font-medium text-zinc-100">
                   PR #{selectedNode.sourceControl.prNumber}: {selectedNode.sourceControl.prTitle}
                 </p>
-                <p className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                  Commit: {selectedNode.sourceControl.commitSha.substring(0, 16)}...
+                <p className="text-[11px] font-mono text-zinc-300 tabular-nums">
+                  Commit:{" "}
+                  {selectedNode.sourceControl.commitSha && selectedNode.sourceControl.commitSha !== "N/A"
+                    ? `${selectedNode.sourceControl.commitSha.substring(0, 16)}...`
+                    : "No commit"}
                 </p>
               </div>
               <div className="pt-2 border-t border-[#1C1C21] flex items-center justify-between text-xs">

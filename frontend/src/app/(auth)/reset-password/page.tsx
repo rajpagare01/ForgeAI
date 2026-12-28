@@ -9,8 +9,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 function ResetPasswordForm() {
+  const tokenId = React.useId();
+  const newPasswordId = React.useId();
+  const confirmPasswordId = React.useId();
+  const redirectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const params = useSearchParams();
+
+  React.useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
   const [token, setToken] = useState(params.get("token") || "");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -37,7 +47,8 @@ function ResetPasswordForm() {
         { skipAuth: true }
       );
       setDone(true);
-      setTimeout(() => router.push("/login"), 1800);
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = setTimeout(() => router.push("/login"), 1800);
     } catch (err) {
       setError(formatUserError(err, "Invalid or expired reset token."));
     } finally {
@@ -73,8 +84,9 @@ function ResetPasswordForm() {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Reset Token</label>
+              <label htmlFor={tokenId} className="text-xs font-medium text-zinc-200">Reset Token</label>
               <Input
+                id={tokenId}
                 type="text"
                 placeholder="Paste reset token"
                 value={token}
@@ -84,9 +96,11 @@ function ResetPasswordForm() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">New Password</label>
+              <label htmlFor={newPasswordId} className="text-xs font-medium text-zinc-200">New Password</label>
               <Input
+                id={newPasswordId}
                 type="password"
+                autoComplete="new-password"
                 placeholder="Minimum 8 characters"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -95,9 +109,11 @@ function ResetPasswordForm() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Confirm New Password</label>
+              <label htmlFor={confirmPasswordId} className="text-xs font-medium text-zinc-200">Confirm New Password</label>
               <Input
+                id={confirmPasswordId}
                 type="password"
+                autoComplete="new-password"
                 placeholder="Repeat password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

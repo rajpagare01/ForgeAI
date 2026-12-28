@@ -1086,7 +1086,9 @@ public class GitHubAppClient {
                 }
                 return response;
             } catch (IOException | InterruptedException e) {
-                Thread.currentThread().interrupt();
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 if (metrics != null) {
                     metrics.recordGitHubApiRequest(category, request.method(), 500,
                             Math.max(0L, clock.millis() - start));

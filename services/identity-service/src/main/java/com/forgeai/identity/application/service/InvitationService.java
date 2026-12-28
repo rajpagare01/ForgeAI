@@ -67,6 +67,9 @@ public class InvitationService {
         if (role.getScope() != RoleScope.ORGANIZATION) {
             throw new InvalidMembershipRoleException("Role must be organization-scoped");
         }
+        if (!role.isSystemDefined() && !organizationId.equals(role.getOrganizationId())) {
+            throw new OrganizationAccessDeniedException("Role does not belong to this organization");
+        }
         if ("OWNER".equalsIgnoreCase(role.getName())) {
             throw new InvalidMembershipRoleException("Cannot invite users with OWNER role");
         }
@@ -114,9 +117,8 @@ public class InvitationService {
     public OrganizationMembership acceptInvitation(String rawToken, UUID authenticatedUserId) {
         String tokenHash = hashSha256(rawToken);
 
-        // Find invitation by token hash (or raw token if hashed token was matched)
+        // Find invitation strictly by SHA-256 token hash (never accept stored DB hashes)
         InvitationJpaEntity invitation = invitationRepository.findByToken(tokenHash)
-                .or(() -> invitationRepository.findByToken(rawToken))
                 .orElseThrow(() -> new ResourceNotFoundException("Invalid or expired invitation token"));
 
         if (!InvitationStatus.PENDING.name().equalsIgnoreCase(invitation.getStatus())) {

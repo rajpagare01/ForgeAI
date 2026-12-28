@@ -24,6 +24,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 interface ApiKeyItem {
   id: string;
@@ -109,14 +110,38 @@ export const SecuritySettingsPanel: React.FC = () => {
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRevokeSession, setPendingRevokeSession] = useState<SessionItem | null>(null);
+  const [isRevokingSession, setIsRevokingSession] = useState(false);
+  const [pendingRevokeKey, setPendingRevokeKey] = useState<ApiKeyItem | null>(null);
+  const [isRevokingKey, setIsRevokingKey] = useState(false);
+
+  const reqSeqRef = useRef(0);
+  const logoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
+    };
+  }, []);
 
   const loadSecurityState = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    setError(null);
+    // Reset org-scoped fields immediately so switching orgs never displays stale SSO/quota settings
+    setSsoIssuerUrl("");
+    setSsoClientId("");
+    setSsoClientSecret("");
+    setSsoDomainHint("");
+    setPlanTier("PRO");
+    setAiRpmLimit("120");
+    setAiDailyTokenLimit("250000");
     try {
       const [mfaRes, sessRes, keyRes] = await Promise.allSettled([
         apiClient.get<MfaStatusResult>("/api/v1/users/me/mfa"),
         apiClient.get<SessionItem[]>("/api/v1/users/me/sessions"),
         apiClient.get<ApiKeyItem[]>("/api/v1/api-keys"),
       ]);
+      if (seq !== reqSeqRef.current) return;
       if (mfaRes.status === "fulfilled" && mfaRes.value) {
         setMfaEnabled(Boolean(mfaRes.value.enabled));
         if (typeof mfaRes.value.recoveryCodesRemaining === "number") {
@@ -129,6 +154,9 @@ export const SecuritySettingsPanel: React.FC = () => {
       if (keyRes.status === "fulfilled" && Array.isArray(keyRes.value)) {
         setApiKeys(keyRes.value);
       }
+      if ([mfaRes, sessRes, keyRes].every((r) => r.status === "rejected")) {
+        setError("Unable to load account security settings. Please retry.");
+      }
       if (!isPersonalWorkspace && currentOrg?.id) {
         const [quotaRes, ssoRes] = await Promise.allSettled([
           apiClient.get<{ planTier?: string; aiRpmLimit?: number; aiDailyTokenLimit?: number }>(
@@ -138,6 +166,7 @@ export const SecuritySettingsPanel: React.FC = () => {
             `/api/v1/organizations/${currentOrg.id}/sso`
           ),
         ]);
+        if (seq !== reqSeqRef.current) return;
         if (quotaRes.status === "fulfilled" && quotaRes.value) {
           if (quotaRes.value.planTier) setPlanTier(quotaRes.value.planTier);
           if (quotaRes.value.aiRpmLimit) setAiRpmLimit(String(quotaRes.value.aiRpmLimit));
@@ -152,8 +181,11 @@ export const SecuritySettingsPanel: React.FC = () => {
           if (typeof first.enabled === "boolean") setSsoEnabled(first.enabled);
         }
       }
-    } catch {
-      // ignore initial hydration failure
+    } catch (err) {
+      if (seq === reqSeqRef.current) {
+        console.warn("Security state hydration failed:", err);
+        setError(formatUserError(err, "Unable to load security settings."));
+      }
     }
   }, [currentOrg?.id, isPersonalWorkspace]);
 
@@ -225,12 +257,16 @@ export const SecuritySettingsPanel: React.FC = () => {
 
   const handleRevokeSession = async (sessionId: string) => {
     setError(null);
+    setIsRevokingSession(true);
     try {
       await apiClient.delete(`/api/v1/users/me/sessions/${sessionId}`);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      setPendingRevokeSession(null);
       setFeedback("Session revoked.");
     } catch (err) {
       setError(formatUserError(err, "Failed to revoke session"));
+    } finally {
+      setIsRevokingSession(false);
     }
   };
 
@@ -270,12 +306,16 @@ export const SecuritySettingsPanel: React.FC = () => {
 
   const handleRevokeApiKey = async (keyId: string) => {
     setError(null);
+    setIsRevokingKey(true);
     try {
       await apiClient.delete(`/api/v1/api-keys/${keyId}`);
       setApiKeys((prev) => prev.filter((k) => k.id !== keyId));
+      setPendingRevokeKey(null);
       setFeedback("API key revoked.");
     } catch (err) {
       setError(formatUserError(err, "Failed to revoke API key"));
+    } finally {
+      setIsRevokingKey(false);
     }
   };
 
@@ -329,7 +369,8 @@ export const SecuritySettingsPanel: React.FC = () => {
         }),
       });
       setFeedback("Organization GDPR erasure initiated across all services. Signing out...");
-      setTimeout(() => void logout(), 1200);
+      if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
+      logoutTimerRef.current = setTimeout(() => void logout(), 1200);
     } catch (err) {
       setError(formatUserError(err, "Failed to execute organization purge"));
     } finally {
@@ -422,10 +463,11 @@ export const SecuritySettingsPanel: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                if (mfaSetup.secret) {
-                                  void navigator.clipboard.writeText(mfaSetup.secret);
-                                  setCopiedSecret(true);
-                                }
+                                if (!mfaSetup.secret) return;
+                                void navigator.clipboard
+                                  ?.writeText(mfaSetup.secret)
+                                  .then(() => setCopiedSecret(true))
+                                  .catch(() => setError("Unable to copy setup key to clipboard."));
                               }}
                               className="inline-flex items-center gap-1 text-[10px] text-sky-300 hover:text-sky-200 cursor-pointer"
                             >
@@ -440,14 +482,19 @@ export const SecuritySettingsPanel: React.FC = () => {
                 </div>
                 <div className="pt-1 text-[11px] font-medium text-zinc-300">Single-Use Recovery Codes (save offline):</div>
                 <div className="grid grid-cols-2 gap-1 font-mono text-[10px] text-amber-300">
-                  {mfaSetup.recoveryCodes.map((c) => (
+                  {(Array.isArray(mfaSetup.recoveryCodes) ? mfaSetup.recoveryCodes : []).map((c) => (
                     <span key={c} className="rounded bg-[#09090B] px-1.5 py-0.5 border border-[#26262C]">{c}</span>
                   ))}
                 </div>
               </div>
               <form onSubmit={handleVerifyMfa} className="flex gap-2">
+                <label htmlFor="mfa-verify-code" className="sr-only">
+                  6-digit TOTP verification code
+                </label>
                 <Input
+                  id="mfa-verify-code"
                   type="text"
+                  autoComplete="one-time-code"
                   placeholder="Enter 6-digit TOTP code"
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
@@ -463,21 +510,35 @@ export const SecuritySettingsPanel: React.FC = () => {
               <p className="text-[11px] text-zinc-400">
                 MFA is active{typeof recoveryCodesRemaining === "number" ? ` (${recoveryCodesRemaining} recovery codes remaining)` : ""}. Verify current password + TOTP code to disable:
               </p>
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  type="password"
-                  placeholder="Current password"
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                  required
-                />
-                <Input
-                  type="text"
-                  placeholder="TOTP or recovery code"
-                  value={disableCode}
-                  onChange={(e) => setDisableCode(e.target.value)}
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="mfa-disable-password" className="sr-only">
+                    Current password
+                  </label>
+                  <Input
+                    id="mfa-disable-password"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Current password"
+                    value={disablePassword}
+                    onChange={(e) => setDisablePassword(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="mfa-disable-code" className="sr-only">
+                    TOTP or recovery code
+                  </label>
+                  <Input
+                    id="mfa-disable-code"
+                    type="text"
+                    autoComplete="one-time-code"
+                    placeholder="TOTP or recovery code"
+                    value={disableCode}
+                    onChange={(e) => setDisableCode(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
               <Button type="submit" size="sm" variant="outline" className="h-8 text-xs border-rose-800/50 text-rose-300">
                 Disable MFA
@@ -514,7 +575,8 @@ export const SecuritySettingsPanel: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => handleRevokeSession(s.id)}
+                    onClick={() => setPendingRevokeSession(s)}
+                    aria-label={`Revoke session ${s.deviceInfo || s.id}`}
                     className="h-7 px-2 text-[11px] border-[#26262C] text-rose-300 hover:bg-rose-950/30"
                   >
                     Revoke
@@ -537,19 +599,27 @@ export const SecuritySettingsPanel: React.FC = () => {
         </div>
 
         <form onSubmit={handleCreateApiKey} className="grid grid-cols-1 md:grid-cols-3 gap-2">
-          <Input
-            type="text"
-            placeholder="Key label (e.g. GitHub CI Runner)"
-            value={newKeyName}
-            onChange={(e) => setNewKeyName(e.target.value)}
-            required
-          />
-          <Input
-            type="text"
-            placeholder="Scopes CSV (e.g. read:projects,write:testing)"
-            value={newKeyScopes}
-            onChange={(e) => setNewKeyScopes(e.target.value)}
-          />
+          <div>
+            <label htmlFor="new-api-key-name" className="sr-only">API key label</label>
+            <Input
+              id="new-api-key-name"
+              type="text"
+              placeholder="Key label (e.g. GitHub CI Runner)"
+              value={newKeyName}
+              onChange={(e) => setNewKeyName(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="new-api-key-scopes" className="sr-only">API key scopes</label>
+            <Input
+              id="new-api-key-scopes"
+              type="text"
+              placeholder="Scopes CSV (e.g. read:projects,write:testing)"
+              value={newKeyScopes}
+              onChange={(e) => setNewKeyScopes(e.target.value)}
+            />
+          </div>
           <Button type="submit" size="sm" className="h-9 text-xs">Generate API Key</Button>
         </form>
 
@@ -559,8 +629,10 @@ export const SecuritySettingsPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(createdRawKey);
-                setCopiedKey(true);
+                void navigator.clipboard
+                  ?.writeText(createdRawKey)
+                  .then(() => setCopiedKey(true))
+                  .catch(() => setError("Unable to copy API key to clipboard."));
               }}
               className="inline-flex items-center gap-1 rounded border border-amber-500/30 px-2 py-1 text-[10px] text-amber-200 cursor-pointer shrink-0"
             >
@@ -587,7 +659,7 @@ export const SecuritySettingsPanel: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => handleRevokeApiKey(k.id)}
+                onClick={() => setPendingRevokeKey(k)}
                 className="rounded p-1.5 text-zinc-500 hover:text-rose-400 cursor-pointer"
                 aria-label={`Revoke key ${k.name}`}
               >
@@ -607,40 +679,61 @@ export const SecuritySettingsPanel: React.FC = () => {
               <h3 className="text-xs font-semibold text-zinc-100">Enterprise SSO (OIDC / SAML 2.0)</h3>
             </div>
             <form onSubmit={handleSaveSso} className="space-y-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={ssoProviderType}
-                  onChange={(e) => setSsoProviderType(e.target.value as "OIDC" | "SAML")}
-                  className="h-9 rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100"
-                >
-                  <option value="OIDC">OIDC</option>
-                  <option value="SAML">SAML 2.0</option>
-                </select>
-                <Input
-                  placeholder="Domain hint (e.g. acme.com)"
-                  value={ssoDomainHint}
-                  onChange={(e) => setSsoDomainHint(e.target.value)}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="sso-provider-type" className="sr-only">SSO provider protocol</label>
+                  <select
+                    id="sso-provider-type"
+                    value={ssoProviderType}
+                    onChange={(e) => setSsoProviderType(e.target.value as "OIDC" | "SAML")}
+                    className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100"
+                  >
+                    <option value="OIDC">OIDC</option>
+                    <option value="SAML">SAML 2.0</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="sso-domain-hint" className="sr-only">SSO email domain hint</label>
+                  <Input
+                    id="sso-domain-hint"
+                    placeholder="Domain hint (e.g. acme.com)"
+                    value={ssoDomainHint}
+                    onChange={(e) => setSsoDomainHint(e.target.value)}
+                  />
+                </div>
               </div>
-              <Input
-                placeholder="Issuer URL (e.g. https://login.okta.com/...)"
-                value={ssoIssuerUrl}
-                onChange={(e) => setSsoIssuerUrl(e.target.value)}
-                required
-              />
-              <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="sso-issuer-url" className="sr-only">SSO issuer URL</label>
                 <Input
-                  placeholder="Client ID"
-                  value={ssoClientId}
-                  onChange={(e) => setSsoClientId(e.target.value)}
+                  id="sso-issuer-url"
+                  placeholder="Issuer URL (e.g. https://login.okta.com/...)"
+                  value={ssoIssuerUrl}
+                  onChange={(e) => setSsoIssuerUrl(e.target.value)}
                   required
                 />
-                <Input
-                  type="password"
-                  placeholder="Client Secret (encrypted at rest)"
-                  value={ssoClientSecret}
-                  onChange={(e) => setSsoClientSecret(e.target.value)}
-                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="sso-client-id" className="sr-only">SSO client ID</label>
+                  <Input
+                    id="sso-client-id"
+                    placeholder="Client ID"
+                    value={ssoClientId}
+                    onChange={(e) => setSsoClientId(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sso-client-secret" className="sr-only">SSO client secret</label>
+                  <Input
+                    id="sso-client-secret"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Client Secret (encrypted at rest)"
+                    value={ssoClientSecret}
+                    onChange={(e) => setSsoClientSecret(e.target.value)}
+                  />
+                </div>
               </div>
               <label className="flex items-center gap-2 text-[11px] text-zinc-300">
                 <input
@@ -660,29 +753,41 @@ export const SecuritySettingsPanel: React.FC = () => {
                 <Gauge className="h-4 w-4 text-cyan-400" />
                 <h3 className="text-xs font-semibold text-zinc-100">Organization AI Rate &amp; Token Quotas</h3>
               </div>
-              <form onSubmit={handleSaveQuotas} className="grid grid-cols-3 gap-2 text-xs">
-                <select
-                  value={planTier}
-                  onChange={(e) => setPlanTier(e.target.value)}
-                  className="h-9 rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100"
-                >
-                  <option value="FREE">FREE</option>
-                  <option value="PRO">PRO</option>
-                  <option value="ENTERPRISE">ENTERPRISE</option>
-                </select>
-                <Input
-                  type="number"
-                  placeholder="AI RPM"
-                  value={aiRpmLimit}
-                  onChange={(e) => setAiRpmLimit(e.target.value)}
-                />
-                <Input
-                  type="number"
-                  placeholder="Daily tokens"
-                  value={aiDailyTokenLimit}
-                  onChange={(e) => setAiDailyTokenLimit(e.target.value)}
-                />
-                <Button type="submit" size="sm" className="col-span-3 h-8 text-xs">Update Quota Policy</Button>
+              <form onSubmit={handleSaveQuotas} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div>
+                  <label htmlFor="quota-plan-tier" className="sr-only">Plan tier</label>
+                  <select
+                    id="quota-plan-tier"
+                    value={planTier}
+                    onChange={(e) => setPlanTier(e.target.value)}
+                    className="h-9 w-full rounded-md border border-[#26262C] bg-[#09090B] px-3 text-xs text-zinc-100"
+                  >
+                    <option value="FREE">FREE</option>
+                    <option value="PRO">PRO</option>
+                    <option value="ENTERPRISE">ENTERPRISE</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="quota-ai-rpm" className="sr-only">AI requests per minute limit</label>
+                  <Input
+                    id="quota-ai-rpm"
+                    type="number"
+                    placeholder="AI RPM"
+                    value={aiRpmLimit}
+                    onChange={(e) => setAiRpmLimit(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="quota-daily-tokens" className="sr-only">Daily AI token limit</label>
+                  <Input
+                    id="quota-daily-tokens"
+                    type="number"
+                    placeholder="Daily tokens"
+                    value={aiDailyTokenLimit}
+                    onChange={(e) => setAiDailyTokenLimit(e.target.value)}
+                  />
+                </div>
+                <Button type="submit" size="sm" className="sm:col-span-3 h-8 text-xs">Update Quota Policy</Button>
               </form>
             </Card>
 
@@ -696,17 +801,26 @@ export const SecuritySettingsPanel: React.FC = () => {
                 while retaining immutable audit proof. Type <span className="font-mono text-rose-300">PURGE {currentOrg.slug}</span>.
               </p>
               <form onSubmit={handleOrgPurge} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <Input
-                  placeholder={`PURGE ${currentOrg.slug}`}
-                  value={purgeConfirmPhrase}
-                  onChange={(e) => setPurgeConfirmPhrase(e.target.value)}
-                  required
-                />
-                <Input
-                  placeholder="MFA code (if enabled)"
-                  value={purgeMfaCode}
-                  onChange={(e) => setPurgeMfaCode(e.target.value)}
-                />
+                <div>
+                  <label htmlFor="org-purge-phrase" className="sr-only">Confirmation phrase</label>
+                  <Input
+                    id="org-purge-phrase"
+                    placeholder={`PURGE ${currentOrg.slug}`}
+                    value={purgeConfirmPhrase}
+                    onChange={(e) => setPurgeConfirmPhrase(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="org-purge-mfa" className="sr-only">MFA code</label>
+                  <Input
+                    id="org-purge-mfa"
+                    autoComplete="one-time-code"
+                    placeholder="MFA code (if enabled)"
+                    value={purgeMfaCode}
+                    onChange={(e) => setPurgeMfaCode(e.target.value)}
+                  />
+                </div>
                 <Button
                   type="submit"
                   size="sm"
@@ -720,6 +834,46 @@ export const SecuritySettingsPanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeSession)}
+        onOpenChange={(open) => {
+          if (!open && !isRevokingSession) setPendingRevokeSession(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingRevokeSession) return;
+          await handleRevokeSession(pendingRevokeSession.id);
+        }}
+        title="Revoke active session?"
+        description={
+          pendingRevokeSession
+            ? `Sign out "${pendingRevokeSession.deviceInfo || "Web Browser Session"}" (${pendingRevokeSession.ipAddress || "unknown IP"})? That device will need to authenticate again.`
+            : ""
+        }
+        confirmLabel="Revoke session"
+        variant="destructive"
+        isPending={isRevokingSession}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeKey)}
+        onOpenChange={(open) => {
+          if (!open && !isRevokingKey) setPendingRevokeKey(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingRevokeKey) return;
+          await handleRevokeApiKey(pendingRevokeKey.id);
+        }}
+        title="Revoke API key?"
+        description={
+          pendingRevokeKey
+            ? `Permanently revoke "${pendingRevokeKey.name}" (${pendingRevokeKey.keyPrefix}•••)? Any CI pipelines or scripts using this token will immediately lose access.`
+            : ""
+        }
+        confirmLabel="Revoke API key"
+        variant="destructive"
+        isPending={isRevokingKey}
+      />
     </div>
   );
 };

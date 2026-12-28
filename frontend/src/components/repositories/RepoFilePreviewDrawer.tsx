@@ -28,16 +28,35 @@ export function RepoFilePreviewDrawer({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fetchSeqRef = React.useRef(0);
+
   useEffect(() => {
+    fetchSeqRef.current += 1;
     if (open && repository) {
       setGitRef(repository.defaultBranch || "main");
       setContent(null);
       setError(null);
+      setIsLoading(false);
     }
   }, [open, repository]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+
   const fetchContent = async (targetPath: string) => {
     if (!repository || !targetPath.trim()) return;
+    const seq = ++fetchSeqRef.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -45,20 +64,32 @@ export function RepoFilePreviewDrawer({
         workspaceId: workspaceId || undefined,
         ref: gitRef.trim() || repository.defaultBranch || undefined,
       });
-      setContent(text);
+      if (seq === fetchSeqRef.current) setContent(text);
     } catch (err) {
-      setContent(null);
-      setError(formatUserError(err, `Could not load "${targetPath}".`));
+      if (seq === fetchSeqRef.current) {
+        setContent(null);
+        setError(formatUserError(err, `Could not load "${targetPath}".`));
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) setIsLoading(false);
     }
   };
 
   if (!open || !repository) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">
-      <div className="w-full max-w-2xl bg-[#0E0E11] border-l border-[#26262C] h-full flex flex-col shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Source File Preview ${repository.fullName}`}
+    >
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+        onClick={onClose}
+      />
+      <div className="relative z-10 w-full max-w-2xl bg-[#0E0E11] border-l border-[#26262C] h-full flex flex-col shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#1C1C21]">
           <div className="flex items-center gap-2 min-w-0">
             <FileCode className="h-4 w-4 text-zinc-300 shrink-0" />
@@ -90,6 +121,7 @@ export function RepoFilePreviewDrawer({
             className="grid grid-cols-1 sm:grid-cols-6 gap-2"
           >
             <Input
+              aria-label="Repository file path"
               value={filePath}
               onChange={(e) => setFilePath(e.target.value)}
               placeholder="path/to/file.ts"
@@ -97,6 +129,7 @@ export function RepoFilePreviewDrawer({
               required
             />
             <Input
+              aria-label="Git branch or commit SHA"
               value={gitRef}
               onChange={(e) => setGitRef(e.target.value)}
               placeholder="branch or SHA"

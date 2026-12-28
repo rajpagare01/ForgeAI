@@ -128,7 +128,11 @@ export function TaskDetailDrawer({
     setErrorMsg(null);
   }, []);
 
+  const collabSeqRef = React.useRef(0);
+  const lastHydratedTaskIdRef = React.useRef<string | null>(null);
+
   const loadCollaboration = useCallback(async (taskId: string) => {
+    const seq = ++collabSeqRef.current;
     const [depsRes, commentsRes, watchersRes, attachRes, actRes] = await Promise.allSettled([
       apiClient.listTaskDependencies<TaskDependency[]>(taskId),
       apiClient.listTaskComments<TaskComment[]>(taskId),
@@ -136,19 +140,39 @@ export function TaskDetailDrawer({
       apiClient.listTaskAttachments<TaskAttachment[]>(taskId),
       apiClient.listTaskActivity<TaskActivityLog[]>(taskId),
     ]);
+    if (seq !== collabSeqRef.current) return;
     setDependencies(depsRes.status === "fulfilled" && Array.isArray(depsRes.value) ? depsRes.value : []);
     setComments(commentsRes.status === "fulfilled" && Array.isArray(commentsRes.value) ? commentsRes.value : []);
     setWatchers(watchersRes.status === "fulfilled" && Array.isArray(watchersRes.value) ? watchersRes.value : []);
     setAttachments(attachRes.status === "fulfilled" && Array.isArray(attachRes.value) ? attachRes.value : []);
     setActivityLogs(actRes.status === "fulfilled" && Array.isArray(actRes.value) ? actRes.value : []);
+    const rejected = [depsRes, commentsRes, watchersRes, attachRes, actRes].filter((r) => r.status === "rejected");
+    if (rejected.length > 0) {
+      setErrorMsg(`Some task collaboration panels failed to load (${rejected.length}/5).`);
+    }
   }, []);
 
   useEffect(() => {
-    if (open && task) {
+    if (!open || !task) {
+      lastHydratedTaskIdRef.current = null;
+      return;
+    }
+    // Only hydrate when opening a different task so live SSE board refreshes do not wipe unsaved edits
+    if (lastHydratedTaskIdRef.current !== task.id) {
+      lastHydratedTaskIdRef.current = task.id;
       hydrateFields(task);
       void loadCollaboration(task.id);
     }
   }, [open, task, hydrateFields, loadCollaboration]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open || !task) return null;
 

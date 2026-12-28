@@ -130,7 +130,26 @@ class PatchSafetyEngine:
 
     @classmethod
     def _verify_allowed_path(cls, file_path: str):
-        normalized = file_path.replace("\\", "/").lstrip("/")
+        import posixpath
+
+        if not file_path or not file_path.strip():
+            raise PatchSafetyValidationError("Patch violates forbidden path policy: empty target file path.")
+        if "\x00" in file_path:
+            raise PatchSafetyValidationError("Patch violates forbidden path policy: null byte in file path.")
+        raw_slashes = file_path.replace("\\", "/")
+        if raw_slashes.startswith("/") or re.match(r"^[a-zA-Z]:", raw_slashes):
+            raise PatchSafetyValidationError(
+                f"Patch violates forbidden path policy: absolute path '{file_path}' is not permitted."
+            )
+        if ".." in raw_slashes.split("/"):
+            raise PatchSafetyValidationError(
+                f"Patch violates forbidden path policy: path traversal '..' in '{file_path}' is not permitted."
+            )
+        normalized = posixpath.normpath(raw_slashes).lstrip("/")
+        if not normalized or normalized == "." or normalized.startswith(".."):
+            raise PatchSafetyValidationError(
+                f"Patch violates forbidden path policy: invalid normalized path '{file_path}'."
+            )
         for pattern in cls.FORBIDDEN_PATH_PATTERNS:
             if re.search(pattern, normalized, re.IGNORECASE):
                 raise PatchSafetyValidationError(

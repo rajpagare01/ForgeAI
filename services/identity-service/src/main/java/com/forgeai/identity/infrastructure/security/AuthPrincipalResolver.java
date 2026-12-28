@@ -29,7 +29,15 @@ public final class AuthPrincipalResolver {
     }
 
     public static UUID resolveSessionId(Authentication authentication) {
-        if (authentication != null && authentication.getPrincipal() instanceof Jwt jwt) {
+        Jwt jwt = null;
+        if (authentication instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwtAuth) {
+            jwt = jwtAuth.getToken();
+        } else if (authentication != null && authentication.getPrincipal() instanceof Jwt principalJwt) {
+            jwt = principalJwt;
+        } else if (authentication != null && authentication.getCredentials() instanceof Jwt credentialsJwt) {
+            jwt = credentialsJwt;
+        }
+        if (jwt != null) {
             String sid = jwt.getClaimAsString("session_id");
             if (sid != null && !sid.isBlank()) {
                 try {

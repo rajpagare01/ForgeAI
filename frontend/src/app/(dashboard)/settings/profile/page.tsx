@@ -28,6 +28,13 @@ import {
 } from "@/components/ui/dialog";
 
 export default function ProfileSettingsPage() {
+  const firstNameId = React.useId();
+  const lastNameId = React.useId();
+  const usernameId = React.useId();
+  const newEmailId = React.useId();
+  const emailVerifyTokenId = React.useId();
+  const currentPasswordId = React.useId();
+  const newPasswordId = React.useId();
   const { logout } = useAuth();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -260,16 +267,18 @@ export default function ProfileSettingsPage() {
           <CardContent>
             <form onSubmit={handleSaveName} className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs text-zinc-300">First Name</label>
+                <label htmlFor={firstNameId} className="text-xs text-zinc-200">First Name</label>
                 <Input
+                  id={firstNameId}
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                   className="h-8 text-xs"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs text-zinc-300">Last Name</label>
+                <label htmlFor={lastNameId} className="text-xs text-zinc-200">Last Name</label>
                 <Input
+                  id={lastNameId}
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   className="h-8 text-xs"
@@ -297,8 +306,9 @@ export default function ProfileSettingsPage() {
           <CardContent>
             <form onSubmit={handleChangeUsername} className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs text-zinc-300">Handle</label>
+                <label htmlFor={usernameId} className="text-xs text-zinc-200">Handle</label>
                 <Input
+                  id={usernameId}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="h-8 text-xs font-mono"
@@ -337,8 +347,9 @@ export default function ProfileSettingsPage() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <form onSubmit={handleRequestEmailChange} className="space-y-2">
-            <label className="text-xs text-zinc-300 block">Request Email Change</label>
+            <label htmlFor={newEmailId} className="text-xs text-zinc-200 block">Request Email Change</label>
             <Input
+              id={newEmailId}
               type="email"
               placeholder="new-email@company.com"
               value={newEmail}
@@ -352,8 +363,9 @@ export default function ProfileSettingsPage() {
           </form>
 
           <form onSubmit={handleVerifyEmailChange} className="space-y-2">
-            <label className="text-xs text-zinc-300 block">Verify Pending Email</label>
+            <label htmlFor={emailVerifyTokenId} className="text-xs text-zinc-200 block">Verify Pending Email</label>
             <Input
+              id={emailVerifyTokenId}
               placeholder="Paste email verification token..."
               value={emailVerifyToken}
               onChange={(e) => setEmailVerifyToken(e.target.value)}
@@ -380,22 +392,32 @@ export default function ProfileSettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <Input
-              type="password"
-              placeholder="Current password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="h-8 text-xs"
-              required
-            />
-            <Input
-              type="password"
-              placeholder="New password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="h-8 text-xs"
-              required
-            />
+            <div>
+              <label htmlFor={currentPasswordId} className="sr-only">Current password</label>
+              <Input
+                id={currentPasswordId}
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="h-8 text-xs"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor={newPasswordId} className="sr-only">New password</label>
+              <Input
+                id={newPasswordId}
+                type="password"
+                autoComplete="new-password"
+                placeholder="New password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="h-8 text-xs"
+                required
+              />
+            </div>
             <Button type="submit" size="sm" disabled={changingPassword} className="h-8 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900">
               {changingPassword ? "Updating..." : "Update Password"}
             </Button>

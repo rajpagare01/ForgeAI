@@ -5,7 +5,7 @@ const Table = React.forwardRef<
   HTMLTableElement,
   React.HTMLAttributes<HTMLTableElement>
 >(({ className, ...props }, ref) => (
-  <div className="relative w-full overflow-auto rounded-lg border border-[#1C1C21] bg-[#0E0E11]">
+  <div className="relative w-full overflow-x-auto rounded-lg border border-[#1C1C21] bg-[#0E0E11]">
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-[13px] text-left", className)}
@@ -21,7 +21,7 @@ const TableHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <thead
     ref={ref}
-    className={cn("bg-[#0B0B0E] text-zinc-400 border-b border-[#1C1C21]", className)}
+    className={cn("bg-[#0B0B0E] text-zinc-300 border-b border-[#1C1C21]", className)}
     {...props}
   />
 ));
@@ -46,7 +46,7 @@ const TableRow = React.forwardRef<
   <tr
     ref={ref}
     className={cn(
-      "border-b border-[#18181C] transition-colors hover:bg-[#121216] data-[state=selected]:bg-[#18181D]",
+      "border-b border-[#18181C] transition-colors hover:bg-[#141419] data-[state=selected]:bg-[#18181D]",
       className
     )}
     {...props}
@@ -61,7 +61,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-8 px-3 text-[11px] font-mono font-medium uppercase tracking-wider text-zinc-500 bg-[#0B0B0E] border-b border-[#1C1C21] [&:has([role=checkbox])]:pr-0",
+      "h-9 px-3 text-[11px] font-mono font-medium uppercase tracking-wider text-zinc-400 bg-[#0B0B0E] border-b border-[#1C1C21] whitespace-nowrap [&:has([role=checkbox])]:pr-0",
       className
     )}
     {...props}
@@ -75,7 +75,7 @@ const TableCell = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <td
     ref={ref}
-    className={cn("py-2 px-3 align-middle text-zinc-300 [&:has([role=checkbox])]:pr-0", className)}
+    className={cn("py-2.5 px-3 align-middle text-zinc-200 [&:has([role=checkbox])]:pr-0", className)}
     {...props}
   />
 ));

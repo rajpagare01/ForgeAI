@@ -18,6 +18,9 @@ function resolveSafeRedirect(raw: string | null): string {
 }
 
 function LoginFormContent() {
+  const emailInputId = React.useId();
+  const passwordInputId = React.useId();
+  const mfaInputId = React.useId();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = resolveSafeRedirect(searchParams.get("redirect"));
@@ -166,11 +169,13 @@ function LoginFormContent() {
           {!mfaChallengeToken ? (
             <>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-zinc-300">
+                <label htmlFor={emailInputId} className="text-xs font-medium text-zinc-200">
                   Work Email
                 </label>
                 <Input
+                  id={emailInputId}
                   type="email"
+                  autoComplete="email"
                   placeholder="name@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -181,15 +186,17 @@ function LoginFormContent() {
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-zinc-300">
+                  <label htmlFor={passwordInputId} className="text-xs font-medium text-zinc-200">
                     Password
                   </label>
-                  <Link href="/forgot-password" className="text-[11px] text-zinc-400 hover:text-zinc-200 underline">
+                  <Link href="/forgot-password" className="text-[11px] text-zinc-300 hover:text-white underline">
                     Forgot password?
                   </Link>
                 </div>
                 <Input
+                  id={passwordInputId}
                   type="password"
+                  autoComplete="current-password"
                   placeholder="••••••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -200,11 +207,13 @@ function LoginFormContent() {
             </>
           ) : (
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">
+              <label htmlFor={mfaInputId} className="text-xs font-medium text-zinc-200">
                 Two-Factor Authenticator Code (or Recovery Code)
               </label>
               <Input
+                id={mfaInputId}
                 type="text"
+                autoComplete="one-time-code"
                 placeholder="123456"
                 value={mfaCode}
                 onChange={(e) => setMfaCode(e.target.value)}

@@ -106,10 +106,12 @@ public class AuditExplorerController {
             }
             if (!privileged && !effectivePerms.isBlank()) {
                 privileged = Arrays.stream(effectivePerms.split(","))
-                        .map(s -> s.trim().toLowerCase())
-                        .anyMatch(p -> p.equals("org:admin") || p.equals("org:owner")
-                                || p.equals("operations:read") || p.equals("operations:write")
-                                || p.equals("audit:read") || p.equals("admin") || p.equals("*"));
+                        .map(s -> s.trim().toUpperCase())
+                        .anyMatch(p -> p.equals("ORGANIZATION_UPDATE") || p.equals("ORGANIZATION_ADMIN")
+                                || p.equals("ROLE_ADMINISTER") || p.equals("AUDIT_READ")
+                                || p.equals("OPERATIONS_READ") || p.equals("OPERATIONS_WRITE")
+                                || p.equals("ORG:ADMIN") || p.equals("ORG:OWNER")
+                                || p.equals("ADMIN") || p.equals("*"));
             }
             if (privileged) {
                 return true;
@@ -118,15 +120,15 @@ public class AuditExplorerController {
             if (orgId == null && workspaceId != null && userId != null) {
                 return workspaceRepository.findById(workspaceId)
                         .map(ws -> "PERSONAL".equalsIgnoreCase(ws.getType()) && userId.equals(ws.getOwnerUserId()))
-                        .orElse(true);
+                        .orElse(false);
             }
             return false;
         }
         if (orgId == null && workspaceId != null && userId != null) {
             return workspaceRepository.findById(workspaceId)
                     .map(ws -> "PERSONAL".equalsIgnoreCase(ws.getType()) && userId.equals(ws.getOwnerUserId()))
-                    .orElse(true);
+                    .orElse(false);
         }
-        return orgId != null;
+        return false;
     }
 }

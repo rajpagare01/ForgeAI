@@ -30,7 +30,7 @@ public class RequirementTraceabilityService {
 
     @Transactional(readOnly = true)
     public RequirementTraceabilityResponse getTraceabilityForRequirement(UUID workspaceId, UUID organizationId, String requirementKey) {
-        UUID effectiveWsId = workspaceId != null ? workspaceId : organizationId;
+        UUID effectiveWsId = organizationId != null ? organizationId : workspaceId;
         if (effectiveWsId == null) {
             throw new IllegalArgumentException("Workspace ID or Organization ID must be provided via tenant context");
         }

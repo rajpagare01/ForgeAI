@@ -786,10 +786,9 @@ If no defects or risks are detected, provide positive validation findings with s
                 real_prev.impact_metadata = prev_meta
                 return real_prev
 
-            if "pytest" not in sys.modules:
-                raise AIUnavailableException(
-                    f"AI API is not working currently and no previous AI analysis is available in database ({llm_err})."
-                )
+            raise AIUnavailableException(
+                f"AI API is not working currently and no previous AI analysis is available in database ({llm_err})."
+            )
 
         duration_ms = int((time.time() - start_time) * 1000)
 

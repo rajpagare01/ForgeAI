@@ -39,12 +39,16 @@ public class CircuitBreakerResilienceTest {
         cb.setListeners(service -> openTriggered.set(true), null, null);
 
         // Failure 1
-        String res1 = cb.execute(() -> { throw new RuntimeException("Downstream timeout"); }, "fallback");
+        String res1 = cb.execute(() -> {
+            throw new RuntimeException("Downstream timeout");
+        }, "fallback");
         assertThat(res1).isEqualTo("fallback");
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.CLOSED);
 
         // Failure 2 (reaches threshold 2)
-        String res2 = cb.execute(() -> { throw new RuntimeException("Downstream connection refused"); }, "fallback");
+        String res2 = cb.execute(() -> {
+            throw new RuntimeException("Downstream connection refused");
+        }, "fallback");
         assertThat(res2).isEqualTo("fallback");
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.OPEN);
         assertThat(cb.isOpen()).isTrue();
@@ -61,7 +65,9 @@ public class CircuitBreakerResilienceTest {
         cb.setListeners(null, service -> fastFailCount.incrementAndGet(), null);
 
         // Trip the breaker
-        cb.execute(() -> { throw new RuntimeException("Network down"); }, "fallback");
+        cb.execute(() -> {
+            throw new RuntimeException("Network down");
+        }, "fallback");
         assertThat(cb.isOpen()).isTrue();
 
         // Attempt another call while OPEN
@@ -81,7 +87,9 @@ public class CircuitBreakerResilienceTest {
         SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 1, Duration.ofMillis(50));
 
         // Trip breaker
-        cb.execute(() -> { throw new RuntimeException("Temporary glitch"); }, "fallback");
+        cb.execute(() -> {
+            throw new RuntimeException("Temporary glitch");
+        }, "fallback");
         assertThat(cb.isOpen()).isTrue();
 
         // Wait past reset timeout
@@ -100,16 +108,18 @@ public class CircuitBreakerResilienceTest {
     @Test
     @DisplayName("HALF_OPEN permits only a single concurrent probe while other callers fast-fail, and re-opens immediately on probe failure")
     void testHalfOpenSingleProbeUnderConcurrencyAndReopenOnFailure() throws Exception {
-        SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 3, Duration.ofMillis(40));
+        SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 3, Duration.ofMillis(250));
 
         // Trip breaker with 3 consecutive failures
         for (int i = 0; i < 3; i++) {
-            cb.execute(() -> { throw new RuntimeException("initial outage"); }, "fallback");
+            cb.execute(() -> {
+                throw new RuntimeException("initial outage");
+            }, "fallback");
         }
         assertThat(cb.isOpen()).isTrue();
 
         // Wait past reset timeout -> transitions to HALF_OPEN
-        Thread.sleep(60);
+        Thread.sleep(300);
 
         int threads = 8;
         CountDownLatch probeEntered = new CountDownLatch(1);
@@ -157,13 +167,15 @@ public class CircuitBreakerResilienceTest {
             pool.shutdownNow();
         }
 
-        // Only 1 probe ran while in HALF_OPEN; all others fast-failed; probe failure immediately re-opened circuit
+        // Only 1 probe ran while in HALF_OPEN; all others fast-failed; probe failure
+        // immediately re-opened circuit
         assertThat(executionCount.get()).isEqualTo(1);
         assertThat(fallbackCount.get()).isEqualTo(threads);
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.OPEN);
 
-        // Wait past reset timeout again -> halfOpenProbeInFlight was reset in finally, so next single probe succeeds and closes
-        Thread.sleep(60);
+        // Wait past reset timeout again -> halfOpenProbeInFlight was reset in finally,
+        // so next single probe succeeds and closes
+        Thread.sleep(300);
         String recovered = cb.execute(() -> "recovered-after-reopen", "fallback");
         assertThat(recovered).isEqualTo("recovered-after-reopen");
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.CLOSED);

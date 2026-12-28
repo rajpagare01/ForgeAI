@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState, useCallback } from "react";
+import React, { Suspense, useEffect, useState, useCallback, useId, useRef } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { TraceabilitySpineFlow } from "@/components/traceability/TraceabilitySpineFlow";
@@ -12,7 +12,6 @@ import {
   Download,
   RefreshCw,
   GitBranch,
-  AlertCircle,
   Clock,
   Camera,
   CheckCircle2,
@@ -20,24 +19,50 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ErrorBanner } from "@/components/ui/error-banner";
+import { EmptyState } from "@/components/ui/empty-state";
+import { RelativeTime } from "@/components/ui/relative-time";
+import { TruncatedMonoId } from "@/components/ui/copy-button";
+import { KpiGridSkeleton, CardListSkeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { useTenant } from "@/lib/tenant-context";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, formatUserError } from "@/lib/api-client";
 import {
   ProjectTraceabilityResponse,
   Repository,
   TraceabilitySnapshot,
-  TraceabilityGap,
 } from "@/types";
 import { resolveProjectRepoSyncPresentation } from "@/lib/repository-sync-helpers";
+
+interface ProjectRepoEntry {
+  id?: string;
+  repositoryId?: string;
+  repositoryName?: string;
+  name?: string;
+  syncStatus?: string;
+  syncOutcome?: string;
+  lastError?: string | null;
+}
 
 function TraceabilityMatrixContent() {
   const params = useParams();
   const projectId = (params?.projectId as string) || "";
   const { currentOrg, isLoading: isTenantLoading, activeWorkspace } = useTenant();
+  const toast = useToast();
+  const snapshotInputId = useId();
 
   const [traceData, setTraceData] = useState<ProjectTraceabilityResponse | null>(null);
   const [snapshots, setSnapshots] = useState<TraceabilitySnapshot[]>([]);
-  const [repositories, setRepositories] = useState<any[]>([]);
+  const [repositories, setRepositories] = useState<ProjectRepoEntry[]>([]);
   const [authoritativeRepos, setAuthoritativeRepos] = useState<Record<string, Repository>>({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -48,44 +73,51 @@ function TraceabilityMatrixContent() {
   const [activeTab, setActiveTab] = useState<"spine" | "gaps" | "snapshots" | "repositories">("spine");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
+
   const loadData = useCallback(async () => {
     if (isTenantLoading) return;
     if (!projectId || (!currentOrg?.id && !activeWorkspace?.id)) {
       setIsLoading(false);
       return;
     }
+    const seq = ++loadSeqRef.current;
     setIsLoading(true);
     setErrorMessage(null);
     setAuthoritativeRepos({});
 
-    // Critical path: load core traceability spine first so Spine Flow & Gaps render immediately
     const tracePromise = apiClient
       .getProjectTraceability<ProjectTraceabilityResponse>(projectId)
       .then((value) => {
+        if (seq !== loadSeqRef.current) return;
         setTraceData(value);
         setIsLoading(false);
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
+        if (seq !== loadSeqRef.current) return;
         setTraceData(null);
-        if (process.env.NODE_ENV !== "production") {
-          console.error("Failed to load project traceability", {
-            projectId,
-            orgId: currentOrg?.id,
-            workspaceId: activeWorkspace?.id,
-            error: err,
-          });
-        }
-        setErrorMessage("Failed to load traceability data. The project might not exist or the service is unreachable.");
+        console.warn("Failed to load project traceability", {
+          projectId,
+          orgId: currentOrg?.id,
+          workspaceId: activeWorkspace?.id,
+          error: err,
+        });
+        setErrorMessage(
+          formatUserError(
+            err,
+            "Failed to load traceability data. The project might not exist or the service is unreachable."
+          )
+        );
         setIsLoading(false);
       });
 
-    // Secondary tabs (snapshots & linked repository details) load in parallel without blocking main spine
     const wsQuery = activeWorkspace?.id ? `?workspaceId=${activeWorkspace.id}` : "";
     const secondaryPromise = Promise.allSettled([
       apiClient.listTraceabilitySnapshots<TraceabilitySnapshot[]>(projectId),
-      apiClient.listProjectRepositories<any[]>(projectId),
+      apiClient.listProjectRepositories<ProjectRepoEntry[]>(projectId),
       apiClient.get<Repository[]>(`/api/v1/repositories${wsQuery}`),
     ]).then(([snapResp, repoResp, wsReposResp]) => {
+      if (seq !== loadSeqRef.current) return;
       if (snapResp.status === "fulfilled" && Array.isArray(snapResp.value)) {
         setSnapshots(snapResp.value);
       } else {
@@ -110,17 +142,21 @@ function TraceabilityMatrixContent() {
 
   useEffect(() => {
     if (projectId && !isTenantLoading && (currentOrg?.id || activeWorkspace?.id)) {
-      loadData();
+      void loadData();
     }
   }, [loadData, projectId, isTenantLoading, currentOrg?.id, activeWorkspace?.id]);
 
   const handleSync = async () => {
     setIsSyncing(true);
+    setErrorMessage(null);
     try {
       await apiClient.syncTraceability(projectId);
+      toast.success("Traceability links synchronized.");
       await loadData();
-    } catch (err: any) {
-      alert("Failed to synchronize traceability links: " + err.message);
+    } catch (err: unknown) {
+      const msg = formatUserError(err, "Failed to synchronize traceability links.");
+      setErrorMessage(msg);
+      toast.error(msg);
     } finally {
       setIsSyncing(false);
     }
@@ -130,13 +166,17 @@ function TraceabilityMatrixContent() {
     e.preventDefault();
     if (!snapshotLabel.trim()) return;
     setIsSnapshotting(true);
+    setErrorMessage(null);
     try {
-      await apiClient.createTraceabilitySnapshot(projectId, { snapshotName: snapshotLabel });
+      await apiClient.createTraceabilitySnapshot(projectId, { snapshotName: snapshotLabel.trim() });
+      toast.success(`Saved snapshot "${snapshotLabel.trim()}".`);
       setSnapshotLabel("");
       setShowSnapshotDialog(false);
       await loadData();
-    } catch (err: any) {
-      alert("Failed to create snapshot: " + err.message);
+    } catch (err: unknown) {
+      const msg = formatUserError(err, "Failed to create governance snapshot.");
+      setErrorMessage(msg);
+      toast.error(msg);
     } finally {
       setIsSnapshotting(false);
     }
@@ -151,46 +191,37 @@ function TraceabilityMatrixContent() {
     a.download = `forgeai-traceability-audit-${projectId}-${new Date().toISOString().split("T")[0]}.json`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
     URL.revokeObjectURL(url);
+    toast.success("Audit JSON downloaded.");
   };
 
   const health = traceData?.health;
-  const gaps = traceData?.gaps || [];
+  const gaps = Array.isArray(traceData?.gaps) ? traceData.gaps : [];
   const filteredGaps = gaps.filter((g) => gapFilter === "ALL" || g.severity === gapFilter);
-
-  const healthStatusColor = health?.status === "GREEN"
-    ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-    : health?.status === "AMBER"
-      ? "text-amber-400 border-amber-900 bg-amber-950/20"
-      : "text-rose-400 border-rose-900 bg-rose-950/20";
+  const linkedRepos = (traceData?.repositories || repositories) as ProjectRepoEntry[];
 
   return (
-    <div className="space-y-6">
-      {/* Breadcrumb & Navigation */}
-      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-5 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-white/[0.06]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs text-zinc-400 font-mono">
-              <Link
-                href="/projects"
-                className="hover:text-zinc-200 transition-colors flex items-center gap-1"
-              >
+    <div className="space-y-5">
+      {/* Breadcrumb & Header */}
+      <div className="relative rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-4 sm:p-5 hairline-highlight">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 font-mono">
+              <Link href="/projects" className="hover:text-zinc-100 transition-colors flex items-center gap-1">
                 <ArrowLeft className="h-3 w-3" /> Projects
               </Link>
               <span>/</span>
-              <span className="text-zinc-300">
-                {projectId ? projectId.substring(0, 12) : "PROJECT"}
-              </span>
+              <TruncatedMonoId value={projectId} length={10} fallback="PROJECT" />
               <span>/</span>
               <span className="text-zinc-100 font-semibold font-sans">Traceability Matrix</span>
             </div>
             <div className="flex items-center gap-2 pt-0.5">
-              <div className="p-1.5 rounded-md bg-[#141418] text-zinc-300 border border-[#26262C]">
+              <div className="p-1.5 rounded-md bg-[#141418] text-zinc-200 border border-[#26262C]">
                 <Layers className="h-4 w-4" />
               </div>
-              <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-                Engineering Traceability & Lineage
+              <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-100">
+                Engineering Traceability &amp; Lineage
               </h1>
             </div>
             <p className="text-xs text-zinc-400 max-w-2xl">
@@ -198,13 +229,13 @@ function TraceabilityMatrixContent() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               variant="outline"
               size="sm"
-              onClick={handleSync}
+              onClick={() => void handleSync()}
               disabled={isSyncing || isLoading || isTenantLoading}
-              className="h-8 gap-1.5 text-xs border-[#26262C] bg-[#141418] text-zinc-300"
+              className="h-8 gap-1.5 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
               {isSyncing ? "Syncing..." : "Sync Lineage"}
@@ -215,7 +246,7 @@ function TraceabilityMatrixContent() {
               size="sm"
               onClick={() => setShowSnapshotDialog(true)}
               disabled={isLoading || isTenantLoading}
-              className="h-8 gap-1.5 text-xs border-[#26262C] bg-[#141418] text-zinc-300"
+              className="h-8 gap-1.5 text-xs"
             >
               <Camera className="h-3.5 w-3.5" />
               Snapshot State
@@ -225,7 +256,7 @@ function TraceabilityMatrixContent() {
               size="sm"
               onClick={handleExportAudit}
               disabled={!traceData || isLoading || isTenantLoading}
-              className="h-8 gap-1.5 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium"
+              className="h-8 gap-1.5 text-xs"
             >
               <Download className="h-3.5 w-3.5" />
               Export Audit
@@ -235,132 +266,153 @@ function TraceabilityMatrixContent() {
       </div>
 
       {errorMessage && !isTenantLoading && (
-        <div className="p-3.5 rounded-md border border-rose-900/60 bg-rose-950/20 text-rose-300 text-xs flex items-center gap-2.5">
-          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-          <span>{errorMessage}</span>
-        </div>
+        <ErrorBanner
+          message={errorMessage}
+          onRetry={() => void loadData()}
+          retrying={isLoading}
+          onDismiss={() => setErrorMessage(null)}
+        />
       )}
 
-      {/* Snapshot Creation Modal Dialog */}
-      {showSnapshotDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-lg border border-[#26262C] bg-[#0E0E11] p-5 shadow-2xl space-y-3.5">
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-zinc-100">Save Governance Snapshot</h3>
-              <p className="text-xs text-zinc-400">
-                Create an immutable governance snapshot of the full delivery spine, gaps, and health scores for compliance audits.
-              </p>
-            </div>
-            <form onSubmit={handleCreateSnapshot} className="space-y-3">
-              <input
-                type="text"
-                placeholder="e.g. Release v1.0 Production Audit"
-                value={snapshotLabel}
-                onChange={(e) => setSnapshotLabel(e.target.value)}
-                required
-                className="h-8 w-full rounded-md border border-[#26262C] bg-[#09090B] px-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
-              />
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowSnapshotDialog(false)}
-                  className="h-8 text-xs border-[#26262C]"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={isSnapshotting || !snapshotLabel.trim()}
-                  className="h-8 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium"
-                >
-                  {isSnapshotting ? "Saving..." : "Save Snapshot"}
-                </Button>
-              </div>
-            </form>
+      {/* Accessible Snapshot Creation Dialog */}
+      <Dialog
+        open={showSnapshotDialog}
+        onOpenChange={(next) => !isSnapshotting && setShowSnapshotDialog(next)}
+        maxWidthClass="max-w-md"
+      >
+        <DialogHeader>
+          <div>
+            <DialogTitle>Save Governance Snapshot</DialogTitle>
+            <DialogDescription>
+              Create an immutable governance snapshot of the full delivery spine, gaps, and health scores for compliance audits.
+            </DialogDescription>
           </div>
-        </div>
-      )}
+          <DialogClose onClose={() => !isSnapshotting && setShowSnapshotDialog(false)} />
+        </DialogHeader>
+        <form onSubmit={(e) => void handleCreateSnapshot(e)} className="mt-3 space-y-3">
+          <div className="space-y-1">
+            <label htmlFor={snapshotInputId} className="block text-xs font-medium text-zinc-200">
+              Snapshot Label
+            </label>
+            <Input
+              id={snapshotInputId}
+              type="text"
+              placeholder="e.g. Release v1.0 Production Audit"
+              value={snapshotLabel}
+              onChange={(e) => setSnapshotLabel(e.target.value)}
+              autoFocus
+              required
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSnapshotting}
+              onClick={() => setShowSnapshotDialog(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={isSnapshotting || !snapshotLabel.trim()}>
+              {isSnapshotting ? "Saving..." : "Save Snapshot"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
 
       {/* Health & Governance KPI Card Strip */}
-      {health && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Project Lineage</span>
-              <Badge variant="outline" className={`font-mono text-[10px] uppercase font-semibold ${healthStatusColor}`}>
-                {health.status}
-              </Badge>
-            </div>
-            <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-100">
-              {health.healthScore} <span className="text-xs text-zinc-500 font-normal">/ 100</span>
-            </div>
-            <div className="w-full bg-[#1C1C21] rounded-full h-1 overflow-hidden">
-              <div
-                className={`h-full rounded-full ${health.status === "GREEN"
-                  ? "bg-emerald-500"
-                  : health.status === "AMBER"
-                    ? "bg-amber-500"
-                    : "bg-rose-500"
+      {(isLoading || isTenantLoading) && !health ? (
+        <KpiGridSkeleton count={4} />
+      ) : (
+        health && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-300">Project Lineage</span>
+                <Badge
+                  variant={
+                    health.status === "GREEN"
+                      ? "success"
+                      : health.status === "AMBER"
+                        ? "warning"
+                        : "destructive"
+                  }
+                  className="font-mono text-[10px] uppercase font-semibold"
+                >
+                  {health.status}
+                </Badge>
+              </div>
+              <div className="text-2xl font-semibold font-mono tabular-nums text-zinc-100">
+                {health.healthScore ?? 0} <span className="text-xs text-zinc-400 font-normal">/ 100</span>
+              </div>
+              <div className="w-full bg-[#1C1C21] rounded-full h-1.5 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    health.status === "GREEN"
+                      ? "bg-emerald-500"
+                      : health.status === "AMBER"
+                        ? "bg-amber-500"
+                        : "bg-rose-500"
                   }`}
-                style={{ width: `${health.healthScore}%` }}
-              />
+                  style={{ width: `${Math.min(100, Math.max(0, health.healthScore ?? 0))}%` }}
+                />
+              </div>
             </div>
-          </div>
 
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-            <div className="text-xs font-medium text-zinc-400">Requirements Complete</div>
-            <div className="text-2xl font-semibold text-emerald-400 font-mono tabular-nums">
-              {health.requirementsCompleted} <span className="text-xs text-zinc-500 font-normal">/ {health.totalRequirements}</span>
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs font-medium text-zinc-300">Requirements Complete</div>
+              <div className="text-2xl font-semibold text-emerald-300 font-mono tabular-nums">
+                {health.requirementsCompleted ?? 0}{" "}
+                <span className="text-xs text-zinc-400 font-normal">/ {health.totalRequirements ?? 0}</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono">
+                {(health.requirementsAtRisk ?? 0) > 0 ? (
+                  <span className="text-amber-300">{health.requirementsAtRisk} at risk</span>
+                ) : (
+                  "Continuous verification active"
+                )}
+              </div>
             </div>
-            <div className="text-[11px] text-zinc-500 font-mono">
-              {health.requirementsAtRisk > 0 ? (
-                <span className="text-amber-400">{health.requirementsAtRisk} at risk</span>
-              ) : (
-                "Continuous verification active"
-              )}
-            </div>
-          </div>
 
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-            <div className="text-xs font-medium text-zinc-400">Tasks & Code Lineage</div>
-            <div className="text-2xl font-semibold text-zinc-100 font-mono tabular-nums">
-              {health.openTasks} <span className="text-xs text-zinc-500 font-normal">active tasks</span>
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs font-medium text-zinc-300">Tasks &amp; Code Lineage</div>
+              <div className="text-2xl font-semibold text-zinc-100 font-mono tabular-nums">
+                {health.openTasks ?? 0} <span className="text-xs text-zinc-400 font-normal">active tasks</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono">
+                {health.activePrs ?? 0} pull requests linked across repositories
+              </div>
             </div>
-            <div className="text-[11px] text-zinc-500 font-mono">
-              {health.activePrs} pull requests linked across repositories
-            </div>
-          </div>
 
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-            <div className="text-xs font-medium text-zinc-400">Delivery Gaps Detected</div>
-            <div className="text-2xl font-semibold font-mono tabular-nums text-amber-400">
-              {gaps.length}
-            </div>
-            <div className="text-[11px] text-zinc-500 font-mono">
-              {health.blockedTasks > 0 ? (
-                <span className="text-rose-400 font-semibold">{health.blockedTasks} blocker(s) present</span>
-              ) : (
-                "Automated gap mitigation engine active"
-              )}
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs font-medium text-zinc-300">Delivery Gaps Detected</div>
+              <div className="text-2xl font-semibold font-mono tabular-nums text-amber-300">
+                {gaps.length}
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono">
+                {(health.blockedTasks ?? 0) > 0 ? (
+                  <span className="text-rose-300 font-semibold">{health.blockedTasks} blocker(s) present</span>
+                ) : (
+                  "Automated gap mitigation engine active"
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        )
       )}
 
       {/* Health Reasons Alerts */}
       {health?.reasons && health.reasons.length > 0 && (
         <div className="rounded-lg border border-[#1C1C21] bg-[#141418] p-3.5 space-y-2">
-          <div className="text-xs font-semibold uppercase text-zinc-400 flex items-center gap-1.5 tracking-wider">
-            <ShieldCheck className="h-4 w-4 text-zinc-300" />
+          <div className="text-xs font-semibold uppercase text-zinc-300 flex items-center gap-1.5 tracking-wider">
+            <ShieldCheck className="h-4 w-4 text-zinc-200" />
             Deterministic Governance Audit Notes
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {health.reasons.map((r, i) => (
-              <div key={i} className="flex items-center gap-2 text-xs text-zinc-300">
-                <div className="h-1.5 w-1.5 rounded-full bg-zinc-500 shrink-0" />
+              <div key={i} className="flex items-center gap-2 text-xs text-zinc-200">
+                <div className="h-1.5 w-1.5 rounded-full bg-zinc-400 shrink-0" />
                 <span>{r}</span>
               </div>
             ))}
@@ -369,82 +421,66 @@ function TraceabilityMatrixContent() {
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex border-b border-[#1C1C21] gap-6 text-xs font-medium text-zinc-400">
-        <button
-          onClick={() => setActiveTab("spine")}
-          className={`pb-2.5 transition-colors ${activeTab === "spine"
-            ? "text-zinc-100 border-b-2 border-zinc-100 font-semibold"
-            : "hover:text-zinc-200"
+      <div className="flex overflow-x-auto border-b border-[#1C1C21] gap-5 text-xs font-medium text-zinc-400" role="tablist">
+        {(
+          [
+            { id: "spine", label: `Delivery Spine Flow (${traceData?.chains?.length || 0})` },
+            { id: "gaps", label: "Gap Inspector", badge: gaps.length },
+            { id: "snapshots", label: `Historical Snapshots (${snapshots.length})` },
+            { id: "repositories", label: `Connected Repositories (${linkedRepos.length})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`pb-2.5 whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer ${
+              activeTab === tab.id
+                ? "text-zinc-100 border-b-2 border-zinc-100 font-semibold"
+                : "hover:text-zinc-200"
             }`}
-        >
-          Delivery Spine Flow ({traceData?.chains?.length || 0})
-        </button>
-        <button
-          onClick={() => setActiveTab("gaps")}
-          className={`pb-2.5 transition-colors flex items-center gap-1.5 ${activeTab === "gaps"
-            ? "text-zinc-100 border-b-2 border-zinc-100 font-semibold"
-            : "hover:text-zinc-200"
-            }`}
-        >
-          Gap Inspector
-          {gaps.length > 0 && (
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono text-amber-400 border-amber-900">
-              {gaps.length}
-            </Badge>
-          )}
-        </button>
-        <button
-          onClick={() => setActiveTab("snapshots")}
-          className={`pb-2.5 transition-colors flex items-center gap-1.5 ${activeTab === "snapshots"
-            ? "text-zinc-100 border-b-2 border-zinc-100 font-semibold"
-            : "hover:text-zinc-200"
-            }`}
-        >
-          Historical Snapshots ({snapshots.length})
-        </button>
-        <button
-          onClick={() => setActiveTab("repositories")}
-          className={`pb-2.5 transition-colors flex items-center gap-1.5 ${activeTab === "repositories"
-            ? "text-zinc-100 border-b-2 border-zinc-100 font-semibold"
-            : "hover:text-zinc-200"
-            }`}
-        >
-          Connected Repositories ({traceData?.repositories?.length || repositories.length})
-        </button>
+          >
+            {tab.label}
+            {"badge" in tab && tab.badge > 0 && (
+              <Badge variant="warning" className="text-[10px] px-1.5 py-0 font-mono">
+                {tab.badge}
+              </Badge>
+            )}
+          </button>
+        ))}
       </div>
 
-      {/* Tab 1: Delivery Spine Flow */}
       {activeTab === "spine" && (
         <TraceabilitySpineFlow
           chains={traceData?.chains || []}
           isLoading={isLoading || isTenantLoading}
-          onSync={handleSync}
+          onSync={() => void handleSync()}
         />
       )}
 
-      {/* Tab 2: Gap Inspector */}
-      {activeTab === "gaps" && (
-        (isLoading || isTenantLoading) ? (
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-12 text-center space-y-2">
-            <RefreshCw className="h-5 w-5 text-zinc-400 animate-spin mx-auto" />
-            <div className="text-xs font-mono text-zinc-300">Auditing Governance Gaps...</div>
-          </div>
+      {activeTab === "gaps" &&
+        (isLoading || isTenantLoading ? (
+          <CardListSkeleton count={4} />
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5">
-              <div className="text-xs text-zinc-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5">
+              <div className="text-xs text-zinc-300">
                 Showing {filteredGaps.length} of {gaps.length} detected governance gaps across the delivery spine.
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-zinc-400">Filter Severity:</span>
                 {(["ALL", "HIGH", "MEDIUM", "LOW"] as const).map((sev) => (
                   <button
                     key={sev}
+                    type="button"
                     onClick={() => setGapFilter(sev)}
-                    className={`rounded px-2 py-0.5 text-xs font-medium font-mono transition-colors ${gapFilter === sev
-                      ? "bg-zinc-100 text-zinc-900 font-semibold"
-                      : "bg-[#141418] text-zinc-400 hover:text-zinc-200 border border-[#26262C]"
-                      }`}
+                    className={`rounded px-2 py-0.5 text-xs font-medium font-mono transition-colors cursor-pointer ${
+                      gapFilter === sev
+                        ? "bg-zinc-100 text-zinc-900 font-semibold"
+                        : "bg-[#141418] text-zinc-300 hover:text-white border border-[#26262C]"
+                    }`}
                   >
                     {sev}
                   </button>
@@ -453,28 +489,23 @@ function TraceabilityMatrixContent() {
             </div>
 
             {filteredGaps.length === 0 ? (
-              <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-12 text-center space-y-2">
-                <CheckCircle2 className="h-6 w-6 text-emerald-400 mx-auto" />
-                <h3 className="text-sm font-semibold text-zinc-200">Zero Governance Gaps Detected</h3>
-                <p className="text-xs text-zinc-400">All requirements, tasks, PRs, and verification suites satisfy integrity invariants.</p>
-              </div>
+              <EmptyState
+                icon={CheckCircle2}
+                title="Zero Governance Gaps Detected"
+                description="All requirements, tasks, PRs, and verification suites satisfy integrity invariants."
+              />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredGaps.map((gap, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-semibold text-zinc-200">
-                        {gap.gapType}
-                      </span>
+                  <div key={idx} className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-zinc-100">{gap.gapType}</span>
                       <Badge
                         variant={
                           gap.severity === "HIGH" || gap.severity === "CRITICAL"
                             ? "destructive"
                             : gap.severity === "MEDIUM"
-                              ? "outline"
+                              ? "warning"
                               : "secondary"
                         }
                         className="text-[10px] font-mono"
@@ -483,10 +514,10 @@ function TraceabilityMatrixContent() {
                       </Badge>
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-zinc-200">{gap.artifactName}</div>
+                      <div className="text-xs font-semibold text-zinc-100">{gap.artifactName}</div>
                       <div className="text-xs text-zinc-400 mt-1">{gap.evidence}</div>
                     </div>
-                    <div className="p-2.5 rounded bg-[#141418] border border-[#1C1C21] text-[11px] text-amber-300/90 flex items-start gap-2">
+                    <div className="p-2.5 rounded bg-[#141418] border border-[#1C1C21] text-[11px] text-amber-200 flex items-start gap-2">
                       <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
                       <span>{gap.recommendation}</span>
                     </div>
@@ -495,60 +526,51 @@ function TraceabilityMatrixContent() {
               </div>
             )}
           </div>
-        )
-      )}
+        ))}
 
-      {/* Tab 3: Historical Snapshots */}
-      {activeTab === "snapshots" && (
-        (isLoading || isTenantLoading) ? (
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-12 text-center space-y-2">
-            <RefreshCw className="h-5 w-5 text-zinc-400 animate-spin mx-auto" />
-            <div className="text-xs font-mono text-zinc-300">Loading Governance Snapshots...</div>
-          </div>
+      {activeTab === "snapshots" &&
+        (isLoading || isTenantLoading ? (
+          <CardListSkeleton count={3} />
         ) : (
           <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-zinc-200">Immutable Governance Snapshots</h3>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowSnapshotDialog(true)}
-                className="gap-1.5 text-xs h-8 border-[#26262C]"
-              >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-zinc-100">Immutable Governance Snapshots</h3>
+              <Button variant="outline" size="sm" onClick={() => setShowSnapshotDialog(true)} className="gap-1.5 text-xs h-8">
                 <Camera className="h-3.5 w-3.5" />
                 New Snapshot
               </Button>
             </div>
 
             {snapshots.length === 0 ? (
-              <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-12 text-center space-y-2">
-                <Clock className="h-6 w-6 text-zinc-500 mx-auto" />
-                <h3 className="text-sm font-semibold text-zinc-200">No Snapshots Created Yet</h3>
-                <p className="text-xs text-zinc-400">Save snapshots at major milestones or PR merges for immutable compliance records.</p>
-              </div>
+              <EmptyState
+                icon={Clock}
+                title="No Snapshots Created Yet"
+                description="Save snapshots at major milestones or PR merges for immutable compliance records."
+                actionLabel="Create First Snapshot"
+                onAction={() => setShowSnapshotDialog(true)}
+              />
             ) : (
               <div className="space-y-2">
                 {snapshots.map((snap) => (
                   <div
                     key={snap.id}
-                    className="flex items-center justify-between p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11]"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11]"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-zinc-200">{snap.snapshotName}</span>
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-zinc-100">{snap.snapshotName}</span>
                         {snap.prNumber && (
-                          <Badge variant="outline" className="font-mono text-[10px] border-[#26262C]">
+                          <Badge variant="outline" className="font-mono text-[10px]">
                             PR #{snap.prNumber}
                           </Badge>
                         )}
                         {snap.commitSha && (
-                          <Badge variant="outline" className="font-mono text-[10px] border-[#26262C]">
-                            {snap.commitSha.substring(0, 7)}
-                          </Badge>
+                          <TruncatedMonoId value={snap.commitSha} length={7} />
                         )}
                       </div>
-                      <p className="text-[11px] text-zinc-500 font-mono">
-                        Captured on {new Date(snap.createdAt).toLocaleString()}
+                      <p className="text-[11px] text-zinc-400 font-mono flex items-center gap-1.5">
+                        <span>Captured</span>
+                        <RelativeTime value={snap.createdAt} />
                       </p>
                     </div>
                     <Button
@@ -556,14 +578,17 @@ function TraceabilityMatrixContent() {
                       size="sm"
                       onClick={() => {
                         try {
-                          const parsed = JSON.parse(snap.snapshotData);
+                          const parsed = JSON.parse(snap.snapshotData) as ProjectTraceabilityResponse;
                           setTraceData(parsed);
                           setActiveTab("spine");
+                          toast.info(`Viewing snapshot "${snap.snapshotName}".`);
                         } catch {
-                          alert("Failed to parse snapshot data.");
+                          const msg = "Failed to parse snapshot payload.";
+                          setErrorMessage(msg);
+                          toast.error(msg);
                         }
                       }}
-                      className="text-xs h-7 border-[#26262C]"
+                      className="text-xs h-7 shrink-0"
                     >
                       View Snapshot
                     </Button>
@@ -572,93 +597,98 @@ function TraceabilityMatrixContent() {
               </div>
             )}
           </div>
-        )
-      )}
+        ))}
 
-      {/* Tab 4: Connected Repositories */}
-      {activeTab === "repositories" && (
-        (isLoading || isTenantLoading) ? (
-          <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-12 text-center space-y-2">
-            <RefreshCw className="h-5 w-5 text-zinc-400 animate-spin mx-auto" />
-            <div className="text-xs font-mono text-zinc-300">Loading Connected Repositories...</div>
-          </div>
+      {activeTab === "repositories" &&
+        (isLoading || isTenantLoading ? (
+          <CardListSkeleton count={3} />
         ) : (
           <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-zinc-200">Project Connected Repositories</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-zinc-100">Project Connected Repositories</h3>
               <Link href="/repositories">
-                <Button variant="outline" size="sm" className="gap-1.5 text-xs h-8 border-[#26262C]">
+                <Button variant="outline" size="sm" className="gap-1.5 text-xs h-8">
                   <PlusCircle className="h-3.5 w-3.5" />
                   Manage Source Control
                 </Button>
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {(traceData?.repositories || repositories).map((repo: any) => {
-                const syncInfo = resolveProjectRepoSyncPresentation(repo, authoritativeRepos);
-                const badgeClass =
-                  syncInfo.tone === "emerald"
-                    ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                    : syncInfo.tone === "rose"
-                      ? "text-rose-400 border-rose-900 bg-rose-950/20"
-                      : syncInfo.tone === "amber"
-                        ? "text-amber-400 border-amber-900 bg-amber-950/20"
-                        : syncInfo.tone === "sky"
-                          ? "text-sky-400 border-sky-900 bg-sky-950/20"
-                          : "text-zinc-400 border-zinc-700 bg-zinc-900/40";
-                return (
-                  <div
-                    key={repo.id || repo.repositoryId}
-                    className="p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11] space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <GitBranch className="h-4 w-4 text-zinc-400 shrink-0" />
-                        <span className="font-medium text-sm text-zinc-200 truncate">
-                          {repo.repositoryName || repo.name || "Connected Repository"}
-                        </span>
+            {linkedRepos.length === 0 ? (
+              <EmptyState
+                icon={GitBranch}
+                title="No Repositories Linked"
+                description="Link a connected GitHub repository to this project to track commits, PRs, and AST blast radius."
+                secondaryAction={
+                  <Link href="/repositories">
+                    <Button size="sm" className="h-8 text-xs">
+                      Go to Repositories
+                    </Button>
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {linkedRepos.map((repo) => {
+                  const syncInfo = resolveProjectRepoSyncPresentation(repo, authoritativeRepos);
+                  const badgeClass =
+                    syncInfo.tone === "emerald"
+                      ? "text-emerald-300 border-emerald-800 bg-emerald-950/30"
+                      : syncInfo.tone === "rose"
+                        ? "text-rose-300 border-rose-800 bg-rose-950/30"
+                        : syncInfo.tone === "amber"
+                          ? "text-amber-200 border-amber-800 bg-amber-950/30"
+                          : syncInfo.tone === "sky"
+                            ? "text-sky-300 border-sky-800 bg-sky-950/30"
+                            : "text-zinc-300 border-zinc-700 bg-zinc-900/40";
+                  return (
+                    <div
+                      key={repo.id || repo.repositoryId}
+                      className="p-3.5 rounded-lg border border-[#1C1C21] bg-[#0E0E11] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <GitBranch className="h-4 w-4 text-zinc-400 shrink-0" />
+                          <span className="font-mono font-medium text-sm text-zinc-100 truncate">
+                            {repo.repositoryName || repo.name || "Connected Repository"}
+                          </span>
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className={`font-mono text-[10px] shrink-0 ${badgeClass}`}
+                          title={syncInfo.lastError || undefined}
+                        >
+                          {syncInfo.label}
+                        </Badge>
                       </div>
-                      <Badge
-                        variant="outline"
-                        className={`font-mono text-[10px] shrink-0 ${badgeClass}`}
-                        title={syncInfo.lastError || undefined}
-                      >
-                        {syncInfo.label}
-                      </Badge>
-                    </div>
-                    <div className="text-[11px] text-zinc-500 font-mono">
-                      Repository ID: {repo.repositoryId || repo.id}
-                    </div>
-                    {syncInfo.lastError && (syncInfo.tone === "rose" || syncInfo.tone === "amber") && (
-                      <div
-                        className={`text-[11px] font-mono truncate ${syncInfo.tone === "rose" ? "text-rose-400/90" : "text-amber-300/90"
+                      <div className="text-[11px] text-zinc-400 font-mono flex items-center gap-1.5">
+                        <span>Repository ID:</span>
+                        <TruncatedMonoId value={repo.repositoryId || repo.id} length={12} />
+                      </div>
+                      {syncInfo.lastError && (syncInfo.tone === "rose" || syncInfo.tone === "amber") && (
+                        <div
+                          className={`text-[11px] font-mono truncate ${
+                            syncInfo.tone === "rose" ? "text-rose-300" : "text-amber-200"
                           }`}
-                        title={syncInfo.lastError}
-                      >
-                        {syncInfo.lastError}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                          title={syncInfo.lastError}
+                        >
+                          {syncInfo.lastError}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        )
-      )}
+        ))}
     </div>
   );
 }
 
 export default function TraceabilityMatrixPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-center text-zinc-500 text-xs font-mono">
-          Loading traceability matrix...
-        </div>
-      }
-    >
+    <Suspense fallback={<CardListSkeleton count={4} />}>
       <TraceabilityMatrixContent />
     </Suspense>
   );

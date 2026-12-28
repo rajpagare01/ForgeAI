@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgeai.testing.domain.event.DomainEvent;
 import com.forgeai.testing.domain.event.EventEnvelope;
+import com.forgeai.testing.domain.event.QualityGateEvaluatedEvent;
 import com.forgeai.testing.domain.event.TestRunCompletedEvent;
 import com.forgeai.testing.domain.event.TestRunFailedEvent;
 import com.forgeai.testing.infrastructure.logging.StructuredLogger;
@@ -237,6 +238,7 @@ public class OutboxPublisherRelay {
         DomainEvent domainEvent = switch (eventType) {
             case "TEST_RUN_COMPLETED" -> objectMapper.treeToValue(payloadNode, TestRunCompletedEvent.class);
             case "TEST_RUN_FAILED" -> objectMapper.treeToValue(payloadNode, TestRunFailedEvent.class);
+            case "QUALITY_GATE_EVALUATED" -> objectMapper.treeToValue(payloadNode, QualityGateEvaluatedEvent.class);
             default -> null;
         };
 

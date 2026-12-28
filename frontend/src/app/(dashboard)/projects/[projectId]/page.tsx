@@ -80,6 +80,8 @@ import {
   DialogClose,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PageSkeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 
 const COLUMNS: { id: TaskStatus; label: string; dotColor: string; borderColor: string }[] = [
@@ -151,9 +153,23 @@ function ProjectDetailContent() {
     });
   }, []);
 
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expansionSeqRef = useRef<number>(0);
+  const [todayEpochMs, setTodayEpochMs] = useState<number | null>(null);
+  const [pendingUnlinkRepo, setPendingUnlinkRepo] = useState<{ id: string; name: string } | null>(null);
+  const [isUnlinkingRepo, setIsUnlinkingRepo] = useState(false);
+
+  useEffect(() => {
+    setTodayEpochMs(Date.now());
+    return () => {
+      if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
+    };
+  }, []);
+
   const showNotification = (msg: string) => {
     setNotification(msg);
-    setTimeout(() => setNotification(null), 4000);
+    if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
+    notificationTimerRef.current = setTimeout(() => setNotification(null), 4000);
   };
 
   // Create Task modal state
@@ -461,6 +477,8 @@ function ProjectDetailContent() {
   }, [rawProjectId, activeWorkspace?.id, activeWorkspace?.organizationId, currentOrg?.id, isPersonalWorkspace, isTenantLoading, loadProjectTasks, loadProjectRequirements, loadAssignableMembers]);
 
   const loadExpansionMetadata = useCallback(async (projectIdToLoad: string) => {
+    const reqWsId = activeWorkspaceIdRef.current || "default";
+    const seq = ++expansionSeqRef.current;
     const [spRes, msRes, lblRes, wfRes, anRes] = await Promise.allSettled([
       apiClient.listSprints<Sprint[]>(projectIdToLoad),
       apiClient.listMilestones<Milestone[]>(projectIdToLoad),
@@ -468,7 +486,13 @@ function ProjectDetailContent() {
       apiClient.getProjectWorkflow<WorkflowColumn[]>(projectIdToLoad),
       apiClient.getProjectAnalytics<ProjectAnalytics>(projectIdToLoad),
     ]);
-    if (activeProjectIdRef.current !== projectIdToLoad) return;
+    if (
+      seq !== expansionSeqRef.current ||
+      activeProjectIdRef.current !== projectIdToLoad ||
+      (activeWorkspaceIdRef.current || "default") !== reqWsId
+    ) {
+      return;
+    }
     if (spRes.status === "fulfilled" && Array.isArray(spRes.value)) setSprints(spRes.value);
     if (msRes.status === "fulfilled" && Array.isArray(msRes.value)) setMilestones(msRes.value);
     if (lblRes.status === "fulfilled" && Array.isArray(lblRes.value)) setLabels(lblRes.value);
@@ -710,14 +734,18 @@ function ProjectDetailContent() {
 
   const handleUnlinkRepo = async (repoId: string, repoName: string) => {
     if (!rawProjectId) return;
+    setIsUnlinkingRepo(true);
     try {
       await apiClient.unlinkProjectRepository(rawProjectId, repoId);
+      setPendingUnlinkRepo(null);
       showNotification(`✓ Repository "${repoName}" unlinked from project.`);
       workspaceCache.invalidateScope({ workspaceId: activeWorkspace?.id, projectId: rawProjectId });
       await fetchProjectData();
     } catch (err: any) {
       console.error("Failed to unlink repository:", err);
       setError(formatUserError(err, "Failed to unlink repository."));
+    } finally {
+      setIsUnlinkingRepo(false);
     }
   };
 
@@ -1029,8 +1057,9 @@ function ProjectDetailContent() {
                     {name}
                     <button
                       type="button"
-                      onClick={() => handleUnlinkRepo(repoId, name)}
-                      className="text-zinc-500 hover:text-rose-400 ml-1 font-bold cursor-pointer"
+                      onClick={() => setPendingUnlinkRepo({ id: repoId, name })}
+                      aria-label={`Unlink repository ${name}`}
+                      className="text-zinc-500 hover:text-rose-400 ml-1 font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 rounded-sm"
                       title="Unlink repository from project"
                     >
                       &times;
@@ -1445,7 +1474,7 @@ function ProjectDetailContent() {
                         {task.dueDate && (
                           <span
                             className={`rounded border px-1 ${
-                              task.status !== "DONE" && Date.parse(task.dueDate) < Date.now()
+                              todayEpochMs !== null && task.status !== "DONE" && Date.parse(task.dueDate) < todayEpochMs
                                 ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
                                 : "border-[#26262C] bg-[#0E0E11] text-zinc-400"
                             }`}
@@ -1953,13 +1982,33 @@ function ProjectDetailContent() {
           showNotification("✓ Archived specification");
         }}
       />
+
+      <ConfirmDialog
+        open={Boolean(pendingUnlinkRepo)}
+        onOpenChange={(open) => {
+          if (!open && !isUnlinkingRepo) setPendingUnlinkRepo(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingUnlinkRepo) return;
+          await handleUnlinkRepo(pendingUnlinkRepo.id, pendingUnlinkRepo.name);
+        }}
+        title="Unlink repository?"
+        description={
+          pendingUnlinkRepo
+            ? `Unlink "${pendingUnlinkRepo.name}" from ${project?.name || "this project"}? The repository will remain connected to your workspace.`
+            : ""
+        }
+        confirmLabel="Unlink repository"
+        variant="destructive"
+        isPending={isUnlinkingRepo}
+      />
     </div>
   );
 }
 
 export default function ProjectDetailPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center font-mono text-zinc-500 text-xs">Loading project details...</div>}>
+    <Suspense fallback={<PageSkeleton />}>
       <ProjectDetailContent />
     </Suspense>
   );

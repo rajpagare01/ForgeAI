@@ -35,11 +35,12 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
 
     async def generate_embedding(self, text: str) -> List[float]:
         # Production requirement: Must use real embedding provider unless test mode is explicitly enabled
-        is_production = settings.ENVIRONMENT == "production"
+        is_production = (settings.ENVIRONMENT or "").strip().lower() in ("prod", "production")
+        env_lower = (settings.ENVIRONMENT or "").strip().lower()
         is_test_mode = (
             not is_production
             and (
-                settings.ENVIRONMENT in ("test", "dev", "development")
+                env_lower in ("test", "dev", "development")
                 or settings.ALLOW_TEST_FALLBACK
                 or bool(self.api_key and any(self.api_key.startswith(p) for p in ("mock", "test")))
                 or "pytest" in sys.modules

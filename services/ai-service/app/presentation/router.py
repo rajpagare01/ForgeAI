@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.infrastructure.llm.provider import AIUnavailableException
 from app.presentation.dependencies import (
     get_tenant_org_id,
+    get_tenant_user_id,
     get_trace_id,
     check_ai_quota,
     verify_internal_attestation,
@@ -245,13 +246,6 @@ async def get_services():
     return indexing_service, retrieval_service, orchestration_service, analysis_repo, test_rec_repo, test_feedback_repo, merge_eval_repo, dep_repo, sec_repo, rel_repo, remediation_service
 
 
-
-
-@router.get("/healthz")
-@router.get("/health")
-async def health_check():
-    """Liveness & readiness probe for AI intelligence service"""
-    return {"status": "ok", "service": "ai-service"}
 
 
 @router.post("/index/enqueue", response_model=EnqueueIndexJobResponse, status_code=202)
@@ -1475,16 +1469,18 @@ async def approve_action(
     action_id: str,
     req: ApproveActionRequest,
     org_id: UUID = Depends(get_tenant_org_id),
+    user_id: Optional[UUID] = Depends(get_tenant_user_id),
 ):
     """
     Human Approval Gate: Explicitly records developer approval for an engineering action.
     """
     services = await get_services()
     remediation_service: RemediationService = services[10]
+    effective_actor = str(user_id) if user_id else (req.actor_id or "system")
     action = await remediation_service.approve_action(
         organization_id=org_id,
         action_id=action_id,
-        actor_id=req.actor_id,
+        actor_id=effective_actor,
         comment=req.comment,
     )
     return EngineeringActionDTO(
@@ -1519,16 +1515,18 @@ async def reject_action(
     action_id: str,
     req: RejectActionRequest,
     org_id: UUID = Depends(get_tenant_org_id),
+    user_id: Optional[UUID] = Depends(get_tenant_user_id),
 ):
     """
     Human Approval Gate: Explicitly records developer rejection for an engineering action.
     """
     services = await get_services()
     remediation_service: RemediationService = services[10]
+    effective_actor = str(user_id) if user_id else (req.actor_id or "system")
     action = await remediation_service.reject_action(
         organization_id=org_id,
         action_id=action_id,
-        actor_id=req.actor_id,
+        actor_id=effective_actor,
         reason=req.reason,
     )
     return EngineeringActionDTO(
@@ -1594,6 +1592,7 @@ async def apply_action_patch(
     action_id: str,
     req: ApplyActionRequest,
     org_id: UUID = Depends(get_tenant_org_id),
+    user_id: Optional[UUID] = Depends(get_tenant_user_id),
 ):
     """
     Controlled Patch Application Endpoint:
@@ -1605,10 +1604,11 @@ async def apply_action_patch(
     """
     services = await get_services()
     remediation_service: RemediationService = services[10]
+    effective_actor = str(user_id) if user_id else (req.actor_id or "system")
     return await remediation_service.apply_action(
         organization_id=org_id,
         action_id=action_id,
-        actor_id=req.actor_id,
+        actor_id=effective_actor,
         write_mode_override=req.write_mode,
     )
 
@@ -2274,11 +2274,13 @@ async def reject_document(
     actor_id = (req.actor_id if req and req.actor_id else None) or request.headers.get("X-User-Id", "system")
     try:
         doc = await doc_service.reject_document(org_id, document_id, actor_id=actor_id, reason=effective_reason)
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.warning(f"Failed to approve document {document_id}: {e}")
+        logger.warning(f"Failed to reject document {document_id}: {e}")
         if "404" in str(e) or "not found" in str(e).lower():
             raise HTTPException(status_code=404, detail="Document not found or unauthorized.")
-        raise HTTPException(status_code=400, detail="Unable to approve the document. Please check the document state and try again.")
+        raise HTTPException(status_code=400, detail="Unable to reject the document. Please check the document state and try again.")
 
     if isinstance(doc, dict) and "document" in doc:
         doc = doc["document"]

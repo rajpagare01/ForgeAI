@@ -99,6 +99,7 @@ class InvitationLifecycleTest {
         developerRole.setId(UUID.randomUUID());
         developerRole.setName("DEVELOPER");
         developerRole.setScope(RoleScope.ORGANIZATION);
+        developerRole.setSystemDefined(true);
     }
 
     @Test

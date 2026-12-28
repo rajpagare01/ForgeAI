@@ -17,8 +17,10 @@ import java.util.List;
 @Component
 public class TestingEntityDomainMapper {
 
-    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<TestStep>> STEP_LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<List<TestStep>> STEP_LIST_TYPE = new TypeReference<>() {
+    };
 
     private final ObjectMapper objectMapper;
 
@@ -80,7 +82,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestSuite toDomain(TestSuiteJpaEntity entity) {
-        if (entity == null) return null;
+        if (entity == null)
+            return null;
         return TestSuite.builder()
                 .id(entity.getId())
                 .organizationId(entity.getOrganizationId())
@@ -101,7 +104,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestSuiteJpaEntity toEntity(TestSuite domain) {
-        if (domain == null) return null;
+        if (domain == null)
+            return null;
         return TestSuiteJpaEntity.builder()
                 .id(domain.getId())
                 .organizationId(domain.getOrganizationId())
@@ -122,7 +126,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestCase toDomain(TestCaseJpaEntity entity) {
-        if (entity == null) return null;
+        if (entity == null)
+            return null;
         return TestCase.builder()
                 .id(entity.getId())
                 .organizationId(entity.getOrganizationId())
@@ -146,7 +151,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestCaseJpaEntity toEntity(TestCase domain) {
-        if (domain == null) return null;
+        if (domain == null)
+            return null;
         return TestCaseJpaEntity.builder()
                 .id(domain.getId())
                 .organizationId(domain.getOrganizationId())
@@ -170,7 +176,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestRun toDomain(TestRunJpaEntity entity) {
-        if (entity == null) return null;
+        if (entity == null)
+            return null;
         return TestRun.builder()
                 .id(entity.getId())
                 .organizationId(entity.getOrganizationId())
@@ -203,7 +210,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestRunJpaEntity toEntity(TestRun domain) {
-        if (domain == null) return null;
+        if (domain == null)
+            return null;
         return TestRunJpaEntity.builder()
                 .id(domain.getId())
                 .organizationId(domain.getOrganizationId())
@@ -236,7 +244,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestResult toDomain(TestResultJpaEntity entity) {
-        if (entity == null) return null;
+        if (entity == null)
+            return null;
         return TestResult.builder()
                 .id(entity.getId())
                 .organizationId(entity.getOrganizationId())
@@ -244,7 +253,8 @@ public class TestingEntityDomainMapper {
                 .scope(entity.getScope())
                 .testRunId(entity.getTestRunId())
                 .testCaseId(entity.getTestCaseId())
-                .status(entity.getStatus() != null ? TestResultStatus.valueOf(entity.getStatus()) : TestResultStatus.PASSED)
+                .status(entity.getStatus() != null ? TestResultStatus.valueOf(entity.getStatus())
+                        : TestResultStatus.PASSED)
                 .durationMs(entity.getDurationMs())
                 .errorMessage(entity.getErrorMessage())
                 .stackTrace(entity.getStackTrace())
@@ -259,12 +269,14 @@ public class TestingEntityDomainMapper {
     }
 
     public TestResultJpaEntity toEntity(TestResult domain) {
-        if (domain == null) return null;
+        if (domain == null)
+            return null;
         return TestResultJpaEntity.builder()
                 .id(domain.getId())
                 .organizationId(domain.getOrganizationId())
                 .workspaceId(domain.getWorkspaceId())
-                .scope(domain.getScope() != null ? domain.getScope() : (domain.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
+                .scope(domain.getScope() != null ? domain.getScope()
+                        : (domain.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
                 .testRunId(domain.getTestRunId())
                 .testCaseId(domain.getTestCaseId())
                 .status(domain.getStatus() != null ? domain.getStatus().name() : "PASSED")
@@ -282,7 +294,8 @@ public class TestingEntityDomainMapper {
     }
 
     public TestPlan toDomain(TestPlanJpaEntity entity) {
-        if (entity == null) return null;
+        if (entity == null)
+            return null;
         return TestPlan.builder()
                 .id(entity.getId())
                 .workspaceId(entity.getWorkspaceId())
@@ -302,19 +315,22 @@ public class TestingEntityDomainMapper {
     }
 
     public TestPlanJpaEntity toEntity(TestPlan domain) {
-        if (domain == null) return null;
+        if (domain == null)
+            return null;
         return TestPlanJpaEntity.builder()
                 .id(domain.getId())
                 .workspaceId(domain.getWorkspaceId())
                 .organizationId(domain.getOrganizationId())
-                .scope(domain.getScope() != null ? domain.getScope() : (domain.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
+                .scope(domain.getScope() != null ? domain.getScope()
+                        : (domain.getOrganizationId() != null ? "ORGANIZATION" : "PERSONAL"))
                 .projectId(domain.getProjectId())
                 .name(domain.getName())
                 .description(domain.getDescription())
                 .targetRelease(domain.getTargetRelease())
                 .status(domain.getStatus() != null ? domain.getStatus().name() : "DRAFT")
                 .createdBy(domain.getCreatedBy())
-                .suiteIds(domain.getSuiteIds() != null ? new LinkedHashSet<>(domain.getSuiteIds()) : new LinkedHashSet<>())
+                .suiteIds(domain.getSuiteIds() != null ? new LinkedHashSet<>(domain.getSuiteIds())
+                        : new LinkedHashSet<>())
                 .createdAt(domain.getCreatedAt())
                 .updatedAt(domain.getUpdatedAt())
                 .deletedAt(domain.getDeletedAt())
