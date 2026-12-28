@@ -290,19 +290,28 @@ export default function OrganizationSettingsPage() {
   // Member Handlers
   const handleAddExistingMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!orgId || !addMemberUserId.trim()) return;
+    const rawIdentifier = addMemberUserId.trim();
+    if (!orgId || !rawIdentifier) return;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawIdentifier);
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawIdentifier);
+    if (!isUuid && !isEmail) {
+      setError("Enter a valid email address or User UUID.");
+      return;
+    }
     setIsAddingMember(true);
     setError(null);
     try {
-      await apiClient.addOrganizationMember(orgId, {
-        userId: addMemberUserId.trim(),
-        role: addMemberRole,
-      });
+      await apiClient.addOrganizationMember(
+        orgId,
+        isUuid
+          ? { userId: rawIdentifier, role: addMemberRole }
+          : { email: rawIdentifier.toLowerCase(), role: addMemberRole }
+      );
       setAddMemberUserId("");
       showToast("Member added directly to organization.");
       await loadOrgData();
     } catch (err) {
-      setError(formatUserError(err, "Failed to add member. Ensure User UUID is valid."));
+      setError(formatUserError(err, "Failed to add member. Verify the email address or User UUID."));
     } finally {
       setIsAddingMember(false);
     }
@@ -703,18 +712,24 @@ export default function OrganizationSettingsPage() {
                   Add Existing User Directly
                 </CardTitle>
                 <CardDescription className="text-xs text-zinc-400">
-                  Attach an existing ForgeAI account by User UUID and assign an organization role. For email onboarding, use the Invitations tab.
+                  Attach an existing ForgeAI account by email address or User UUID and assign an organization role. For users without an account yet, use the Invitations tab.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleAddExistingMember} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <Input
-                    placeholder="User UUID (e.g. 8d2f...)"
-                    value={addMemberUserId}
-                    onChange={(e) => setAddMemberUserId(e.target.value)}
-                    className="sm:col-span-2 h-8 text-xs font-mono"
-                    required
-                  />
+                  <div className="sm:col-span-2">
+                    <label htmlFor="add-member-identifier" className="sr-only">
+                      Email address or User UUID
+                    </label>
+                    <Input
+                      id="add-member-identifier"
+                      placeholder="Email (e.g. dev@company.com) or User UUID"
+                      value={addMemberUserId}
+                      onChange={(e) => setAddMemberUserId(e.target.value)}
+                      className="h-8 text-xs font-mono"
+                      required
+                    />
+                  </div>
                   <select
                     aria-label="Member Role"
                     value={addMemberRole}

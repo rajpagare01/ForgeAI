@@ -356,6 +356,18 @@ export default function RepositoriesPage() {
           return;
         }
       } catch (startErr: any) {
+        const status = typeof startErr?.status === "number" ? startErr.status : 0;
+        if (status >= 400 && status < 500 && status !== 404) {
+          setConnectionState("INSTALLATION_FAILED");
+          setError(
+            formatUserError(
+              startErr,
+              "This GitHub App installation is already connected to another workspace. Switch to that workspace or disconnect it there first."
+            )
+          );
+          setIsConnecting(false);
+          return;
+        }
         console.warn("Failed to generate dynamic installation state URL, using static fallback:", startErr);
       }
 

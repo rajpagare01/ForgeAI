@@ -12,6 +12,7 @@ import com.forgeai.identity.application.port.out.TeamRepository;
 import com.forgeai.identity.application.port.out.UserRepository;
 import com.forgeai.identity.domain.exception.*;
 import com.forgeai.identity.domain.model.*;
+import com.forgeai.identity.domain.valueobject.Email;
 import com.forgeai.identity.domain.valueobject.OrganizationSlug;
 import com.forgeai.identity.domain.event.MemberRoleChangedEvent;
 import com.forgeai.identity.domain.event.OrganizationCreatedEvent;
@@ -296,6 +297,31 @@ public class OrganizationService {
                 role != null ? role.getName() : "Unknown",
                 membership.getStatus().name()
         );
+    }
+
+    @Transactional
+    public OrganizationMembership addOrganizationMemberByIdentifier(
+            UUID organizationId,
+            UUID currentUserId,
+            UUID targetUserId,
+            String email,
+            String roleName) {
+        findActiveOrganization(organizationId);
+        verifyAuthority(currentUserId, organizationId, "OWNER");
+
+        UUID resolvedUserId = targetUserId;
+        if (resolvedUserId == null) {
+            if (email == null || email.isBlank()) {
+                throw new IllegalArgumentException("Provide either a valid email address or User UUID.");
+            }
+            Email emailVo = new Email(email.trim().toLowerCase(java.util.Locale.ROOT));
+            User targetUser = userRepository.findByEmail(emailVo)
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "No ForgeAI account found for that email. Use the Invitations tab to send them an invite."));
+            resolvedUserId = targetUser.getId();
+        }
+
+        return addOrganizationMember(organizationId, currentUserId, resolvedUserId, roleName);
     }
 
     @Transactional

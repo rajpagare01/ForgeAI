@@ -1078,7 +1078,7 @@ class ApiClient {
 
   public addOrganizationMember<T = unknown>(
     organizationId: string,
-    payload: { userId: string; role: string }
+    payload: { userId?: string; email?: string; role: string }
   ): Promise<T> {
     return this.post<T>(`/api/v1/organizations/${organizationId}/members`, payload);
   }

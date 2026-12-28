@@ -88,12 +88,13 @@ public class OrganizationController {
             @Valid @RequestBody AddMemberRequest request,
             Authentication authentication) {
         UUID userId = extractUserId(authentication);
-        OrganizationMembership membership = organizationService.addOrganizationMember(organizationId, userId, request.userId(), request.role());
-        
+        OrganizationMembership membership = organizationService.addOrganizationMemberByIdentifier(
+                organizationId, userId, request.userId(), request.email(), request.role());
+        UUID addedUserId = membership.getUserId();
+
         // Find member from list to get full details (username/email/roleName)
-        // In real app, we might return a simpler response or fetch it. For now, doing a small query:
         OrganizationMemberResponse response = organizationService.getOrganizationMembers(organizationId, userId).stream()
-                .filter(m -> m.userId().equals(request.userId()))
+                .filter(m -> m.userId().equals(addedUserId))
                 .findFirst()
                 .orElse(null);
                 

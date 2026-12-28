@@ -24,12 +24,26 @@ function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = resolveSafeRedirect(searchParams.get("redirect"));
+  const initialError = (() => {
+    const rawErr = searchParams.get("error");
+    if (rawErr && rawErr.trim()) return rawErr.trim().slice(0, 240);
+    if (searchParams.get("expired") === "true") {
+      return "Your session has expired. Please sign in again.";
+    }
+    return null;
+  })();
   const { login, completeMfaLogin } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
   const [loading, setLoading] = useState(false);
   const [githubLoading, setGithubLoading] = useState(false);
   const [githubConfigured, setGithubConfigured] = useState<boolean>(false);

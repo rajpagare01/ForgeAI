@@ -4,6 +4,7 @@ import com.forgeai.sourcecontrol.application.dto.GitHubConnectionResponse;
 import com.forgeai.sourcecontrol.application.service.GitHubConnectionService;
 import com.forgeai.sourcecontrol.application.service.GitHubInstallationDiscoveryService;
 import com.forgeai.sourcecontrol.application.service.GitHubInstallationStateService;
+import com.forgeai.sourcecontrol.domain.exception.DuplicateResourceException;
 import com.forgeai.sourcecontrol.domain.model.GitHubInstallation;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubAccessDeniedException;
 import com.forgeai.sourcecontrol.infrastructure.github.GitHubAppConfig;
@@ -98,6 +99,14 @@ public class GitHubConnectionController {
                         connected.installationId(), userId, effectiveWsId);
                 return ResponseEntity.ok(new InstallationStartResponse("auto-onboarded", localRedirect));
             }
+        } catch (GitHubAccessDeniedException ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : "";
+            if (msg.toLowerCase().contains("already claimed")) {
+                log.warn("[GitHub] Blocked redirect to GitHub install page because installation is already claimed: {}", msg);
+                throw new DuplicateResourceException(
+                        "Your GitHub App installation is already connected to another workspace. Switch to that workspace to use it, or disconnect it there first.");
+            }
+            log.debug("[GitHub] No existing installation auto-onboarded during startInstallation ({}); proceeding to GitHub install URL", msg);
         } catch (Exception e) {
             log.debug("[GitHub] No existing installation auto-onboarded during startInstallation ({}); proceeding to GitHub install URL", e.getMessage());
         }

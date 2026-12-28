@@ -69,15 +69,49 @@ function GitHubCallbackContent() {
       return;
     }
 
-    if (error) {
+    const oauthActionOnEntry =
+      typeof window !== "undefined" ? sessionStorage.getItem("forgeai_github_oauth_action") : null;
+    const isExplicitLinkFlow = oauthActionOnEntry === "link" && Boolean(isAuthenticated || apiClient.getAccessToken());
+
+    const redirectToLoginWithError = (message: string) => {
+      const target = `/login?error=${encodeURIComponent(message)}`;
       setStatus("error");
-      setErrorMessage(errorDescription || `GitHub returned error: ${error}`);
+      setErrorMessage(message);
+      router.replace(target);
+      redirectTimerRef.current = setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname.includes("/callback")) {
+          window.location.href = target;
+        }
+      }, 600);
+    };
+
+    if (error) {
+      const msg = errorDescription || `GitHub returned error: ${error}`;
+      if (!isExplicitLinkFlow) {
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("forgeai_github_oauth_action");
+          sessionStorage.removeItem("forgeai_post_login_redirect");
+        }
+        redirectToLoginWithError(msg);
+        return;
+      }
+      setStatus("error");
+      setErrorMessage(msg);
       return;
     }
 
     if (!code || !state) {
+      const msg = "Missing required OAuth parameters (code or state). Please try again.";
+      if (!isExplicitLinkFlow) {
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("forgeai_github_oauth_action");
+          sessionStorage.removeItem("forgeai_post_login_redirect");
+        }
+        redirectToLoginWithError(msg);
+        return;
+      }
       setStatus("error");
-      setErrorMessage("Missing required OAuth parameters (code or state). Please try again.");
+      setErrorMessage(msg);
       return;
     }
 
@@ -85,34 +119,36 @@ function GitHubCallbackContent() {
 
     const exchange = async () => {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const oauthAction =
+        typeof window !== "undefined" ? sessionStorage.getItem("forgeai_github_oauth_action") : null;
+      const storedRedirect =
+        typeof window !== "undefined" ? sessionStorage.getItem("forgeai_post_login_redirect") : null;
+      const isExplicitLink = oauthAction === "link";
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("forgeai_github_oauth_action");
+        sessionStorage.removeItem("forgeai_post_login_redirect");
+      }
+
       try {
         setStepMessage("Exchanging GitHub authorization credentials...");
         const callbackUri = `${window.location.origin}/auth/github/callback`;
 
-        const oauthAction = typeof window !== "undefined" ? sessionStorage.getItem("forgeai_github_oauth_action") : null;
-        const storedRedirect =
-          typeof window !== "undefined" ? sessionStorage.getItem("forgeai_post_login_redirect") : null;
-        const isExplicitLink = oauthAction === "link";
-        if (typeof window !== "undefined") {
-          sessionStorage.removeItem("forgeai_github_oauth_action");
-          sessionStorage.removeItem("forgeai_post_login_redirect");
-        }
-
-        let targetRoute = storedRedirect && storedRedirect.startsWith("/") && !storedRedirect.startsWith("//")
-          ? storedRedirect
-          : "/";
+        let targetRoute =
+          storedRedirect && storedRedirect.startsWith("/") && !storedRedirect.startsWith("//")
+            ? storedRedirect
+            : "/";
         const exchangePromise = (async () => {
           if (isExplicitLink && hasExistingSession) {
             setStepMessage("Linking GitHub identity to ForgeAI workspace...");
             await linkGitHubAccount(code, state, callbackUri);
-            setStepMessage("GitHub account successfully linked! Redirecting to repositories...");
-            targetRoute = "/repositories";
+            setStepMessage("GitHub account successfully linked! Redirecting to overview...");
+            targetRoute = "/";
             return;
           }
 
           setStepMessage("Establishing secure ForgeAI session & personal workspace...");
           await loginWithGitHub(code, state, callbackUri);
-          setStepMessage("Identity verified! Redirecting to workspace...");
+          setStepMessage("Identity verified! Redirecting to overview...");
         })();
 
         const timeoutPromise = new Promise<never>((_, reject) => {
@@ -120,7 +156,7 @@ function GitHubCallbackContent() {
             () =>
               reject(
                 new Error(
-                  "GitHub OAuth exchange timed out after 90 seconds. Network latency was high. Please click 'Try Again' or return to Sign In."
+                  "GitHub OAuth exchange timed out after 90 seconds. Please try signing in again."
                 )
               ),
             90000
@@ -130,15 +166,20 @@ function GitHubCallbackContent() {
         await Promise.race([exchangePromise, timeoutPromise]);
 
         setStatus("success");
-        router.push(targetRoute);
+        router.replace(targetRoute);
         redirectTimerRef.current = setTimeout(() => {
           if (typeof window !== "undefined" && window.location.pathname.includes("/callback")) {
             window.location.href = targetRoute;
           }
         }, 1200);
       } catch (err: unknown) {
+        const msg = formatUserError(err, "Failed to authenticate with GitHub. Please try again.");
+        if (!isExplicitLink || !hasExistingSession) {
+          redirectToLoginWithError(msg);
+          return;
+        }
         setStatus("error");
-        setErrorMessage(formatUserError(err, "Failed to authenticate with GitHub. Please try again."));
+        setErrorMessage(msg);
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
       }

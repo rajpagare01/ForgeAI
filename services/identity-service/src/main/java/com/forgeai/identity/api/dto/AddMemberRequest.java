@@ -1,15 +1,18 @@
 package com.forgeai.identity.api.dto;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 
 import java.util.UUID;
 
 public record AddMemberRequest(
-        @NotNull(message = "User ID is required")
         UUID userId,
-        
+
+        String email,
+
         @NotBlank(message = "Role is required")
         String role
 ) {
+    public AddMemberRequest(UUID userId, String role) {
+        this(userId, null, role);
+    }
 }
