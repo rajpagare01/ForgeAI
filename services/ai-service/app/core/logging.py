@@ -27,7 +27,7 @@ class StructuredJsonFormatter(logging.Formatter):
     def __init__(self, service_name: str = "ai-service"):
         super().__init__()
         self.service_name = service_name
-        self.environment = os.getenv("ENVIRONMENT", "production")
+        self.environment = os.getenv("ENVIRONMENT", "development")
 
     def format(self, record: logging.LogRecord) -> str:
         trace_id = trace_id_cv.get()

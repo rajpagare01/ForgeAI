@@ -44,8 +44,10 @@ class GroqProvider(LLMProvider):
         payload = {
             "model": self.model_name,
             "messages": messages,
-            "temperature": 0.2,
+            "temperature": float(kwargs["temperature"]) if kwargs.get("temperature") is not None else 0.2,
         }
+        if kwargs.get("max_tokens") is not None:
+            payload["max_tokens"] = int(kwargs["max_tokens"])
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",

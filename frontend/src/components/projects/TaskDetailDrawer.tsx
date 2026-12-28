@@ -822,17 +822,28 @@ export function TaskDetailDrawer({
                         <button
                           type="button"
                           onClick={() => void handleDownloadAttachment(att)}
-                          className="text-zinc-400 hover:text-white"
+                          aria-label={`Download ${att.fileName}`}
+                          title="Download attachment"
+                          className="text-zinc-400 hover:text-white cursor-pointer"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
+                          aria-label={`Delete ${att.fileName}`}
+                          title="Delete attachment"
                           onClick={async () => {
-                            await apiClient.deleteTaskAttachment(task.id, att.id);
-                            setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                            try {
+                              await apiClient.deleteTaskAttachment(task.id, att.id);
+                              setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                            } catch (err) {
+                              console.warn("Failed to delete attachment:", err);
+                              setErrorMsg(
+                                err instanceof Error ? err.message : "Failed to delete attachment.",
+                              );
+                            }
                           }}
-                          className="text-zinc-500 hover:text-rose-400"
+                          className="text-zinc-500 hover:text-rose-400 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

@@ -211,8 +211,8 @@ async def resolve_org_quota_limits(org_id: UUID) -> tuple[int, int]:
                 int(parsed.get("aiRpmLimit", default_rpm)),
                 int(parsed.get("aiDailyTokenLimit", default_daily)),
             )
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("Redis quota cache read failed for org %s (%s); falling back to identity service", org_id, e)
 
     try:
         headers = {}
@@ -236,8 +236,8 @@ async def resolve_org_quota_limits(org_id: UUID) -> tuple[int, int]:
                     settings.AI_QUOTA_CACHE_TTL_SECONDS,
                     json.dumps({"aiRpmLimit": rpm, "aiDailyTokenLimit": daily}),
                 )
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Redis quota cache write failed for org %s (%s)", org_id, e)
             return rpm, daily
     except Exception as e:
         logger.debug(f"Org quota lookup unavailable for {org_id} ({e}); using defaults")

@@ -28,7 +28,8 @@ public class RateLimiterConfig {
             }
 
             return ReactiveSecurityContextHolder.getContext()
-                    .map(ctx -> ctx.getAuthentication().getPrincipal())
+                    .mapNotNull(ctx -> ctx.getAuthentication())
+                    .mapNotNull(org.springframework.security.core.Authentication::getPrincipal)
                     .flatMap(principal -> {
                         if (principal instanceof Jwt jwt) {
                             String sub = jwt.getSubject();

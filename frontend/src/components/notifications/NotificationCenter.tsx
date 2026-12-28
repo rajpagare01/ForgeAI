@@ -54,7 +54,6 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
   const [sseConnected, setSseConnected] = useState(false);
   const [webhooks, setWebhooks] = useState<OutboundWebhookItem[]>([]);
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
-  const [newWebhookSecret, setNewWebhookSecret] = useState("");
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [deletingWebhook, setDeletingWebhook] = useState<OutboundWebhookItem | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
@@ -97,10 +96,31 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
     }
   }, []);
 
+  const loadPreferences = useCallback(async () => {
+    try {
+      const list = await apiClient.get<
+        Array<{ channel: string; eventType?: string; enabled: boolean }>
+      >("/api/v1/notifications/preferences");
+      if (Array.isArray(list)) {
+        const next: Record<string, boolean> = {};
+        for (const pref of list) {
+          if (pref?.channel && (!pref.eventType || pref.eventType === "*")) {
+            next[pref.channel.toUpperCase()] = Boolean(pref.enabled);
+          }
+        }
+        setChannelStates(next);
+      }
+    } catch (err) {
+      console.warn("Failed to load notification preferences:", err);
+      setError(formatUserError(err, "Unable to load notification preferences."));
+    }
+  }, []);
+
   useEffect(() => {
     setNotifications([]);
     setUnreadCount(0);
     setWebhooks([]);
+    setChannelStates({});
     setError(null);
     void loadInbox();
   }, [loadInbox, workspaceKey]);
@@ -108,8 +128,10 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
   useEffect(() => {
     if (open && tab === "webhooks") {
       void loadWebhooks();
+    } else if (open && tab === "prefs") {
+      void loadPreferences();
     }
-  }, [open, tab, loadWebhooks]);
+  }, [open, tab, loadWebhooks, loadPreferences]);
 
   useEffect(() => {
     const token = apiClient.getAccessToken();
@@ -259,7 +281,9 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
     setUpdatingChannel(channel);
     setError(null);
     try {
-      await apiClient.put("/api/v1/notifications/preferences", { channel, eventType, enabled });
+      await apiClient.put("/api/v1/notifications/preferences", {
+        preferences: [{ channel, eventType, enabled, webhookUrl: null }],
+      });
       setChannelStates((prev) => ({ ...prev, [channel]: enabled }));
       toast.success(`${channel} notifications ${enabled ? "enabled" : "muted"}.`);
     } catch (err) {
@@ -277,13 +301,11 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
     try {
       const created = await apiClient.post<OutboundWebhookItem>("/api/v1/webhooks/outbound", {
         url: newWebhookUrl.trim(),
-        secret: newWebhookSecret.trim() || undefined,
         events: ["*"],
       });
       setWebhooks((prev) => [created, ...prev]);
       setNewWebhookUrl("");
-      setNewWebhookSecret("");
-      toast.success("Outbound webhook registered.");
+      toast.success("Outbound webhook registered with an auto-generated signing secret.");
     } catch (err) {
       setError(formatUserError(err, "Failed to register outbound webhook (SSRF validation applies)"));
     } finally {
@@ -499,14 +521,10 @@ export const NotificationCenter: React.FC<Props> = ({ workspaceKey }) => {
                     onChange={(e) => setNewWebhookUrl(e.target.value)}
                     required
                   />
-                  <div className="flex gap-2">
-                    <Input
-                      type="text"
-                      aria-label="HMAC secret (optional)"
-                      placeholder="HMAC secret (optional)"
-                      value={newWebhookSecret}
-                      onChange={(e) => setNewWebhookSecret(e.target.value)}
-                    />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-zinc-400">
+                      An HMAC-SHA256 signing secret is generated automatically.
+                    </span>
                     <Button type="submit" size="sm" disabled={creatingWebhook} className="h-8 px-2.5 text-xs shrink-0 gap-1">
                       {creatingWebhook ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
                       Add

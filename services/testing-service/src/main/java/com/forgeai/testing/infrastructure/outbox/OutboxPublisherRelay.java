@@ -184,15 +184,16 @@ public class OutboxPublisherRelay {
                 }
 
                 if (structuredLogger != null) {
+                    java.util.Map<String, Object> deadMeta = new java.util.HashMap<>();
+                    deadMeta.put("eventId", entity.getId() != null ? entity.getId().toString() : null);
+                    deadMeta.put("eventType", entity.getEventType());
+                    deadMeta.put("attempts", attempts);
+                    deadMeta.put("maxAttempts", configuredMax);
                     structuredLogger.logEvent("ERROR", "outbox.event.dead_letter", "publish", "DEAD_LETTER", latency,
                             e.getClass().getSimpleName(),
                             "Testing outbox event " + entity.getId() + " moved to dead letter after " + attempts
                                     + " attempts: " + e.getMessage(),
-                            Map.of(
-                                    "eventId", entity.getId().toString(),
-                                    "eventType", entity.getEventType(),
-                                    "attempts", attempts,
-                                    "maxAttempts", configuredMax));
+                            deadMeta);
                 }
             } else {
                 entity.setStatus("RETRYING");
@@ -204,15 +205,16 @@ public class OutboxPublisherRelay {
                 }
 
                 if (structuredLogger != null) {
+                    java.util.Map<String, Object> retryMeta = new java.util.HashMap<>();
+                    retryMeta.put("eventId", entity.getId() != null ? entity.getId().toString() : null);
+                    retryMeta.put("eventType", entity.getEventType());
+                    retryMeta.put("attempts", attempts);
+                    retryMeta.put("nextRetryInSeconds", backoffSeconds);
                     structuredLogger.logEvent("WARN", "outbox.event.retry", "publish", "RETRYING", latency,
                             e.getClass().getSimpleName(),
                             "Testing outbox event " + entity.getId() + " failed attempt " + attempts + "; retrying in "
                                     + backoffSeconds + "s: " + e.getMessage(),
-                            Map.of(
-                                    "eventId", entity.getId().toString(),
-                                    "eventType", entity.getEventType(),
-                                    "attempts", attempts,
-                                    "nextRetryInSeconds", backoffSeconds));
+                            retryMeta);
                 }
             }
 

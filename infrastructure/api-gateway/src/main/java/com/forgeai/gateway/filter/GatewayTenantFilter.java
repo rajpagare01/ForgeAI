@@ -364,6 +364,9 @@ public class GatewayTenantFilter implements GlobalFilter, Ordered {
 
     private Mono<String> resolveUserOrgRole(String userId, String orgId, String token) {
         String cacheKey = REDIS_USER_ROLE_PREFIX + userId + ":" + orgId;
+        if (redisOperations == null) {
+            return fetchRoleFromIdentityService(userId, orgId, token, cacheKey);
+        }
 
         return redisOperations.opsForValue().get(cacheKey)
                 .onErrorResume(e -> Mono.empty())

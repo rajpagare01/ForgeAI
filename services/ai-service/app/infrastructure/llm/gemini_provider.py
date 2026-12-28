@@ -54,8 +54,18 @@ class GeminiProvider(LLMProvider):
                     # Run the blocking Gemini call in a threadpool with a strict timeout to keep async loop unblocked
                     import sys
                     call_timeout = 2.0 if "pytest" in sys.modules else float(settings.PROVIDER_TIMEOUT_SECONDS)
+                    gen_config = {}
+                    if kwargs.get("temperature") is not None:
+                        gen_config["temperature"] = float(kwargs["temperature"])
+                    if kwargs.get("max_tokens") is not None:
+                        gen_config["max_output_tokens"] = int(kwargs["max_tokens"])
+                    call_kwargs = {"generation_config": gen_config} if gen_config else {}
                     response = await asyncio.wait_for(
-                        asyncio.to_thread(model.generate_content, prompt),
+                        asyncio.to_thread(
+                            model.generate_content,
+                            prompt,
+                            **call_kwargs,
+                        ),
                         timeout=call_timeout,
                     )
                     if not response or not hasattr(response, "text") or response.text is None:

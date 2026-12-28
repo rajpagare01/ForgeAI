@@ -78,15 +78,26 @@ public class GlobalExceptionHandler {
         return enrichProblem(problem, "RESOURCE_CONFLICT");
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
-    public ProblemDetail handleIllegalArgument(Exception ex) {
-        log.warn("Illegal argument or state: {}", ex.getMessage());
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
+        log.warn("Illegal argument: {}", ex.getMessage());
         String safeDetail = sanitizeClientMessage(ex.getMessage(), "Some of the provided parameters were invalid. Please review your input.");
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, safeDetail);
         problem.setTitle("Bad Request");
         problem.setType(URI.create("https://forgeai.com/errors/bad-request"));
         problem.setProperty("message", safeDetail);
         return enrichProblem(problem, "BAD_REQUEST");
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ProblemDetail handleIllegalState(IllegalStateException ex) {
+        log.warn("Illegal state: {}", ex.getMessage());
+        String safeDetail = sanitizeClientMessage(ex.getMessage(), "The operation cannot be completed in the current state.");
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, safeDetail);
+        problem.setTitle("Conflict");
+        problem.setType(URI.create("https://forgeai.com/errors/conflict"));
+        problem.setProperty("message", safeDetail);
+        return enrichProblem(problem, "INVALID_STATE");
     }
 
     @ExceptionHandler(GitHubAppNotConfiguredException.class)
@@ -147,13 +158,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.dao.DataAccessException.class)
     public ProblemDetail handleDataAccessException(org.springframework.dao.DataAccessException ex) {
-        log.error("Database constraint or access error in source-control-service: {}", ex.getMessage(), ex);
-        String safeDetail = "Unable to save changes due to a workspace or repository conflict. Please refresh and try again.";
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, safeDetail);
-        problem.setTitle("Database Conflict");
-        problem.setType(URI.create("https://forgeai.com/errors/conflict"));
+        log.error("Database access error in source-control-service: {}", ex.getMessage(), ex);
+        String safeDetail = "Unable to complete request due to a database issue. Please try again in a moment.";
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, safeDetail);
+        problem.setTitle("Database Error");
+        problem.setType(URI.create("https://forgeai.com/errors/database-error"));
         problem.setProperty("message", safeDetail);
-        return enrichProblem(problem, "DATABASE_CONFLICT");
+        return enrichProblem(problem, "DATABASE_ERROR");
     }
 
     @ExceptionHandler(Exception.class)

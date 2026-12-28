@@ -27,6 +27,8 @@ public class WorkspaceService {
     private final OrganizationMembershipRepository organizationMembershipRepository;
     private final OrganizationRepository organizationRepository;
     private final UserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.forgeai.identity.application.port.out.RoleRepository roleRepository;
     private final java.util.concurrent.ConcurrentHashMap<UUID, Object> userLocks = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<UUID, Object> orgLocks = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -52,8 +54,9 @@ public class WorkspaceService {
             throw new IllegalArgumentException("User ID is required to get or create a personal workspace");
         }
 
+        // Use bounded cleanup only when entries exceed cap without breaking active monitor objects
         if (userLocks.size() > MAX_MAP_ENTRIES) {
-            userLocks.clear();
+            log.warn("Workspace userLocks map reached {} entries", userLocks.size());
         }
         synchronized (userLocks.computeIfAbsent(userId, k -> new Object())) {
             Optional<Workspace> existing = workspaceRepository.findByTypeAndOwnerUserId(WorkspaceType.PERSONAL, userId);
@@ -103,7 +106,7 @@ public class WorkspaceService {
         }
 
         if (orgLocks.size() > MAX_MAP_ENTRIES) {
-            orgLocks.clear();
+            log.warn("Workspace orgLocks map reached {} entries", orgLocks.size());
         }
         synchronized (orgLocks.computeIfAbsent(organizationId, k -> new Object())) {
             Optional<Workspace> existing = workspaceRepository.findByTypeAndOrganizationId(WorkspaceType.ORGANIZATION, organizationId);
@@ -229,6 +232,19 @@ public class WorkspaceService {
         if (workspace.getType() == WorkspaceType.PERSONAL) {
             if (!userId.equals(workspace.getOwnerUserId())) {
                 throw new AccessDeniedException("Only the owner can modify a personal workspace");
+            }
+        } else if (workspace.getOrganizationId() != null) {
+            var membership = organizationMembershipRepository.findByUserIdAndOrganizationId(userId, workspace.getOrganizationId())
+                    .orElseThrow(() -> new AccessDeniedException("Access denied to organization workspace"));
+            if (membership.getStatus() != MembershipStatus.ACTIVE) {
+                throw new AccessDeniedException("Active organization membership is required");
+            }
+            if (roleRepository != null) {
+                var role = membership.getRoleId() != null ? roleRepository.findById(membership.getRoleId()).orElse(null) : null;
+                String roleName = role != null && role.getName() != null ? role.getName().toUpperCase() : "";
+                if (!"OWNER".equals(roleName) && !"ADMIN".equals(roleName)) {
+                    throw new AccessDeniedException("Only an organization OWNER or ADMIN can rename an organization workspace");
+                }
             }
         }
 

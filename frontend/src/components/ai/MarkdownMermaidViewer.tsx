@@ -42,13 +42,23 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
   const [renderedMermaid, setRenderedMermaid] = useState<Record<string, string>>({});
   const [mermaidLoading, setMermaidLoading] = useState(false);
   const [copiedBlockId, setCopiedBlockId] = useState<string | null>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snippetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (snippetTimerRef.current) clearTimeout(snippetTimerRef.current);
+    };
+  }, []);
 
   // Copy full markdown
   const handleCopyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(content);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch (e) {
       console.warn("Failed to copy markdown:", e);
     }
@@ -73,7 +83,8 @@ export const MarkdownMermaidViewer: React.FC<MarkdownMermaidViewerProps> = ({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedBlockId(id);
-      setTimeout(() => setCopiedBlockId(null), 2000);
+      if (snippetTimerRef.current) clearTimeout(snippetTimerRef.current);
+      snippetTimerRef.current = setTimeout(() => setCopiedBlockId(null), 2000);
     } catch (err) {
       console.warn("Failed to copy code snippet to clipboard:", err);
     }

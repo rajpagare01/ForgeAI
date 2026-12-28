@@ -1,3 +1,5 @@
+# WARNING: Legacy partial Compose file (only postgres, redis, project-service, and testing-service).
+# Use docker-compose.dev.yml for full local development or docker-compose.prod.yml for production.
 services:
   postgres:
     image: pgvector/pgvector:pg16

@@ -42,7 +42,11 @@ public class ProjectOperationsController {
     }
 
     @GetMapping("/circuit-breakers")
-    public ResponseEntity<List<Map<String, Object>>> getCircuitBreakers() {
+    public ResponseEntity<List<Map<String, Object>>> getCircuitBreakers(
+            @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, SimpleCircuitBreaker> all = circuitBreakerRegistry.getAllBreakers();
 
@@ -62,7 +66,11 @@ public class ProjectOperationsController {
     }
 
     @GetMapping("/traceability/stats")
-    public ResponseEntity<Map<String, Object>> getTraceabilityStats() {
+    public ResponseEntity<Map<String, Object>> getTraceabilityStats(
+            @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader) {
+        if (!TenantContextFilter.isValidInternalSecret(internalSecret, internalHeader)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         Map<String, Object> stats = new HashMap<>();
         if (projectMetrics != null) {
             stats.put("syncTotal", projectMetrics.getTraceabilitySyncCount());
@@ -85,6 +93,8 @@ public class ProjectOperationsController {
             @RequestHeader(value = "X-Organization-Id", required = false) String orgHeader,
             @RequestHeader(value = "X-Org-Id", required = false) String altOrgHeader,
             @RequestHeader(value = "X-Workspace-Id", required = false) String wsHeader,
+            @RequestHeader(value = "X-User-Roles", required = false) String rolesHeader,
+            @RequestHeader(value = "X-Permissions", required = false) String permissionsHeader,
             @RequestHeader(value = "X-ForgeAI-Internal", required = false) String internalHeader,
             @RequestParam(defaultValue = "50") int limit) {
 
@@ -94,6 +104,12 @@ public class ProjectOperationsController {
 
         String rawOrg = orgHeader != null && !orgHeader.isBlank() ? orgHeader : altOrgHeader;
         if (rawOrg != null && !rawOrg.isBlank()) {
+            boolean hasAuditAccess = hasRoleOrPerm(rolesHeader, permissionsHeader,
+                    Set.of("OWNER", "ADMIN", "ROLE_OWNER", "ROLE_ADMIN", "AUDITOR", "ROLE_AUDITOR"),
+                    Set.of("AUDIT_READ", "audit:read", "ORGANIZATION_READ", "ORGANIZATION_UPDATE"));
+            if (!hasAuditAccess) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
             try {
                 UUID organizationId = UUID.fromString(rawOrg.trim());
                 List<AuditEventEntity> events = auditService.getRecentEventsForTenant(organizationId, limit);
@@ -114,5 +130,24 @@ public class ProjectOperationsController {
         }
 
         return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+    }
+
+    private boolean hasRoleOrPerm(String rolesHeader, String permissionsHeader, Set<String> allowedRoles, Set<String> allowedPerms) {
+        if (rolesHeader != null && !rolesHeader.isBlank()) {
+            for (String token : rolesHeader.split(",")) {
+                if (allowedRoles.contains(token.trim().toUpperCase(Locale.ROOT))) {
+                    return true;
+                }
+            }
+        }
+        if (permissionsHeader != null && !permissionsHeader.isBlank()) {
+            for (String token : permissionsHeader.split(",")) {
+                String trimmed = token.trim();
+                if (allowedPerms.contains(trimmed) || allowedPerms.contains(trimmed.toUpperCase(Locale.ROOT))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

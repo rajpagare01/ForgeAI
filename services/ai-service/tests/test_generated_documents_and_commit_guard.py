@@ -1039,6 +1039,6 @@ def test_notifications_test_email_endpoint_reflects_enabled_and_smtp_status(monk
     assert body_enabled["alert_status"] == "SENT"
     assert body_enabled["email_alerts_enabled"] is True
     assert body_enabled["smtp_configured"] is True
-    assert body_enabled["smtp_host"] == "smtp.resend.com"
+    assert "smtp_host" not in body_enabled
 
 

@@ -246,8 +246,8 @@ function ProjectDetailContent() {
         setMembersState(outcome.state);
         setAssignee((prevAssignee) =>
           outcome.state.canAssign &&
-          prevAssignee &&
-          outcome.state.members.some((m) => m.userId === prevAssignee)
+            prevAssignee &&
+            outcome.state.members.some((m) => m.userId === prevAssignee)
             ? prevAssignee
             : ""
         );
@@ -827,11 +827,11 @@ function ProjectDetailContent() {
         prev.map((t) =>
           t.id === taskId
             ? {
-                ...t,
-                assigneeId: updated.assigneeId ?? null,
-                assigneeName: resolvedLabel,
-                version: updated.version ?? t.version,
-              }
+              ...t,
+              assigneeId: updated.assigneeId ?? null,
+              assigneeName: resolvedLabel,
+              version: updated.version ?? t.version,
+            }
             : t
         )
       );
@@ -1038,8 +1038,8 @@ function ProjectDetailContent() {
                 {requirementsState.status === "loading"
                   ? "Loading Requirements..."
                   : isRequirementsError
-                  ? "Requirements Error"
-                  : `${projectRequirements.length} Active Requirements`}
+                    ? "Requirements Error"
+                    : `${projectRequirements.length} Active Requirements`}
               </span>
             </button>
             <span className="text-xs text-zinc-500">Repositories:</span>
@@ -1332,253 +1332,251 @@ function ProjectDetailContent() {
           </Button>
         </div>
       ) : (
-      <>
-      {tasksState.status === "loading" && tasks.length === 0 && (
-        <div className="flex items-center gap-2 rounded-md border border-[#26262C] bg-[#0E0E11] px-3 py-2 text-xs text-zinc-400 font-mono">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
-          <span>Loading board tasks...</span>
-        </div>
-      )}
-      <div className={`grid grid-cols-1 md:grid-cols-2 ${visibleColumns.length > 4 ? "xl:grid-cols-5" : "xl:grid-cols-4"} gap-3.5`}>
-        {visibleColumns.map((col) => {
-          const colTasks = filteredBoardTasks.filter((t) => t.status === col.id);
-          const wipExceeded = col.wipLimit != null && colTasks.length > col.wipLimit;
+        <>
+          {tasksState.status === "loading" && tasks.length === 0 && (
+            <div className="flex items-center gap-2 rounded-md border border-[#26262C] bg-[#0E0E11] px-3 py-2 text-xs text-zinc-400 font-mono">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+              <span>Loading board tasks...</span>
+            </div>
+          )}
+          <div className={`grid grid-cols-1 md:grid-cols-2 ${visibleColumns.length > 4 ? "xl:grid-cols-5" : "xl:grid-cols-4"} gap-3.5`}>
+            {visibleColumns.map((col) => {
+              const colTasks = filteredBoardTasks.filter((t) => t.status === col.id);
+              const wipExceeded = col.wipLimit != null && colTasks.length > col.wipLimit;
 
-          return (
-            <div
-              key={col.id}
-              onDragOver={(e) => {
-                if (draggingTaskId) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                void handleCardDropOnColumn(col.id, colTasks.length);
-              }}
-              className={`flex flex-col rounded-lg border ${wipExceeded ? "border-amber-500/50" : col.borderColor} bg-[#0E0E11] p-3 min-h-[480px]`}
-            >
-              {/* Column Header */}
-              <div className="flex items-center justify-between pb-2.5 border-b border-[#1C1C21] mb-3">
-                <div className="flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${col.dotColor}`} />
-                  <h3 className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-300">
-                    {col.label}
-                  </h3>
-                </div>
-                <span
-                  className={`flex h-5 min-w-[20px] items-center justify-center rounded border px-1.5 text-[11px] font-mono tabular-nums ${
-                    wipExceeded
-                      ? "border-amber-500/40 bg-amber-950/30 text-amber-300"
-                      : "border-[#26262C] bg-[#141418] text-zinc-400"
-                  }`}
+              return (
+                <div
+                  key={col.id}
+                  onDragOver={(e) => {
+                    if (draggingTaskId) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void handleCardDropOnColumn(col.id, colTasks.length);
+                  }}
+                  className={`flex flex-col rounded-lg border ${wipExceeded ? "border-amber-500/50" : col.borderColor} bg-[#0E0E11] p-3 min-h-[480px]`}
                 >
-                  {col.wipLimit != null ? `${colTasks.length}/${col.wipLimit}` : colTasks.length}
-                </span>
-              </div>
+                  {/* Column Header */}
+                  <div className="flex items-center justify-between pb-2.5 border-b border-[#1C1C21] mb-3">
+                    <div className="flex items-center gap-2">
+                      <span className={`h-2 w-2 rounded-full ${col.dotColor}`} />
+                      <h3 className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-300">
+                        {col.label}
+                      </h3>
+                    </div>
+                    <span
+                      className={`flex h-5 min-w-[20px] items-center justify-center rounded border px-1.5 text-[11px] font-mono tabular-nums ${wipExceeded
+                        ? "border-amber-500/40 bg-amber-950/30 text-amber-300"
+                        : "border-[#26262C] bg-[#141418] text-zinc-400"
+                        }`}
+                    >
+                      {col.wipLimit != null ? `${colTasks.length}/${col.wipLimit}` : colTasks.length}
+                    </span>
+                  </div>
 
-              {/* Task Cards */}
-              <div className="flex-1 space-y-2.5">
-                {colTasks.map((task, idx) => (
-                  <div
-                    key={task.id}
-                    draggable={canUserCreateTasks}
-                    onDragStart={() => setDraggingTaskId(task.id)}
-                    onDragEnd={() => setDraggingTaskId(null)}
-                    onDragOver={(e) => {
-                      if (draggingTaskId) e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      void handleCardDropOnColumn(col.id, idx);
-                    }}
-                    className="rounded-md border border-[#1C1C21] bg-[#141418] p-3 hover:border-[#32323A] hover:bg-[#17171C] transition-colors space-y-2"
-                  >
-                    {/* Header: Key & Priority */}
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={selectedTaskIds.includes(task.id)}
-                          onChange={(e) =>
-                            setSelectedTaskIds((prev) =>
-                              e.target.checked
-                                ? [...prev, task.id]
-                                : prev.filter((id) => id !== task.id)
-                            )
-                          }
-                          aria-label={`Select ${task.taskKey}`}
-                          className="h-3 w-3 rounded border-[#26262C] bg-[#09090B]"
-                        />
+                  {/* Task Cards */}
+                  <div className="flex-1 space-y-2.5">
+                    {colTasks.map((task, idx) => (
+                      <div
+                        key={task.id}
+                        draggable={canUserCreateTasks}
+                        onDragStart={() => setDraggingTaskId(task.id)}
+                        onDragEnd={() => setDraggingTaskId(null)}
+                        onDragOver={(e) => {
+                          if (draggingTaskId) e.preventDefault();
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleCardDropOnColumn(col.id, idx);
+                        }}
+                        className="rounded-md border border-[#1C1C21] bg-[#141418] p-3 hover:border-[#32323A] hover:bg-[#17171C] transition-colors space-y-2"
+                      >
+                        {/* Header: Key & Priority */}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={selectedTaskIds.includes(task.id)}
+                              onChange={(e) =>
+                                setSelectedTaskIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, task.id]
+                                    : prev.filter((id) => id !== task.id)
+                                )
+                              }
+                              aria-label={`Select ${task.taskKey}`}
+                              className="h-3 w-3 rounded border-[#26262C] bg-[#09090B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setDrawerTask(task)}
+                              className="font-mono text-[11px] font-medium text-zinc-300 hover:text-white hover:underline tabular-nums cursor-pointer"
+                            >
+                              {task.taskKey}
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {task.taskType && task.taskType !== "TASK" && (
+                              <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
+                                {task.taskType}
+                              </Badge>
+                            )}
+                            <Badge
+                              variant={
+                                task.priority === "CRITICAL"
+                                  ? "destructive"
+                                  : task.priority === "HIGH"
+                                    ? "warning"
+                                    : "secondary"
+                              }
+                              className="text-[10px] font-mono px-1.5 py-0"
+                            >
+                              {task.priority}
+                            </Badge>
+                          </div>
+                        </div>
+
+                        {/* Title */}
                         <button
                           type="button"
                           onClick={() => setDrawerTask(task)}
-                          className="font-mono text-[11px] font-medium text-zinc-300 hover:text-white hover:underline tabular-nums cursor-pointer"
+                          className="block w-full text-left text-xs font-medium text-zinc-100 leading-snug hover:text-white cursor-pointer"
                         >
-                          {task.taskKey}
+                          {task.title}
                         </button>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {task.taskType && task.taskType !== "TASK" && (
-                          <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
-                            {task.taskType}
-                          </Badge>
-                        )}
-                        <Badge
-                          variant={
-                            task.priority === "CRITICAL"
-                              ? "destructive"
-                              : task.priority === "HIGH"
-                              ? "warning"
-                              : "secondary"
-                          }
-                          className="text-[10px] font-mono px-1.5 py-0"
-                        >
-                          {task.priority}
-                        </Badge>
-                      </div>
-                    </div>
 
-                    {/* Title */}
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTask(task)}
-                      className="block w-full text-left text-xs font-medium text-zinc-100 leading-snug hover:text-white cursor-pointer"
-                    >
-                      {task.title}
-                    </button>
+                        {(task.labels && task.labels.length > 0) || task.storyPoints != null || (task.subtaskTotal ?? 0) > 0 || task.dueDate ? (
+                          <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                            {(task.labels || []).map((lbl) => (
+                              <span
+                                key={lbl.id}
+                                className="inline-flex items-center gap-1 rounded border border-[#26262C] bg-[#0E0E11] px-1.5 py-0 text-zinc-300"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: lbl.color || "#64748b" }}
+                                />
+                                {lbl.name}
+                              </span>
+                            ))}
+                            {task.storyPoints != null && (
+                              <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
+                                {task.storyPoints}pt
+                              </span>
+                            )}
+                            {(task.subtaskTotal ?? 0) > 0 && (
+                              <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
+                                {task.subtaskDone ?? 0}/{task.subtaskTotal} sub
+                              </span>
+                            )}
+                            {task.dueDate && (
+                              <span
+                                className={`rounded border px-1 ${todayEpochMs !== null && task.status !== "DONE" && Date.parse(task.dueDate) < todayEpochMs
+                                  ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
+                                  : "border-[#26262C] bg-[#0E0E11] text-zinc-400"
+                                  }`}
+                              >
+                                {task.dueDate.slice(0, 10)}
+                              </span>
+                            )}
+                          </div>
+                        ) : null}
 
-                    {(task.labels && task.labels.length > 0) || task.storyPoints != null || (task.subtaskTotal ?? 0) > 0 || task.dueDate ? (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
-                        {(task.labels || []).map((lbl) => (
-                          <span
-                            key={lbl.id}
-                            className="inline-flex items-center gap-1 rounded border border-[#26262C] bg-[#0E0E11] px-1.5 py-0 text-zinc-300"
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: lbl.color || "#64748b" }}
-                            />
-                            {lbl.name}
-                          </span>
-                        ))}
-                        {task.storyPoints != null && (
-                          <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
-                            {task.storyPoints}pt
-                          </span>
+                        {/* Requirement Pill */}
+                        {task.requirementKey && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
+                            <Tag className="h-3 w-3 text-zinc-500" />
+                            <span>Bound:</span>
+                            <span className="text-zinc-200 font-medium">{task.requirementKey}</span>
+                          </div>
                         )}
-                        {(task.subtaskTotal ?? 0) > 0 && (
-                          <span className="rounded bg-[#0E0E11] border border-[#26262C] px-1 text-zinc-400">
-                            {task.subtaskDone ?? 0}/{task.subtaskTotal} sub
-                          </span>
-                        )}
-                        {task.dueDate && (
-                          <span
-                            className={`rounded border px-1 ${
-                              todayEpochMs !== null && task.status !== "DONE" && Date.parse(task.dueDate) < todayEpochMs
-                                ? "border-rose-500/30 bg-rose-950/30 text-rose-300"
-                                : "border-[#26262C] bg-[#0E0E11] text-zinc-400"
-                            }`}
-                          >
-                            {task.dueDate.slice(0, 10)}
-                          </span>
-                        )}
+
+                        {/* PR & Assignee */}
+                        <div className="flex items-center justify-between pt-2 border-t border-[#1C1C21] text-[11px] text-zinc-400">
+                          {task.linkedPrNumber ? (
+                            <Link
+                              href={`/ai-insights?pr=${task.linkedPrNumber}`}
+                              className="flex items-center gap-1 font-mono text-zinc-200 hover:text-white hover:underline transition-colors tabular-nums"
+                              title="Open in AI Engineering Health"
+                            >
+                              <GitPullRequest className="h-3 w-3 text-emerald-400" />
+                              #{task.linkedPrNumber}
+                              <ArrowRight className="h-2.5 w-2.5 opacity-60" />
+                            </Link>
+                          ) : (
+                            <span className="text-zinc-600 font-mono text-[10px]">No PR yet</span>
+                          )}
+
+                          <MemberPicker
+                            mode="inline"
+                            membersState={membersState}
+                            value={task.assigneeId || ""}
+                            currentAssigneeName={resolveTaskAssigneeLabel(task, membersState.members)}
+                            isSaving={assigningTaskId === task.id}
+                            ariaLabel={`Assign ${task.taskKey}`}
+                            onChange={(nextUserId) => handleAssignTask(task.id, nextUserId, task.version)}
+                            onRetry={() => rawProjectId && loadAssignableMembers(rawProjectId)}
+                          />
+                        </div>
+
+                        {/* Quick Move Trigger */}
+                        <div className="flex items-center justify-end gap-1 pt-1 flex-wrap">
+                          {col.id !== "TODO" && (
+                            <button
+                              type="button"
+                              onClick={() => moveTask(task.id, "TODO")}
+                              className="text-[10px] font-mono text-zinc-500 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-[#1F1F26] cursor-pointer"
+                              title="Move to Todo"
+                            >
+                              &larr; Todo
+                            </button>
+                          )}
+                          {col.id !== "IN_PROGRESS" && (
+                            <button
+                              type="button"
+                              onClick={() => moveTask(task.id, "IN_PROGRESS")}
+                              className="text-[10px] font-mono text-sky-400 hover:text-sky-300 px-1.5 py-0.5 rounded hover:bg-sky-950/30 cursor-pointer"
+                              title="Move to In Progress"
+                            >
+                              {col.id === "TODO" ? "Progress \u2192" : "\u2190 Progress"}
+                            </button>
+                          )}
+                          {col.id !== "IN_REVIEW" && (
+                            <button
+                              type="button"
+                              onClick={() => moveTask(task.id, "IN_REVIEW")}
+                              className="text-[10px] font-mono text-amber-400 hover:text-amber-300 px-1.5 py-0.5 rounded hover:bg-amber-950/30 cursor-pointer"
+                              title="Move to In Review"
+                            >
+                              {col.id === "DONE" ? "\u2190 Review" : "Review \u2192"}
+                            </button>
+                          )}
+                          {col.id !== "DONE" && (
+                            <button
+                              type="button"
+                              onClick={() => moveTask(task.id, "DONE")}
+                              className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 px-1.5 py-0.5 rounded hover:bg-emerald-950/30 cursor-pointer"
+                              title="Mark Done"
+                            >
+                              Done &check;
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    ) : null}
+                    ))}
 
-                    {/* Requirement Pill */}
-                    {task.requirementKey && (
-                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
-                        <Tag className="h-3 w-3 text-zinc-500" />
-                        <span>Bound:</span>
-                        <span className="text-zinc-200 font-medium">{task.requirementKey}</span>
+                    {colTasks.length === 0 && (
+                      <div className="flex h-28 items-center justify-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-600">
+                        {tasksState.status === "loading" ? "Loading tasks..." : "No tasks in this stage"}
                       </div>
                     )}
-
-                    {/* PR & Assignee */}
-                    <div className="flex items-center justify-between pt-2 border-t border-[#1C1C21] text-[11px] text-zinc-400">
-                      {task.linkedPrNumber ? (
-                        <Link
-                          href={`/ai-insights?pr=${task.linkedPrNumber}`}
-                          className="flex items-center gap-1 font-mono text-zinc-200 hover:text-white hover:underline transition-colors tabular-nums"
-                          title="Open in AI Engineering Health"
-                        >
-                          <GitPullRequest className="h-3 w-3 text-emerald-400" />
-                          #{task.linkedPrNumber}
-                          <ArrowRight className="h-2.5 w-2.5 opacity-60" />
-                        </Link>
-                      ) : (
-                        <span className="text-zinc-600 font-mono text-[10px]">No PR yet</span>
-                      )}
-
-                      <MemberPicker
-                        mode="inline"
-                        membersState={membersState}
-                        value={task.assigneeId || ""}
-                        currentAssigneeName={resolveTaskAssigneeLabel(task, membersState.members)}
-                        isSaving={assigningTaskId === task.id}
-                        ariaLabel={`Assign ${task.taskKey}`}
-                        onChange={(nextUserId) => handleAssignTask(task.id, nextUserId, task.version)}
-                        onRetry={() => rawProjectId && loadAssignableMembers(rawProjectId)}
-                      />
-                    </div>
-
-                    {/* Quick Move Trigger */}
-                    <div className="flex items-center justify-end gap-1 pt-1 flex-wrap">
-                      {col.id !== "TODO" && (
-                        <button
-                          type="button"
-                          onClick={() => moveTask(task.id, "TODO")}
-                          className="text-[10px] font-mono text-zinc-500 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-[#1F1F26] cursor-pointer"
-                          title="Move to Todo"
-                        >
-                          &larr; Todo
-                        </button>
-                      )}
-                      {col.id !== "IN_PROGRESS" && (
-                        <button
-                          type="button"
-                          onClick={() => moveTask(task.id, "IN_PROGRESS")}
-                          className="text-[10px] font-mono text-sky-400 hover:text-sky-300 px-1.5 py-0.5 rounded hover:bg-sky-950/30 cursor-pointer"
-                          title="Move to In Progress"
-                        >
-                          {col.id === "TODO" ? "Progress \u2192" : "\u2190 Progress"}
-                        </button>
-                      )}
-                      {col.id !== "IN_REVIEW" && (
-                        <button
-                          type="button"
-                          onClick={() => moveTask(task.id, "IN_REVIEW")}
-                          className="text-[10px] font-mono text-amber-400 hover:text-amber-300 px-1.5 py-0.5 rounded hover:bg-amber-950/30 cursor-pointer"
-                          title="Move to In Review"
-                        >
-                          {col.id === "DONE" ? "\u2190 Review" : "Review \u2192"}
-                        </button>
-                      )}
-                      {col.id !== "DONE" && (
-                        <button
-                          type="button"
-                          onClick={() => moveTask(task.id, "DONE")}
-                          className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 px-1.5 py-0.5 rounded hover:bg-emerald-950/30 cursor-pointer"
-                          title="Mark Done"
-                        >
-                          Done &check;
-                        </button>
-                      )}
-                    </div>
                   </div>
-                ))}
-
-                {colTasks.length === 0 && (
-                  <div className="flex h-28 items-center justify-center rounded-md border border-dashed border-[#26262C] text-xs text-zinc-600">
-                    {tasksState.status === "loading" ? "Loading tasks..." : "No tasks in this stage"}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      </>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {rawProjectId && (
@@ -1609,8 +1607,9 @@ function ProjectDetailContent() {
         <form onSubmit={handleCreateTask} className="space-y-4 mt-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Task Key</label>
+              <label htmlFor="proj-task-key" className="text-xs font-medium text-zinc-300">Task Key</label>
               <Input
+                id="proj-task-key"
                 placeholder="e.g. TASK-101"
                 value={taskKey}
                 onChange={(e) => {
@@ -1620,8 +1619,9 @@ function ProjectDetailContent() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Bound Requirement</label>
+              <label htmlFor="proj-task-req" className="text-xs font-medium text-zinc-300">Bound Requirement</label>
               <select
+                id="proj-task-req"
                 aria-label="Bound Requirement"
                 value={selectedReqId}
                 onChange={(e) => {
@@ -1651,8 +1651,9 @@ function ProjectDetailContent() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">Task Summary</label>
+            <label htmlFor="proj-task-summary" className="text-xs font-medium text-zinc-300">Task Summary</label>
             <Input
+              id="proj-task-summary"
               placeholder="e.g. Implement OAuth2 token revocation filter"
               value={taskTitle}
               onChange={(e) => {
@@ -1665,8 +1666,10 @@ function ProjectDetailContent() {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-300">Priority</label>
+              <label htmlFor="proj-task-priority" className="text-xs font-medium text-zinc-300">Priority</label>
               <select
+                id="proj-task-priority"
+                aria-label="Task Priority"
                 value={priority}
                 onChange={(e) => {
                   taskIdemKeyRef.current = null;
@@ -1827,7 +1830,7 @@ function ProjectDetailContent() {
 
         <form onSubmit={handleLinkRepo} className="space-y-4 mt-4">
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">Connected Repository</label>
+            <label htmlFor="proj-link-repo-select" className="text-xs font-medium text-zinc-300">Connected Repository</label>
             {isLoadingAvailableRepos ? (
               <div className="flex items-center gap-2 p-3 text-xs text-zinc-400">
                 <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
@@ -1835,6 +1838,8 @@ function ProjectDetailContent() {
               </div>
             ) : availableRepos.length > 0 ? (
               <select
+                id="proj-link-repo-select"
+                aria-label="Connected Repository"
                 value={selectedRepoToLink}
                 onChange={(e) => {
                   linkRepoIdemKeyRef.current = null;
@@ -1931,16 +1936,16 @@ function ProjectDetailContent() {
           workflowColumns.length > 0
             ? workflowColumns
             : COLUMNS.map((c, idx) => ({
-                id: c.id,
-                projectId: rawProjectId || "",
-                statusKey: c.id,
-                displayName: c.label,
-                position: idx,
-                wipLimit: null,
-                isTerminal: c.id === "DONE",
-                currentCount: 0,
-                wipExceeded: false,
-              }))
+              id: c.id,
+              projectId: rawProjectId || "",
+              statusKey: c.id,
+              displayName: c.label,
+              position: idx,
+              wipLimit: null,
+              isTerminal: c.id === "DONE",
+              currentCount: 0,
+              wipExceeded: false,
+            }))
         }
         onOpenChange={setShowWorkflowModal}
         onSave={async (cols) => {

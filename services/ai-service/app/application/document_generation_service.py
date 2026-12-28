@@ -6,6 +6,7 @@ import sys
 from typing import List, Dict, Any, Optional, Set
 from uuid import UUID
 from fastapi import HTTPException
+from app.core.config import settings
 from app.infrastructure.llm.gemini_client import GeminiClient
 
 from app.domain.models import (
@@ -234,7 +235,7 @@ class DocumentGenerationService:
         Guarantees that every architectural statement cites an authentic [file_path@commit_sha].
         """
         provider = "GEMINI"
-        model = "gemini-1.5-flash"
+        model = settings.GEMINI_MODEL
         fallback_used = False
         llm_err = None
 
@@ -451,6 +452,12 @@ Persistent entities are modeled to prevent orphan state transitions and cross-te
             raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
 
         doc.status = DocumentStatus.REJECTED.value
+        meta = dict(doc.metadata) if isinstance(getattr(doc, "metadata", None), dict) else {}
+        meta["rejected_by"] = actor_id
+        if reason:
+            meta["rejection_reason"] = reason
+        if hasattr(doc, "metadata"):
+            doc.metadata = meta
         doc.updated_at = utc_now()
         return await self.doc_repo.upsert_document(doc)
 

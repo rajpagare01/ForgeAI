@@ -16,7 +16,7 @@ services:
       - pg_data_dev:/var/lib/postgresql/data
       - ./scripts/docker/init-multi-postgres.sh:/docker-entrypoint-initdb.d/init-multi-postgres.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U forgeai -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forgeai} -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -315,6 +315,7 @@ services:
       ENFORCE_INTERNAL_MARKER: "true"
       FORGEAI_INTERNAL_SECRET: ${FORGEAI_INTERNAL_SECRET:-forgeai-dev-internal-secret}
       JWK_SET_URI: http://identity-service:8081/.well-known/jwks.json
+      JWT_ISSUER: ${JWT_ISSUER:-forgeai-identity}
       ENABLE_EMAIL_ALERTS: ${ENABLE_EMAIL_ALERTS:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -442,5 +443,6 @@ volumes:
   testing_artifacts_data:
 
 networks:
+  # Note: docker-compose.prod.yml and docker-compose.observability.yml use `forgeai-internal`.
   forgeai-network:
     driver: bridge

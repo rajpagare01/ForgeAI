@@ -2,6 +2,7 @@ import re
 import logging
 from typing import Dict, Any, Optional
 from uuid import UUID
+from app.core.config import settings
 from app.domain.models import PatchProposal, PatchStatus
 from app.infrastructure.llm.gemini_client import GeminiClient
 from app.application.patch_safety_engine import PatchSafetyEngine, PatchSafetyValidationError
@@ -47,7 +48,7 @@ class PatchProposalEngine:
         unified_diff = ""
         rationale = ""
         provider = "GEMINI"
-        model = "gemini-2.5-pro"
+        model = settings.GEMINI_MODEL
         fallback_used = False
 
         prompt = self._build_patch_prompt(

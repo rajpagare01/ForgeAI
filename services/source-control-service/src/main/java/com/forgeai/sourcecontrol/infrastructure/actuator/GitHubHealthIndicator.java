@@ -50,7 +50,7 @@ public class GitHubHealthIndicator implements HealthIndicator {
             return Health.down(e)
                     .withDetail("status", "UNREACHABLE")
                     .withDetail("configured", true)
-                    .withDetail("message", "Failed to communicate with GitHub or persistence: " + e.getMessage())
+                    .withDetail("message", "Failed to communicate with GitHub or persistence.")
                     .build();
         }
     }

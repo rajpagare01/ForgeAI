@@ -694,20 +694,31 @@ function AiInsightsContent() {
   const activeTenantScopeRef = React.useRef(tenantScopeId);
   activeTenantScopeRef.current = tenantScopeId;
   const repoAbortControllerRef = React.useRef<AbortController | null>(null);
+  const lifecycleTimersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of lifecycleTimersRef.current) {
+        clearTimeout(timer);
+      }
+      lifecycleTimersRef.current = [];
+    };
+  }, []);
   const workspaceDisplayName = isPersonalWorkspace ? "Personal Workspace" : currentOrg?.name || "Workspace";
   const [activeTab, setActiveTab] = useState<"pr" | "search" | "impact" | "dependencies" | "remediation" | "autodocs" | "commitguard">("pr");
 
   // Authorized repositories
   const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [selectedRepoId, setSelectedRepoId] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      const urlParams = new URLSearchParams(window.location.search);
-      const qRepo = urlParams.get("repoId");
-      if (qRepo) return qRepo;
-      return localStorage.getItem("forgeai_selected_repo_id") || "";
+  const [selectedRepoId, setSelectedRepoId] = useState<string>("");
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const qRepo = urlParams.get("repoId");
+    const saved = qRepo || localStorage.getItem("forgeai_selected_repo_id") || "";
+    if (saved) {
+      setSelectedRepoId(saved);
     }
-    return "";
-  });
+  }, []);
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(true);
   const [repoLoadStatus, setRepoLoadStatus] = useState<RepoLoadStatus>("loading");
   const [repoLoadError, setRepoLoadError] = useState<string | null>(null);
@@ -1863,11 +1874,15 @@ function AiInsightsContent() {
     setPrAnalysisResult(null);
 
     // Lifecycle animation sequence
+    for (const timer of lifecycleTimersRef.current) {
+      clearTimeout(timer);
+    }
     setLifecycleStep("fetching");
     const t1 = setTimeout(() => setLifecycleStep("deriving"), 600);
     const t2 = setTimeout(() => setLifecycleStep("indexing"), 1200);
     const t3 = setTimeout(() => setLifecycleStep("graph"), 1800);
     const t4 = setTimeout(() => setLifecycleStep("reasoning"), 2400);
+    lifecycleTimersRef.current = [t1, t2, t3, t4];
 
     try {
       const payload: any = {
@@ -1953,6 +1968,7 @@ function AiInsightsContent() {
       clearTimeout(t2);
       clearTimeout(t3);
       clearTimeout(t4);
+      lifecycleTimersRef.current = [];
       setIsAnalyzingPr(false);
     }
   };
@@ -2443,7 +2459,7 @@ function AiInsightsContent() {
                   {syncStatus?.syncStatus === "SYNCING" && <Loader2 className="h-3 w-3 animate-spin" />}
                   {syncStatus?.syncStatus === "STALE" && <AlertTriangle className="h-3 w-3" />}
                   {syncStatus?.syncStatus === "FAILED" && <ShieldAlert className="h-3 w-3" />}
-                  {syncStatus?.syncStatus || "SYNCED"}
+                  {syncStatus?.syncStatus || "UNKNOWN"}
                 </span>
               )}
             </div>
@@ -5661,7 +5677,7 @@ function AiInsightsContent() {
                       )}
                     </div>
                     <Badge variant="outline" className="font-mono tabular-nums text-[10px] border-[#26262C] text-zinc-300">
-                      Similarity: {((chunk.similarity || (1 - (chunk.distance || 0))) * 100).toFixed(1)}%
+                      Similarity: {(((chunk.similarity ?? (1 - (chunk.distance ?? 0)))) * 100).toFixed(1)}%
                     </Badge>
                   </div>
                   <pre className="text-xs font-mono bg-[#09090B] p-3 rounded-md text-zinc-300 overflow-x-auto border border-[#1C1C21] max-h-60">
@@ -6558,8 +6574,10 @@ function AiInsightsContent() {
                                     {(effectiveness.after_risk_score ?? 0).toFixed(1)}
                                   </span>
                                 </div>
-                                <span className="text-[10px] text-emerald-400 font-mono tabular-nums">
-                                  &minus;{(effectiveness.risk_delta ?? 0).toFixed(1)} pts reduced
+                                <span className={`text-[10px] font-mono tabular-nums ${Number(effectiveness.risk_delta ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                  {Number(effectiveness.risk_delta ?? 0) >= 0
+                                    ? `−${Number(effectiveness.risk_delta ?? 0).toFixed(1)} pts reduced`
+                                    : `+${Math.abs(Number(effectiveness.risk_delta ?? 0)).toFixed(1)} pts increased`}
                                 </span>
                               </div>
 
@@ -6569,10 +6587,13 @@ function AiInsightsContent() {
                                   Security & Reliability Findings
                                 </span>
                                 <div className="text-xs font-mono tabular-nums text-zinc-300">
-                                  Fixed: <strong className="text-emerald-400">{effectiveness.findings_fixed.length}</strong> &bull; Persisted: <strong className="text-zinc-400">{effectiveness.findings_persisted.length}</strong>
+                                  Fixed: <strong className="text-emerald-400">{Array.isArray(effectiveness.findings_fixed) ? effectiveness.findings_fixed.length : 0}</strong> &bull; Persisted: <strong className="text-zinc-400">{Array.isArray(effectiveness.findings_persisted) ? effectiveness.findings_persisted.length : 0}</strong>
                                 </div>
                                 <span className="text-[10px] text-zinc-500 font-mono tabular-nums">
-                                  New Findings Introduced: <strong className="text-emerald-400">0</strong>
+                                  New Findings Introduced:{" "}
+                                  <strong className={Array.isArray(effectiveness.new_findings_introduced) && effectiveness.new_findings_introduced.length > 0 ? "text-rose-400" : "text-emerald-400"}>
+                                    {Array.isArray(effectiveness.new_findings_introduced) ? effectiveness.new_findings_introduced.length : 0}
+                                  </strong>
                                 </span>
                               </div>
 

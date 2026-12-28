@@ -11,7 +11,6 @@ from app.core.config import settings
 from app.infrastructure.llm.provider import AIUnavailableException
 from app.presentation.dependencies import (
     get_tenant_org_id,
-    get_tenant_user_id,
     get_trace_id,
     check_ai_quota,
     verify_internal_attestation,
@@ -347,15 +346,16 @@ async def sync_push_event(
         try:
             indexed_chunks = await chunk_repo.get_by_repository(org_id, req.repository_id)
             if indexed_chunks:
-                seen_paths = set()
+                grouped: Dict[str, List[str]] = {}
                 for ch in indexed_chunks:
-                    if ch.file_path and ch.file_path not in seen_paths:
-                        seen_paths.add(ch.file_path)
-                        files_payload.append({
-                            "file_path": ch.file_path,
-                            "status": "modified",
-                            "content": ch.content or "",
-                        })
+                    if ch.file_path:
+                        grouped.setdefault(ch.file_path, []).append(ch.content or "")
+                for fp, parts in grouped.items():
+                    files_payload.append({
+                        "file_path": fp,
+                        "status": "modified",
+                        "content": "\n".join(parts),
+                    })
         except Exception as e:
             logger.warning("Could not fetch indexed chunks for fallback files_payload in push sync: %s", e)
 
@@ -787,7 +787,10 @@ async def validate_post_pr_test_execution(
                     or (target_run.get("failedTests") or target_run.get("failed_tests") or 0) > 0
                 )
             synth_status = "FAILED" if is_run_failed else "PASSED"
-            candidate_recs = [r for r in all_recs if getattr(r, "tier", None) in ("MUST_RUN", "SHOULD_RUN")]
+            candidate_recs = [
+                r for r in all_recs
+                if getattr(r, "priority_bucket", None) in ("MUST_RUN", "SHOULD_RUN")
+            ]
             if not candidate_recs:
                 candidate_recs = all_recs
 
@@ -1730,7 +1733,7 @@ async def get_repository_dependency_security(
     files_to_scan = [{"filename": fp, "content": cnt} for fp, cnt in seen_files.items()]
 
     scanner = DependencyVulnerabilityScanner(
-        is_external_configured=bool(getattr(settings, "CVE_DATABASE_URL", None))
+        is_external_configured=bool(getattr(settings, "OSV_API_URL", None) or getattr(settings, "CVE_DATABASE_URL", None))
     )
     scan_res = await scanner.scan_files_live(files_to_scan)
 
@@ -1829,8 +1832,9 @@ async def rescan_analysis_after_fix(
     merge_readiness_delta = f"{before_merge_readiness} -> {after_merge_readiness}"
     is_clean = len(after_findings) == 0 and after_crit == 0 and after_high == 0
 
+    delta_label = f"-{risk_delta:.1f}" if risk_delta >= 0 else f"+{abs(risk_delta):.1f}"
     summary = (
-        f"Re-scan complete. Risk: {before_risk_score:.1f} -> {after_risk_score:.1f} (delta: -{risk_delta:.1f}). "
+        f"Re-scan complete. Risk: {before_risk_score:.1f} -> {after_risk_score:.1f} (delta: {delta_label}). "
         f"Merge readiness: {merge_readiness_delta}. "
         f"Findings resolved: {len(findings_resolved)}, persisted: {len(findings_persisted)}, new: {len(findings_new)}."
     )
@@ -2436,15 +2440,16 @@ async def analyze_commit_on_demand(
         try:
             indexed_chunks = await chunk_repo.get_by_repository(org_id, repository_id)
             if indexed_chunks:
-                seen_paths = set()
+                grouped: Dict[str, List[str]] = {}
                 for ch in indexed_chunks:
-                    if ch.file_path and ch.file_path not in seen_paths:
-                        seen_paths.add(ch.file_path)
-                        files_payload.append({
-                            "file_path": ch.file_path,
-                            "status": "modified",
-                            "content": ch.content or "",
-                        })
+                    if ch.file_path:
+                        grouped.setdefault(ch.file_path, []).append(ch.content or "")
+                for fp, parts in grouped.items():
+                    files_payload.append({
+                        "file_path": fp,
+                        "status": "modified",
+                        "content": "\n".join(parts),
+                    })
         except Exception as e:
             logger.warning("Could not fetch indexed chunks for on-demand analysis fallback files_payload: %s", e)
 
@@ -2622,6 +2627,7 @@ class TestEmailRequest(BaseModel):
 async def send_test_alert_email(
     req: TestEmailRequest,
     org_id: UUID = Depends(get_tenant_org_id),
+    _quota: None = Depends(check_ai_quota),
 ):
     from app.infrastructure.notifications.email_notifier import EmailNotificationService
     email_notifier = EmailNotificationService()
@@ -2649,14 +2655,15 @@ async def send_test_alert_email(
         ],
         report_markdown="### ForgeAI SMTP Verification\nYour email alert pipeline is active.",
     )
+    if email_notifier.last_error:
+        logger.warning("SMTP test email failed for org=%s: %s", org_id, email_notifier.last_error)
     return {
         "alert_sent": sent,
         "alert_status": status,
         "recipient": recipient,
         "email_alerts_enabled": bool(email_notifier.enabled),
         "smtp_configured": bool(email_notifier.enabled and email_notifier.smtp_host),
-        "smtp_host": email_notifier.smtp_host or None,
-        "error": email_notifier.last_error,
+        "error": "SMTP delivery failed. Check server logs for details." if email_notifier.last_error else None,
     }
 
 
@@ -2707,6 +2714,7 @@ async def diagnose_test_failure(
     org_id: UUID = Depends(get_tenant_org_id),
     chunk_repo=Depends(get_code_chunk_repo),
     llm_provider=Depends(get_llm_provider),
+    _quota: None = Depends(check_ai_quota),
 ):
     chunks = await chunk_repo.get_by_repository(org_id, req.repository_id)
     target_chunk = None
@@ -2875,6 +2883,7 @@ async def generate_unit_tests_for_repository(
     org_id: UUID = Depends(get_tenant_org_id),
     chunk_repo=Depends(get_code_chunk_repo),
     llm_provider=Depends(get_llm_provider),
+    _quota: None = Depends(check_ai_quota),
 ):
     chunks = await chunk_repo.get_by_repository(org_id, repository_id)
     requested_path = (req.file_path or req.source_file or "").strip()
@@ -3228,6 +3237,7 @@ async def verify_and_run_test_suite(
     org_id: UUID = Depends(get_tenant_org_id),
     chunk_repo=Depends(get_code_chunk_repo),
     llm_provider=Depends(get_llm_provider),
+    _quota: None = Depends(check_ai_quota),
 ):
     from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 
@@ -3390,6 +3400,7 @@ async def generate_project_backlog(
     org_id: UUID = Depends(get_tenant_org_id),
     chunk_repo=Depends(get_code_chunk_repo),
     llm_provider=Depends(get_llm_provider),
+    _quota: None = Depends(check_ai_quota),
 ):
     clean_key = (req.project_key or "PROJ").strip().upper()
     repo_files: List[str] = []

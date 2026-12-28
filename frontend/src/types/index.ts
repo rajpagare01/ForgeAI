@@ -96,7 +96,7 @@ export interface Organization {
   id: string;
   name: string;
   slug: string;
-  role: "ADMIN" | "MAINTAINER" | "DEVELOPER" | "VIEWER";
+  role: "OWNER" | "ADMIN" | "MAINTAINER" | "DEVELOPER" | "VIEWER";
   avatarUrl?: string;
   projectsCount?: number;
 }

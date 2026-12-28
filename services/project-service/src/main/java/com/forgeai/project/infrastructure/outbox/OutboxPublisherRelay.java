@@ -103,7 +103,12 @@ public class OutboxPublisherRelay {
         try {
             pendingEvents = outboxEventRepository.findUnprocessedEventsForUpdate(batchSize, maxAttempts);
         } catch (Exception e) {
-            pendingEvents = outboxEventRepository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
+            Instant now = Instant.now();
+            pendingEvents = outboxEventRepository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc().stream()
+                    .filter(ev -> !"DEAD_LETTER".equalsIgnoreCase(ev.getStatus()))
+                    .filter(ev -> ev.getNextRetryAt() == null || !ev.getNextRetryAt().isAfter(now))
+                    .limit(batchSize)
+                    .toList();
         }
 
         if (projectMetrics != null) {
@@ -221,17 +226,21 @@ public class OutboxPublisherRelay {
 
                 log.error(
                         "HIGH SEVERITY ALERT: Outbox event reached max retry attempts ({}/{}). Transitioned to DEAD_LETTER: id={}, type={}, error={}",
-                        currentAttempts, maxAttempts, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
+                        currentAttempts, effectiveMax, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
 
                 if (projectMetrics != null) {
                     projectMetrics.recordOutboxDeadLetter();
                 }
                 if (structuredLogger != null) {
+                    Map<String, Object> deadMeta = new java.util.HashMap<>();
+                    deadMeta.put("eventId", eventEntity.getId() != null ? eventEntity.getId().toString() : null);
+                    deadMeta.put("eventType", eventEntity.getEventType());
+                    deadMeta.put("attempts", currentAttempts);
+                    deadMeta.put("maxAttempts", effectiveMax);
                     structuredLogger.logEvent("ERROR", "outbox.event.dead_letter", "publishSingleEvent", "DEAD_LETTER",
                             latency, ex.getClass().getSimpleName(),
                             "Outbox event moved to dead-letter: " + ex.getMessage(),
-                            Map.of("eventId", eventEntity.getId().toString(), "eventType", eventEntity.getEventType(),
-                                    "attempts", currentAttempts, "maxAttempts", maxAttempts));
+                            deadMeta);
                 }
             } else {
                 eventEntity.setStatus("RETRYING");
@@ -241,17 +250,21 @@ public class OutboxPublisherRelay {
 
                 log.warn(
                         "Failed to dispatch outbox event (attempt {}/{}). Will retry with backoff: id={}, type={}, error={}",
-                        currentAttempts, maxAttempts, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
+                        currentAttempts, effectiveMax, eventEntity.getId(), eventEntity.getEventType(), ex.getMessage());
 
                 if (projectMetrics != null) {
                     projectMetrics.recordOutboxRetry();
                 }
                 if (structuredLogger != null) {
+                    Map<String, Object> retryMeta = new java.util.HashMap<>();
+                    retryMeta.put("eventId", eventEntity.getId() != null ? eventEntity.getId().toString() : null);
+                    retryMeta.put("eventType", eventEntity.getEventType());
+                    retryMeta.put("attempts", currentAttempts);
+                    retryMeta.put("nextRetrySeconds", backoffSeconds);
                     structuredLogger.logEvent("WARN", "outbox.event.retry", "publishSingleEvent", "RETRYING",
                             latency, ex.getClass().getSimpleName(),
                             "Outbox event scheduled for retry: " + ex.getMessage(),
-                            Map.of("eventId", eventEntity.getId().toString(), "eventType", eventEntity.getEventType(),
-                                    "attempts", currentAttempts, "nextRetrySeconds", backoffSeconds));
+                            retryMeta);
                 }
             }
         } finally {

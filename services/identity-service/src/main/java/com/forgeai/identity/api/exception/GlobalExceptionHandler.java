@@ -68,12 +68,18 @@ public class GlobalExceptionHandler {
     }
 
 
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ApiErrorResponse> handleIllegalState(IllegalStateException ex, WebRequest request) {
+        log.warn("State conflict in identity-service: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.CONFLICT, "CONFLICT",
+                sanitizeClientMessage(ex.getMessage(), "The operation cannot be completed in the current state."), request);
+    }
+
     @ExceptionHandler({
             InvalidOwnershipOperationException.class,
             InvalidMembershipRoleException.class,
             InvalidRoleScopeException.class,
             IllegalArgumentException.class,
-            IllegalStateException.class,
             MethodArgumentNotValidException.class,
             org.springframework.http.converter.HttpMessageNotReadableException.class
     })

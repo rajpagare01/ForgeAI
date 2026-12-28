@@ -182,7 +182,6 @@ public class OutboundWebhookService {
                 .toList();
     }
 
-    @Transactional
     public void dispatchEvent(UUID workspaceId, UUID organizationId, String eventType, Map<String, Object> payload) {
         List<OutboundWebhookJpaEntity> candidates;
         if (organizationId != null) {
@@ -225,18 +224,20 @@ public class OutboundWebhookService {
         }
         try {
             URI target = SsrfUrlValidator.validateExternalWebhookUrl(webhookUrl, dnsResolver);
+            String safeTitle = title != null ? title : "ForgeAI Notification";
+            String safeBody = body != null ? body : "";
             Map<String, Object> cardPayload;
             if ("TEAMS".equalsIgnoreCase(channel)) {
                 cardPayload = Map.of(
                         "@type", "MessageCard",
                         "@context", "https://schema.org/extensions",
-                        "summary", title,
-                        "title", title,
-                        "text", body + (linkPath != null ? ("\n\nPath: `" + linkPath + "`") : "")
+                        "summary", safeTitle,
+                        "title", safeTitle,
+                        "text", safeBody + (linkPath != null ? ("\n\nPath: `" + linkPath + "`") : "")
                 );
             } else {
                 cardPayload = Map.of(
-                        "text", "*" + title + "*\n" + body + (linkPath != null ? ("\n" + linkPath) : "")
+                        "text", "*" + safeTitle + "*\n" + safeBody + (linkPath != null ? ("\n" + linkPath) : "")
                 );
             }
             String json = objectMapper.writeValueAsString(cardPayload);

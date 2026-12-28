@@ -28,7 +28,7 @@ async def run_migrations(pool: asyncpg.Pool) -> None:
         # 1. Ensure tracking table exists
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS schema_migrations (
-                version VARCHAR(128) PRIMARY KEY,
+                version VARCHAR(255) PRIMARY KEY,
                 applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
         """)

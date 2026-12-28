@@ -160,7 +160,9 @@ public class OutboxPublisherRelay {
             int attempts = (entity.getAttemptCount() != null ? entity.getAttemptCount() : 0) + 1;
             entity.setAttemptCount(attempts);
             entity.setLastError(e.getMessage());
-            int configuredMax = entity.getMaxAttempts() != null ? entity.getMaxAttempts() : maxAttempts;
+            int configuredMax = (entity.getMaxAttempts() != null && entity.getMaxAttempts() > 0)
+                    ? entity.getMaxAttempts()
+                    : maxAttempts;
 
             if (attempts >= configuredMax) {
                 entity.setStatus("DEAD_LETTER");

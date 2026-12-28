@@ -927,11 +927,10 @@ export default function RepositoriesPage() {
                   href={`https://github.com/settings/installations/${connection.installationId}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#26262C] px-3 text-xs font-medium text-zinc-200 hover:bg-[#141418] hover:text-white transition-colors"
                 >
-                  <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs border-[#26262C] hover:text-white">
-                    <ExternalLink className="h-3 w-3" />
-                    Configure on GitHub
-                  </Button>
+                  <ExternalLink className="h-3 w-3" />
+                  Configure on GitHub
                 </a>
               )}
               <Button
@@ -1190,11 +1189,10 @@ export default function RepositoriesPage() {
                   href={`https://github.com/settings/installations/${connection.installationId}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#26262C] px-2.5 text-xs font-medium text-zinc-300 hover:bg-[#141418] hover:text-white transition-colors"
                 >
-                  <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs border-[#26262C] text-zinc-300">
-                    <ExternalLink className="h-3 w-3" />
-                    Configure on GitHub
-                  </Button>
+                  <ExternalLink className="h-3 w-3" />
+                  Configure on GitHub
                 </a>
               )}
               {unimportedAvailable.length > 0 && (
@@ -1487,11 +1485,10 @@ export default function RepositoriesPage() {
                   href={`https://github.com/settings/installations/${connection.installationId}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#26262C] px-3 text-xs font-medium text-zinc-200 hover:bg-[#141418] hover:text-white transition-colors"
                 >
-                  <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs border-[#26262C]">
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Configure Access on GitHub
-                  </Button>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Configure Access on GitHub
                 </a>
               )}
             </div>

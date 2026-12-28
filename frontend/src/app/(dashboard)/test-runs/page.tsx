@@ -145,12 +145,14 @@ export default function TestRunsPage() {
   const [repositories, setRepositories] = useState<{ id: string; fullName: string; name: string; latestObservedSha?: string }[]>([]);
   const [reposLoaded, setReposLoaded] = useState(false);
   const [reposError, setReposError] = useState<string | null>(null);
-  const [selectedRepoFilter, setSelectedRepoFilter] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("forgeai_selected_repo_id") || "ALL";
+  const [selectedRepoFilter, setSelectedRepoFilter] = useState<string>("ALL");
+
+  useEffect(() => {
+    const saved = localStorage.getItem("forgeai_selected_repo_id");
+    if (saved) {
+      setSelectedRepoFilter(saved);
     }
-    return "ALL";
-  });
+  }, []);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -597,7 +599,7 @@ export default function TestRunsPage() {
       const repoId = (selectedRun as any).repositoryId;
       const res = await apiClient.post<any>(`/api/v1/repositories/${repoId}/pull-requests/propose`, {
         title: diagnosisResult.proposed_fix_title || `fix(ci): remediate ${diagnosisResult.test_name} failure`,
-        body: `### ForgeAI Automated CI Failure Remediation\n\n**Root Cause:** ${diagnosisResult.root_cause}\n\n**Suspected File:** \`${diagnosisResult.suspected_file}:${diagnosisResult.suspected_line}\`\n\n**Remediation Steps:**\n${diagnosisResult.remediation_steps.map((s) => `- ${s}`).join("\n")}`,
+        body: `### ForgeAI Automated CI Failure Remediation\n\n**Root Cause:** ${diagnosisResult.root_cause}\n\n**Suspected File:** \`${diagnosisResult.suspected_file}:${diagnosisResult.suspected_line}\`\n\n**Remediation Steps:**\n${(Array.isArray(diagnosisResult.remediation_steps) ? diagnosisResult.remediation_steps : []).map((s) => `- ${s}`).join("\n")}`,
         branchName: `forgeai/fix-${Date.now()}`,
         baseBranch: selectedRun.branch || "main",
         fileContents: {
@@ -757,10 +759,11 @@ export default function TestRunsPage() {
     if (!genRepoId) return;
     setApplyingFixForTest(diag.test_name);
     try {
-      const branchName = `forgeai/fix-${diag.test_name.toLowerCase().replace(/[^a-z0-9]/g, "-")}-${Date.now()}`;
+      const safeTestSlug = (diag.test_name || "test-failure").toLowerCase().replace(/[^a-z0-9]/g, "-");
+      const branchName = `forgeai/fix-${safeTestSlug}-${Date.now()}`;
       const res = await apiClient.post<any>(`/api/v1/repositories/${genRepoId}/pull-requests/propose`, {
-        title: diag.proposed_fix_title || `fix: resolve ${diag.test_name} failure`,
-        body: `### ForgeAI Automated Test Failure Remediation\n\n- **Failing Test:** \`${diag.test_name}\`\n- **Category:** \`${diag.failure_category || "ASSERTION_MISMATCH"}\`\n- **Suspected Target:** \`${diag.suspected_file}:${diag.suspected_line}\`\n\n**Root Cause:**\n${diag.root_cause}\n\n**Technical Explanation:**\n${diag.why_it_failed_detail || "N/A"}\n\n**Remediation Steps:**\n${diag.remediation_steps.map((s) => `- ${s}`).join("\n")}`,
+        title: diag.proposed_fix_title || `fix: resolve ${diag.test_name || "test"} failure`,
+        body: `### ForgeAI Automated Test Failure Remediation\n\n- **Failing Test:** \`${diag.test_name || "unknown"}\`\n- **Category:** \`${diag.failure_category || "ASSERTION_MISMATCH"}\`\n- **Suspected Target:** \`${diag.suspected_file}:${diag.suspected_line}\`\n\n**Root Cause:**\n${diag.root_cause}\n\n**Technical Explanation:**\n${diag.why_it_failed_detail || "N/A"}\n\n**Remediation Steps:**\n${(Array.isArray(diag.remediation_steps) ? diag.remediation_steps : []).map((s) => `- ${s}`).join("\n")}`,
         branchName,
         baseBranch: "main",
         fileContents: {
@@ -1047,195 +1050,195 @@ export default function TestRunsPage() {
 
       {activeTab === "runs" && (
         <>
-      {/* 4-Column Metrics Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-          <div className="text-xs text-zinc-400">Total Runs Ingested</div>
-          <div className="text-xl font-semibold text-zinc-100 font-mono tabular-nums">{totalRuns}</div>
-          <div className="text-[11px] text-zinc-500 font-mono">Live staging reports</div>
-        </div>
-        <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-          <div className="text-xs text-zinc-400">Pass Rate</div>
-          <div className={`text-xl font-semibold font-mono tabular-nums ${verifiedRuns === 0 ? "text-zinc-400" : passedRuns === verifiedRuns ? "text-emerald-400" : "text-amber-300"}`}>
-            {passRateDisplay}
-          </div>
-          <div className="text-[11px] text-zinc-500 font-mono">
-            {verifiedRuns === 0 ? "0 verified suites" : `${passedRuns} passed / ${failedRuns} failed (${verifiedRuns} verified)`}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-          <div className="text-xs text-zinc-400">Mean Duration</div>
-          <div className="text-xl font-semibold text-zinc-100 font-mono tabular-nums">{meanDurationFormatted}</div>
-          <div className="text-[11px] text-zinc-500 font-mono">Containerized suites</div>
-        </div>
-        <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
-          <div className="text-xs text-zinc-400">CI Health Status</div>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            {bannerState === "REGRESSIONS" ? (
-              <span className="text-xs font-semibold text-rose-400 flex items-center gap-1 font-mono">
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-400" /> {bannerLabel}
-              </span>
-            ) : bannerState === "ALL_GREEN" ? (
-              <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 font-mono">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> {bannerLabel}
-              </span>
-            ) : bannerState === "NO_RUNS" ? (
-              <span className="text-xs font-semibold text-zinc-400 flex items-center gap-1 font-mono">
-                <Clock className="h-3.5 w-3.5 text-zinc-400" /> {bannerLabel}
-              </span>
-            ) : (
-              <span className="text-xs font-semibold text-amber-400 flex items-center gap-1 font-mono">
-                <AlertCircle className="h-3.5 w-3.5 text-amber-400" /> {bannerLabel}
-              </span>
-            )}
-          </div>
-          <div className="text-[11px] text-zinc-500 font-mono">Real-time GitHub Actions</div>
-        </div>
-      </div>
-
-      {/* Visual Pass/Fail Trend Timeline Bar */}
-      {filteredRuns.length > 0 && (
-        <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-zinc-300 flex items-center gap-2">
-              <Clock className="h-3.5 w-3.5 text-zinc-400" />
-              CI Verification Run History (Most Recent First)
-            </span>
-            <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono flex-wrap">
-              <span className="flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" /> Passed
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-rose-400" /> Failed
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-zinc-400" /> Cancelled / Unverified
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-amber-400" /> Running
-              </span>
+          {/* 4-Column Metrics Row */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs text-zinc-400">Total Runs Ingested</div>
+              <div className="text-xl font-semibold text-zinc-100 font-mono tabular-nums">{totalRuns}</div>
+              <div className="text-[11px] text-zinc-500 font-mono">Live staging reports</div>
+            </div>
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs text-zinc-400">Pass Rate</div>
+              <div className={`text-xl font-semibold font-mono tabular-nums ${verifiedRuns === 0 ? "text-zinc-400" : passedRuns === verifiedRuns ? "text-emerald-400" : "text-amber-300"}`}>
+                {passRateDisplay}
+              </div>
+              <div className="text-[11px] text-zinc-500 font-mono">
+                {verifiedRuns === 0 ? "0 verified suites" : `${passedRuns} passed / ${failedRuns} failed (${verifiedRuns} verified)`}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs text-zinc-400">Mean Duration</div>
+              <div className="text-xl font-semibold text-zinc-100 font-mono tabular-nums">{meanDurationFormatted}</div>
+              <div className="text-[11px] text-zinc-500 font-mono">Containerized suites</div>
+            </div>
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-1">
+              <div className="text-xs text-zinc-400">CI Health Status</div>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                {bannerState === "REGRESSIONS" ? (
+                  <span className="text-xs font-semibold text-rose-400 flex items-center gap-1 font-mono">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-400" /> {bannerLabel}
+                  </span>
+                ) : bannerState === "ALL_GREEN" ? (
+                  <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1 font-mono">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> {bannerLabel}
+                  </span>
+                ) : bannerState === "NO_RUNS" ? (
+                  <span className="text-xs font-semibold text-zinc-400 flex items-center gap-1 font-mono">
+                    <Clock className="h-3.5 w-3.5 text-zinc-400" /> {bannerLabel}
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-amber-400 flex items-center gap-1 font-mono">
+                    <AlertCircle className="h-3.5 w-3.5 text-amber-400" /> {bannerLabel}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-zinc-500 font-mono">Real-time GitHub Actions</div>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-            {filteredRuns.slice(0, 24).map((r, idx) => {
-              const displayRunLabel = formatTestRunDisplayNumber(r);
-              return (
-                <button
-                  key={r.id || idx}
-                  onClick={() => openInspector(r)}
-                  title={`Run ${displayRunLabel} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
-                  className={`h-6 flex-1 min-w-[30px] max-w-[44px] rounded flex items-center justify-center transition-all cursor-pointer px-1 ${r.status === "PASSED"
-                    ? "bg-emerald-950/40 border border-emerald-900 text-emerald-300 hover:bg-emerald-900/50"
-                    : r.status === "FAILED"
-                      ? "bg-rose-950/40 border border-rose-900 text-rose-300 hover:bg-rose-900/50"
-                      : r.status === "CANCELLED" || r.status === "SKIPPED" || r.status === "NEUTRAL" || r.status === "UNVERIFIED"
-                        ? "bg-zinc-900/60 border border-zinc-700 text-zinc-300 hover:bg-zinc-800/60"
-                        : "bg-amber-950/40 border border-amber-900 text-amber-300 hover:bg-amber-900/50"
-                    }`}
-                >
-                  <span className="text-[10px] font-mono font-bold truncate">{displayRunLabel}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
-      {/* Ingested Test Runs Table */}
-      <Card className="p-4 border-[#1C1C21] bg-[#0E0E11] space-y-3">
-        <div className="flex items-center justify-between pb-2 border-b border-[#1C1C21]">
-          <div>
-            <CardTitle className="text-xs font-semibold text-zinc-200">Recent Verification Runs</CardTitle>
-            <CardDescription className="text-[11px] text-zinc-500">
-              Click any run to inspect test suites, execution metrics, and trigger AI failure diagnosis.
-            </CardDescription>
-          </div>
-          <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-[#26262C]">{filteredRuns.length}</Badge>
-        </div>
-
-        {isLoading ? (
-          <div className="flex flex-col items-center justify-center p-12 text-zinc-400">
-            <Loader2 className="h-6 w-6 animate-spin text-zinc-400 mb-2" />
-            <p className="text-xs font-mono">Fetching CI test runs from Gateway...</p>
-          </div>
-        ) : filteredRuns.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-12 text-center text-zinc-400">
-            <CheckCircle2 className="h-8 w-8 text-zinc-600 mb-2" />
-            <p className="text-xs font-medium text-zinc-200">No test runs ingested yet</p>
-            <p className="text-xs text-zinc-500 max-w-sm mt-1">
-              Click <strong>&quot;Sync GitHub Actions&quot;</strong> or <strong>&quot;Upload JUnit XML&quot;</strong> to ingest automated test telemetry.
-            </p>
-          </div>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow className="border-[#1C1C21] hover:bg-transparent">
-                <TableHead className="text-xs font-medium text-zinc-400">Run</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Repository</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Branch / PR</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Commit SHA</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Status</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Passed / Total</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Duration</TableHead>
-                <TableHead className="text-xs font-medium text-zinc-400">Started At</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredRuns.map((run) => (
-                <TableRow
-                  key={run.id}
-                  className="cursor-pointer hover:bg-[#141418] transition-colors border-[#1C1C21]"
-                  onClick={() => openInspector(run)}
-                >
-                  <TableCell className="font-mono text-xs font-semibold text-zinc-200">
-                    {formatTestRunDisplayNumber(run)}
-                  </TableCell>
-                  <TableCell className="text-xs font-medium text-zinc-200">
-                    {run.repositoryFullName}
-                  </TableCell>
-                  <TableCell className="text-xs text-zinc-400 font-mono">
-                    {run.prNumber ? `PR #${run.prNumber}` : run.branch}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-zinc-400">
-                    {(run.commitSha || "unknown").substring(0, 7)}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        run.status === "FAILED"
-                          ? "destructive"
-                          : "outline"
-                      }
-                      className={`text-[10px] font-mono ${run.status === "PASSED"
-                        ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
-                        : run.status === "CANCELLED"
-                          ? "text-zinc-300 border-zinc-700 bg-zinc-900/60"
-                          : run.status === "SKIPPED" || run.status === "NEUTRAL" || run.status === "UNVERIFIED"
-                            ? "text-amber-300 border-amber-800/60 bg-amber-950/20"
-                            : run.status === "RUNNING" || run.status === "QUEUED"
-                              ? "text-sky-300 border-sky-800/60 bg-sky-950/20"
-                              : ""
+          {/* Visual Pass/Fail Trend Timeline Bar */}
+          {filteredRuns.length > 0 && (
+            <div className="rounded-lg border border-[#1C1C21] bg-[#0E0E11] p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-zinc-300 flex items-center gap-2">
+                  <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                  CI Verification Run History (Most Recent First)
+                </span>
+                <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono flex-wrap">
+                  <span className="flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" /> Passed
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-rose-400" /> Failed
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-zinc-400" /> Cancelled / Unverified
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-amber-400" /> Running
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto py-1">
+                {filteredRuns.slice(0, 24).map((r, idx) => {
+                  const displayRunLabel = formatTestRunDisplayNumber(r);
+                  return (
+                    <button
+                      key={r.id || idx}
+                      onClick={() => openInspector(r)}
+                      title={`Run ${displayRunLabel} (${r.branch}) - ${r.status} (${r.passedCount}/${r.totalCount})`}
+                      className={`h-6 flex-1 min-w-[30px] max-w-[44px] rounded flex items-center justify-center transition-all cursor-pointer px-1 ${r.status === "PASSED"
+                        ? "bg-emerald-950/40 border border-emerald-900 text-emerald-300 hover:bg-emerald-900/50"
+                        : r.status === "FAILED"
+                          ? "bg-rose-950/40 border border-rose-900 text-rose-300 hover:bg-rose-900/50"
+                          : r.status === "CANCELLED" || r.status === "SKIPPED" || r.status === "NEUTRAL" || r.status === "UNVERIFIED"
+                            ? "bg-zinc-900/60 border border-zinc-700 text-zinc-300 hover:bg-zinc-800/60"
+                            : "bg-amber-950/40 border border-amber-900 text-amber-300 hover:bg-amber-900/50"
                         }`}
                     >
-                      {run.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs font-mono tabular-nums">
-                    <span className="text-emerald-400 font-semibold">{run.passedCount}</span>
-                    <span className="text-zinc-600"> / {run.totalCount}</span>
-                  </TableCell>
-                  <TableCell className="text-xs text-zinc-400 font-mono tabular-nums">
-                    {run.durationMs && run.durationMs > 0 ? `${(run.durationMs / 1000).toFixed(2)}s` : "—"}
-                  </TableCell>
-                  <TableCell className="text-xs text-zinc-400 font-mono">
-                    {formatTestRunTimestamp(run.runTimestamp ?? run.createdAt)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+                      <span className="text-[10px] font-mono font-bold truncate">{displayRunLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Ingested Test Runs Table */}
+          <Card className="p-4 border-[#1C1C21] bg-[#0E0E11] space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-[#1C1C21]">
+              <div>
+                <CardTitle className="text-xs font-semibold text-zinc-200">Recent Verification Runs</CardTitle>
+                <CardDescription className="text-[11px] text-zinc-500">
+                  Click any run to inspect test suites, execution metrics, and trigger AI failure diagnosis.
+                </CardDescription>
+              </div>
+              <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-[#26262C]">{filteredRuns.length}</Badge>
+            </div>
+
+            {isLoading ? (
+              <div className="flex flex-col items-center justify-center p-12 text-zinc-400">
+                <Loader2 className="h-6 w-6 animate-spin text-zinc-400 mb-2" />
+                <p className="text-xs font-mono">Fetching CI test runs from Gateway...</p>
+              </div>
+            ) : filteredRuns.length === 0 ? (
+              <div className="flex flex-col items-center justify-center p-12 text-center text-zinc-400">
+                <CheckCircle2 className="h-8 w-8 text-zinc-600 mb-2" />
+                <p className="text-xs font-medium text-zinc-200">No test runs ingested yet</p>
+                <p className="text-xs text-zinc-500 max-w-sm mt-1">
+                  Click <strong>&quot;Sync GitHub Actions&quot;</strong> or <strong>&quot;Upload JUnit XML&quot;</strong> to ingest automated test telemetry.
+                </p>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-[#1C1C21] hover:bg-transparent">
+                    <TableHead className="text-xs font-medium text-zinc-400">Run</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Repository</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Branch / PR</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Commit SHA</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Status</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Passed / Total</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Duration</TableHead>
+                    <TableHead className="text-xs font-medium text-zinc-400">Started At</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredRuns.map((run) => (
+                    <TableRow
+                      key={run.id}
+                      className="cursor-pointer hover:bg-[#141418] transition-colors border-[#1C1C21]"
+                      onClick={() => openInspector(run)}
+                    >
+                      <TableCell className="font-mono text-xs font-semibold text-zinc-200">
+                        {formatTestRunDisplayNumber(run)}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-zinc-200">
+                        {run.repositoryFullName}
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-400 font-mono">
+                        {run.prNumber ? `PR #${run.prNumber}` : run.branch}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-zinc-400">
+                        {(run.commitSha || "unknown").substring(0, 7)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            run.status === "FAILED"
+                              ? "destructive"
+                              : "outline"
+                          }
+                          className={`text-[10px] font-mono ${run.status === "PASSED"
+                            ? "text-emerald-400 border-emerald-900 bg-emerald-950/20"
+                            : run.status === "CANCELLED"
+                              ? "text-zinc-300 border-zinc-700 bg-zinc-900/60"
+                              : run.status === "SKIPPED" || run.status === "NEUTRAL" || run.status === "UNVERIFIED"
+                                ? "text-amber-300 border-amber-800/60 bg-amber-950/20"
+                                : run.status === "RUNNING" || run.status === "QUEUED"
+                                  ? "text-sky-300 border-sky-800/60 bg-sky-950/20"
+                                  : ""
+                            }`}
+                        >
+                          {run.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs font-mono tabular-nums">
+                        <span className="text-emerald-400 font-semibold">{run.passedCount}</span>
+                        <span className="text-zinc-600"> / {run.totalCount}</span>
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-400 font-mono tabular-nums">
+                        {run.durationMs && run.durationMs > 0 ? `${(run.durationMs / 1000).toFixed(2)}s` : "—"}
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-400 font-mono">
+                        {formatTestRunTimestamp(run.runTimestamp ?? run.createdAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
         </>
       )}
 
@@ -1438,7 +1441,7 @@ export default function TestRunsPage() {
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-zinc-300">Remediation Steps:</div>
                   <ul className="text-xs text-zinc-300 space-y-1 list-disc list-inside bg-[#09090B] p-2.5 rounded border border-[#1C1C21]">
-                    {diagnosisResult.remediation_steps.map((step, sIdx) => (
+                    {(Array.isArray(diagnosisResult.remediation_steps) ? diagnosisResult.remediation_steps : []).map((step, sIdx) => (
                       <li key={sIdx}>{step}</li>
                     ))}
                   </ul>
@@ -1837,7 +1840,7 @@ export default function TestRunsPage() {
                             <div className="space-y-1">
                               <span className="text-[10px] font-medium text-zinc-400">Remediation Steps:</span>
                               <ul className="text-[10px] text-zinc-300 space-y-0.5 list-disc list-inside bg-[#141418] p-2 rounded border border-[#1C1C21]">
-                                {r.ai_failure_diagnosis.remediation_steps.map((st, stIdx) => (
+                                {(Array.isArray(r.ai_failure_diagnosis.remediation_steps) ? r.ai_failure_diagnosis.remediation_steps : []).map((st, stIdx) => (
                                   <li key={stIdx}>{st}</li>
                                 ))}
                               </ul>

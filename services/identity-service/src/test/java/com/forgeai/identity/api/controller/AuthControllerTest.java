@@ -237,8 +237,20 @@ class AuthControllerTest {
 
     @Test
     void logoutAll_Success() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/logout-all"))
+        UUID userId = UUID.randomUUID();
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                userId, null, java.util.List.of());
+        mockMvc.perform(post("/api/v1/auth/logout-all")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(auth)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Successfully logged out from all sessions"));
+        org.mockito.Mockito.verify(authenticationUseCase).logoutAll(userId);
+    }
+
+    @Test
+    void logoutAll_Unauthenticated_ReturnsUnauthorized() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/logout-all"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Authentication required"));
     }
 }

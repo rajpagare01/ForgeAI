@@ -30,7 +30,7 @@ spring:
     locations: classpath:db/migration
   data:
     redis:
-      host: ${REDIS_HOST:redis}
+      host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
   rabbitmq:
     host: ${SPRING_RABBITMQ_HOST:${RABBITMQ_HOST:localhost}}
@@ -88,9 +88,9 @@ forgeai:
     identity-service:
       url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
     testing-service:
-      url: ${TESTING_SERVICE_URL:http://testing-service:8083}
+      url: ${TESTING_SERVICE_URL:http://localhost:8083}
     ai-service:
-      url: ${AI_SERVICE_URL:http://ai-service:8084}
+      url: ${AI_SERVICE_URL:http://localhost:8084}
 ---
 spring:
   config:

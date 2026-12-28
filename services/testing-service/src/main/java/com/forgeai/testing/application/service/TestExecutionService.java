@@ -71,7 +71,6 @@ public class TestExecutionService {
             boolean dispatched
     ) {}
 
-    @Transactional
     public TriggerDispatchResponse dispatchTestRun(UUID workspaceId, UUID organizationId, String scope,
                                                    TriggerDispatchCommand command) {
         TenantScopeHelper.TenantScope tenant = tenantScopeHelper.resolve(workspaceId, organizationId, scope);

@@ -53,7 +53,7 @@ function AcceptInvitationContent() {
   };
 
   const loginRedirectUrl = `/login?redirect=${encodeURIComponent(
-    token ? `/invitations/accept?token=${token}` : "/invitations/accept"
+    token ? `/invitations/accept?token=${encodeURIComponent(token)}` : "/invitations/accept"
   )}`;
 
   if (isAuthLoading) {
@@ -112,11 +112,12 @@ function AcceptInvitationContent() {
             <p className="text-xs text-zinc-300">
               Sign in with your invited email account to accept this organization invitation.
             </p>
-            <Link href={loginRedirectUrl} className="block">
-              <Button size="sm" className="w-full h-8 text-xs bg-zinc-100 hover:bg-zinc-200 text-zinc-900 font-medium">
-                Sign In to Continue
-                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-              </Button>
+            <Link
+              href={loginRedirectUrl}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-zinc-100 hover:bg-zinc-200 px-3 text-xs font-medium text-zinc-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            >
+              Sign In to Continue
+              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         ) : (

@@ -14,7 +14,7 @@ public interface SpringDataOutboxEventRepository extends JpaRepository<OutboxEve
   @Query(value = """
       SELECT * FROM outbox_events
       WHERE published_at IS NULL
-        AND (status IS NULL OR status IN ('PENDING', 'RETRYING'))
+        AND (status IS NULL OR status IN ('PENDING', 'RETRYING', 'IN_PROGRESS'))
         AND (next_retry_at IS NULL OR next_retry_at <= NOW())
         AND attempt_count < :maxAttempts
       ORDER BY created_at ASC
@@ -28,7 +28,7 @@ public interface SpringDataOutboxEventRepository extends JpaRepository<OutboxEve
   @Query(value = """
       SELECT * FROM outbox_events
       WHERE published_at IS NULL
-        AND (status IS NULL OR status IN ('PENDING', 'RETRYING'))
+        AND (status IS NULL OR status IN ('PENDING', 'RETRYING', 'IN_PROGRESS'))
         AND (next_retry_at IS NULL OR next_retry_at <= NOW())
       ORDER BY created_at ASC
       LIMIT 100

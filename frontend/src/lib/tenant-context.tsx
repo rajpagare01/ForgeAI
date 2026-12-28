@@ -100,10 +100,11 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (orgSettled.status === "fulfilled" && Array.isArray(orgSettled.value)) {
         const toOrgRole = (raw?: string): Organization["role"] => {
           const upper = (raw || "").toUpperCase();
+          if (upper === "OWNER") return "OWNER";
+          if (upper === "ADMIN") return "ADMIN";
           if (upper === "MAINTAINER") return "MAINTAINER";
           if (upper === "DEVELOPER") return "DEVELOPER";
-          if (upper === "VIEWER") return "VIEWER";
-          return "ADMIN";
+          return "VIEWER";
         };
         loadedOrgs = orgSettled.value.map((item) => ({
           id: item.id,
@@ -289,7 +290,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: created.id,
         name: created.name,
         slug: created.slug,
-        role: "ADMIN",
+        role: "OWNER",
         projectsCount: 0,
       };
 

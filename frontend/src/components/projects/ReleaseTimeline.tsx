@@ -55,8 +55,9 @@ export const ReleaseTimeline: React.FC<Props> = ({ projectId, canManage, onDataC
       ]);
       setDeployments(Array.isArray(depRes) ? depRes : []);
       setIncidents(Array.isArray(incRes) ? incRes : []);
-    } catch {
-      // Ignore transient load error
+    } catch (err) {
+      console.warn("Failed to load release timeline data:", err);
+      setError(formatUserError(err, "Unable to load deployments and incidents."));
     }
   }, [projectId]);
 
@@ -150,6 +151,7 @@ export const ReleaseTimeline: React.FC<Props> = ({ projectId, canManage, onDataC
           {canManage && (
             <form onSubmit={handleCreateDeployment} className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 rounded border border-[#1C1C21] bg-[#141418] p-2.5">
               <select
+                aria-label="Deployment environment"
                 value={env}
                 onChange={(e) => setEnv(e.target.value)}
                 className="h-8 rounded border border-[#26262C] bg-[#09090B] px-2 text-[11px] text-zinc-100"
@@ -172,6 +174,7 @@ export const ReleaseTimeline: React.FC<Props> = ({ projectId, canManage, onDataC
                 className="h-8 text-xs"
               />
               <select
+                aria-label="Deployment status"
                 value={depStatus}
                 onChange={(e) => setDepStatus(e.target.value)}
                 className="h-8 rounded border border-[#26262C] bg-[#09090B] px-2 text-[11px] text-zinc-100"
@@ -245,6 +248,7 @@ export const ReleaseTimeline: React.FC<Props> = ({ projectId, canManage, onDataC
           {canManage && (
             <form onSubmit={handleCreateIncident} className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded border border-[#1C1C21] bg-[#141418] p-2.5">
               <select
+                aria-label="Incident severity"
                 value={incSeverity}
                 onChange={(e) => setIncSeverity(e.target.value)}
                 className="h-8 rounded border border-[#26262C] bg-[#09090B] px-2 text-[11px] text-zinc-100"
@@ -262,6 +266,7 @@ export const ReleaseTimeline: React.FC<Props> = ({ projectId, canManage, onDataC
                 required
               />
               <select
+                aria-label="Linked release"
                 value={incDeploymentId}
                 onChange={(e) => setIncDeploymentId(e.target.value)}
                 className="h-8 rounded border border-[#26262C] bg-[#09090B] px-2 text-[11px] text-zinc-100 hidden"

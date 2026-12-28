@@ -131,14 +131,15 @@ public class SourceControlOperationsController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        int pageSize = Math.min(size, 50);
+        int safePage = Math.max(0, page);
+        int pageSize = Math.max(1, Math.min(size, 50));
         List<OutboxEventEntity> deadLetters;
         if (organizationId != null) {
             deadLetters = outboxEventRepository.findByOrganizationIdAndStatusOrderByDeadLetterAtDesc(
-                    organizationId, "DEAD_LETTER", PageRequest.of(page, pageSize));
+                    organizationId, "DEAD_LETTER", PageRequest.of(safePage, pageSize));
         } else {
             deadLetters = outboxEventRepository.findByWorkspaceIdAndStatusOrderByDeadLetterAtDesc(
-                    workspaceId, "DEAD_LETTER", PageRequest.of(page, pageSize));
+                    workspaceId, "DEAD_LETTER", PageRequest.of(safePage, pageSize));
         }
         return ResponseEntity.ok(deadLetters);
     }
@@ -306,11 +307,12 @@ public class SourceControlOperationsController {
                 "SUCCESS",
                 Map.of("previousStatus", "DEAD_LETTER", "resetTo", "PENDING"));
 
-        return ResponseEntity.ok(Map.of(
-                "status", "REPLAY_SCHEDULED",
-                "eventId", entity.getId(),
-                "auditEventId", auditEvent != null ? auditEvent.getId() : UUID.randomUUID(),
-                "message", "Outbox event successfully reset to PENDING and scheduled for immediate processing"));
+        java.util.Map<String, Object> response = new java.util.HashMap<>();
+        response.put("status", "REPLAY_SCHEDULED");
+        response.put("eventId", entity.getId());
+        response.put("auditEventId", auditEvent != null ? auditEvent.getId() : null);
+        response.put("message", "Outbox event successfully reset to PENDING and scheduled for immediate processing");
+        return ResponseEntity.ok(response);
     }
 
     private AuditEventEntity recordAudit(UUID organizationId, UUID workspaceId, String actorUserId, String eventType,

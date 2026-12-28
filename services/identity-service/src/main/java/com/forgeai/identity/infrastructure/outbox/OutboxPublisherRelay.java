@@ -230,15 +230,16 @@ public class OutboxPublisherRelay {
                 }
 
                 if (structuredLogger != null) {
+                    java.util.Map<String, Object> deadMeta = new java.util.HashMap<>();
+                    deadMeta.put("eventId", entity.getId() != null ? entity.getId().toString() : null);
+                    deadMeta.put("eventType", entity.getEventType());
+                    deadMeta.put("attempts", newAttemptCount);
+                    deadMeta.put("maxAttempts", effectiveMax);
                     structuredLogger.logEvent("ERROR", "outbox.event.dead_letter", "publish", "DEAD_LETTER", latency,
                             e.getClass().getSimpleName(),
                             "Identity outbox event " + entity.getId() + " reached max attempts (" + newAttemptCount
                                     + "/" + effectiveMax + "): " + errorMsg,
-                            Map.of(
-                                    "eventId", entity.getId().toString(),
-                                    "eventType", entity.getEventType(),
-                                    "attempts", newAttemptCount,
-                                    "maxAttempts", effectiveMax));
+                            deadMeta);
                 }
             } else {
                 entity.setStatus("RETRYING");
@@ -250,15 +251,16 @@ public class OutboxPublisherRelay {
                 }
 
                 if (structuredLogger != null) {
+                    java.util.Map<String, Object> retryMeta = new java.util.HashMap<>();
+                    retryMeta.put("eventId", entity.getId() != null ? entity.getId().toString() : null);
+                    retryMeta.put("eventType", entity.getEventType());
+                    retryMeta.put("attempts", newAttemptCount);
+                    retryMeta.put("nextRetryInSeconds", backoffSeconds);
                     structuredLogger.logEvent("WARN", "outbox.event.retry", "publish", "RETRYING", latency,
                             e.getClass().getSimpleName(),
                             "Identity outbox event " + entity.getId() + " failed attempt " + newAttemptCount
                                     + "; retrying in " + backoffSeconds + "s: " + errorMsg,
-                            Map.of(
-                                    "eventId", entity.getId().toString(),
-                                    "eventType", entity.getEventType(),
-                                    "attempts", newAttemptCount,
-                                    "nextRetryInSeconds", backoffSeconds));
+                            retryMeta);
                 }
             }
 

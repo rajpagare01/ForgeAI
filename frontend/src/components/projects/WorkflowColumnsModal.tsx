@@ -93,6 +93,7 @@ export function WorkflowColumnsModal({
               {col.statusKey}
             </span>
             <Input
+              aria-label={`Display name for ${col.statusKey}`}
               className="col-span-5 h-7"
               value={col.displayName}
               onChange={(e) => {
@@ -103,6 +104,7 @@ export function WorkflowColumnsModal({
               placeholder="Display name"
             />
             <Input
+              aria-label={`WIP limit for ${col.statusKey}`}
               className="col-span-2 h-7"
               type="number"
               min={1}
@@ -110,10 +112,11 @@ export function WorkflowColumnsModal({
               value={col.wipLimit ?? ""}
               onChange={(e) => {
                 const val = e.target.value;
+                const parsed = Number(val);
                 const next = [...draft];
                 next[idx] = {
                   ...next[idx],
-                  wipLimit: val === "" ? null : Math.max(1, Number(val)),
+                  wipLimit: val === "" || !Number.isFinite(parsed) ? null : Math.max(1, Math.floor(parsed)),
                 };
                 setDraft(next);
               }}

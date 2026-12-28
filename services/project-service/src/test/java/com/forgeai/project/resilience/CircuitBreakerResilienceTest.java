@@ -84,7 +84,7 @@ public class CircuitBreakerResilienceTest {
     @Test
     @DisplayName("Circuit breaker transitions to HALF_OPEN after timeout and recovers to CLOSED on success")
     void testHalfOpenRecovery() throws InterruptedException {
-        SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 1, Duration.ofMillis(50));
+        SimpleCircuitBreaker cb = new SimpleCircuitBreaker("test-service", 1, Duration.ofMillis(250));
 
         // Trip breaker
         cb.execute(() -> {
@@ -93,7 +93,7 @@ public class CircuitBreakerResilienceTest {
         assertThat(cb.isOpen()).isTrue();
 
         // Wait past reset timeout
-        Thread.sleep(80);
+        Thread.sleep(300);
 
         // State advances to HALF_OPEN
         assertThat(cb.currentState()).isEqualTo(SimpleCircuitBreaker.State.HALF_OPEN);

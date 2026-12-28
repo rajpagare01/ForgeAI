@@ -164,15 +164,16 @@ public class RepositoryController {
                                 .build();
                 if (workflowRunForwarder != null) {
                     workflowRunForwarder.forward(event);
+                    syncedCount++;
                 }
-                syncedCount++;
             }
         }
 
+        String syncStatus = workflowRunForwarder == null ? "SKIPPED" : "COMPLETED";
         return ResponseEntity.ok(Map.of(
                 "repositoryId", id,
                 "syncedRunsCount", syncedCount,
-                "status", "COMPLETED"
+                "status", syncStatus
         ));
     }
 

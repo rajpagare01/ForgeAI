@@ -59,6 +59,7 @@ public class GitHubHealthController {
                     .filter(i -> i.getOrganizationId() != null && QUARANTINE_ORG.equals(i.getOrganizationId().toString()))
                     .count();
             long active = all.stream()
+                    .filter(i -> i.getStatus() == com.forgeai.sourcecontrol.domain.model.InstallationStatus.ACTIVE)
                     .filter(i -> i.getOrganizationId() == null || !QUARANTINE_ORG.equals(i.getOrganizationId().toString()))
                     .count();
 
@@ -77,7 +78,7 @@ public class GitHubHealthController {
             report.put("totalInstallations", 0);
             report.put("activeInstallations", 0);
             report.put("quarantinedInstallations", 0);
-            report.put("databaseWarning", "GitHub App credentials configured, but installation state query failed: " + e.getMessage());
+            report.put("databaseWarning", "GitHub App credentials configured, but installation state query failed.");
         }
 
         return ResponseEntity.ok(report);

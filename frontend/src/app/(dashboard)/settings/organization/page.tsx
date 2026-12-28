@@ -208,11 +208,18 @@ export default function OrganizationSettingsPage() {
     if (rolesRes.status === "fulfilled" && Array.isArray(rolesRes.value)) {
       setRoles(rolesRes.value);
       const assignableDefault =
-        rolesRes.value.find((r) => r.name.toUpperCase() === "DEVELOPER") || rolesRes.value[0];
+        rolesRes.value.find((r) => r.scope !== "TEAM" && r.name.toUpperCase() === "DEVELOPER") ||
+        rolesRes.value.find((r) => r.scope !== "TEAM") ||
+        rolesRes.value[0];
       if (assignableDefault) {
         setInviteRoleId((prev) => prev || assignableDefault.id);
-        setTeamAddRoleId((prev) => prev || assignableDefault.id);
       }
+      const teamDefault = rolesRes.value.find((r) => r.scope === "TEAM");
+      setTeamAddRoleId((prev) =>
+        prev && rolesRes.value.some((r) => r.id === prev && r.scope === "TEAM")
+          ? prev
+          : teamDefault?.id || ""
+      );
     } else {
       failedFeeds.push("roles");
     }
@@ -286,6 +293,8 @@ export default function OrganizationSettingsPage() {
     }
     return map;
   }, [roles]);
+
+  const teamRoles = useMemo(() => roles.filter((r) => r.scope === "TEAM"), [roles]);
 
   // Member Handlers
   const handleAddExistingMember = async (e: React.FormEvent) => {
@@ -704,7 +713,7 @@ export default function OrganizationSettingsPage() {
       {/* TAB 1: MEMBERS */}
       {activeTab === "members" && (
         <div className="space-y-4">
-          {isAdminOrOwner && (
+          {isOwner && (
             <Card className="border-[#1C1C21] bg-[#0E0E11]">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm text-zinc-100 flex items-center gap-2">
@@ -788,7 +797,7 @@ export default function OrganizationSettingsPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {isAdminOrOwner && !isTargetOwner ? (
+                      {isOwner && !isTargetOwner ? (
                         <select
                           aria-label={`Role for ${m.username}`}
                           value={m.role.toUpperCase()}
@@ -807,11 +816,12 @@ export default function OrganizationSettingsPage() {
                         </Badge>
                       )}
 
-                      {isAdminOrOwner && !isTargetOwner && !isSelf && (
+                      {isOwner && !isTargetOwner && !isSelf && (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => setMemberToRemove(m)}
+                          aria-label={`Remove ${m.username || m.email} from organization`}
                           className="h-7 px-2 text-xs text-zinc-400 hover:text-rose-400 hover:bg-rose-950/20"
                           title="Remove member from organization"
                         >
@@ -882,8 +892,14 @@ export default function OrganizationSettingsPage() {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      navigator.clipboard?.writeText(latestInviteTokenUrl);
-                      showToast("Copied invitation acceptance URL.");
+                      if (!navigator.clipboard?.writeText) {
+                        setError("Clipboard API is unavailable in this browser.");
+                        return;
+                      }
+                      void navigator.clipboard
+                        .writeText(latestInviteTokenUrl)
+                        .then(() => showToast("Copied invitation acceptance URL."))
+                        .catch(() => setError("Unable to copy invitation link to clipboard."));
                     }}
                     className="h-7 text-[11px] gap-1 shrink-0 border-[#26262C]"
                   >
@@ -1084,13 +1100,22 @@ export default function OrganizationSettingsPage() {
                         className="h-8 rounded-md border border-[#26262C] bg-[#09090B] px-2 text-xs text-zinc-200"
                         required
                       >
-                        {roles.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
+                        {teamRoles.length === 0 ? (
+                          <option value="">No TEAM-scoped roles available</option>
+                        ) : (
+                          teamRoles.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))
+                        )}
                       </select>
-                      <Button type="submit" size="sm" className="h-8 text-xs bg-zinc-100 text-zinc-900 hover:bg-zinc-200">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={teamRoles.length === 0}
+                        className="h-8 text-xs bg-zinc-100 text-zinc-900 hover:bg-zinc-200"
+                      >
                         Add to Team
                       </Button>
                     </form>
@@ -1098,22 +1123,21 @@ export default function OrganizationSettingsPage() {
                     <div className="divide-y divide-[#1C1C21]">
                       {teamMembers.map((tm) => {
                         const orgMember = orgMemberById[tm.userId];
+                        const displayName = orgMember ? `${orgMember.username} (${orgMember.email})` : tm.userId;
                         return (
                           <div key={tm.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                             <div>
-                              <div className="font-medium text-zinc-200">
-                                {orgMember ? `${orgMember.username} (${orgMember.email})` : tm.userId}
-                              </div>
+                              <div className="font-medium text-zinc-200">{displayName}</div>
                               <div className="text-[10px] font-mono text-zinc-500">Status: {tm.status}</div>
                             </div>
                             <div className="flex items-center gap-2">
                               <select
-                                aria-label="Change Team Member Role"
+                                aria-label={`Team role for ${displayName}`}
                                 value={tm.roleId}
-                                onChange={(e) => void handleChangeTeamMemberRole(tm.id, e.target.value)}
+                                onChange={(e) => void handleChangeTeamMemberRole(tm.userId, e.target.value)}
                                 className="h-7 rounded border border-[#26262C] bg-[#141418] px-2 text-xs text-zinc-200 font-mono"
                               >
-                                {roles.map((r) => (
+                                {teamRoles.map((r) => (
                                   <option key={r.id} value={r.id}>
                                     {r.name}
                                   </option>
@@ -1122,7 +1146,9 @@ export default function OrganizationSettingsPage() {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => void handleRemoveTeamMember(tm.id)}
+                                onClick={() => void handleRemoveTeamMember(tm.userId)}
+                                aria-label={`Remove ${displayName} from team`}
+                                title="Remove member from team"
                                 className="h-7 px-2 text-zinc-400 hover:text-rose-400"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1250,6 +1276,7 @@ export default function OrganizationSettingsPage() {
                         className="h-7 text-xs"
                       />
                       <select
+                        aria-label="Edit role scope"
                         value={editRoleScope}
                         onChange={(e) => setEditRoleScope(e.target.value as RoleScope)}
                         className="h-7 rounded border border-[#26262C] bg-[#09090B] px-2 text-xs text-zinc-200"

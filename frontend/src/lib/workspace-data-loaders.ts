@@ -287,7 +287,7 @@ export async function executeOverviewSplitLoad(params: {
       (res) => {
         const healthy = res.data?.status
           ? ["UP", "OK", "HEALTHY"].includes(String(res.data.status).toUpperCase())
-          : true;
+          : false;
         if (isCurrent()) {
           onAiHealthReady?.(healthy);
         }

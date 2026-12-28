@@ -88,9 +88,11 @@ public class AuthController {
     @PostMapping("/logout-all")
     public ResponseEntity<com.forgeai.identity.api.dto.LogoutResponse> logoutAll(
             org.springframework.security.core.Authentication authentication) {
-        if (authentication != null && authentication.getPrincipal() instanceof java.util.UUID userId) {
-            authenticationUseCase.logoutAll(userId);
+        if (authentication == null || !(authentication.getPrincipal() instanceof java.util.UUID userId)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(new com.forgeai.identity.api.dto.LogoutResponse("Authentication required"));
         }
+        authenticationUseCase.logoutAll(userId);
         return ResponseEntity.ok(new com.forgeai.identity.api.dto.LogoutResponse("Successfully logged out from all sessions"));
     }
 }

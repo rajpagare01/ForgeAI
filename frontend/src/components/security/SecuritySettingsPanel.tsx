@@ -128,6 +128,10 @@ export const SecuritySettingsPanel: React.FC = () => {
     const seq = ++reqSeqRef.current;
     setError(null);
     // Reset org-scoped fields immediately so switching orgs never displays stale SSO/quota settings
+    setSsoProviderType("OIDC");
+    setSsoEnabled(true);
+    setCreatedRawKey(null);
+    setCopiedKey(false);
     setSsoIssuerUrl("");
     setSsoClientId("");
     setSsoClientSecret("");

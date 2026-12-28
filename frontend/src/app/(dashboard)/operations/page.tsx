@@ -526,8 +526,8 @@ export default function OperationsDashboardPage() {
                 </CardDescription>
               </div>
               {circuitBreakers.length === 0 ? (
-                <div className="text-xs text-zinc-300 py-3 text-center font-mono">
-                  All registered circuit breakers healthy (CLOSED, 0 consecutive failures).
+                <div className="text-xs text-zinc-400 py-3 text-center font-mono">
+                  No circuit breaker telemetry reported.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
